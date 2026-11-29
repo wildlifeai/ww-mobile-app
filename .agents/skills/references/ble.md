@@ -61,12 +61,18 @@ day are in [traps.md](traps.md).
   disconnect assume the device is asleep and not advertising until woken by button, motion or
   timer, and budget minutes: after a timeout disconnect on 4 September 2026 the nRF did not
   advertise again for two and a half, and a connect attempt inside that gap simply timed out.
+  The heartbeat is a JS timer, and React Native pauses JS timers while another activity is in
+  front: a permission prompt or the phone camera for the Site Photo is enough to drop the link
+  after 60 s (#571). A screen that sends the person out of the app must expect to come back
+  disconnected; Start Monitoring shows it and offers Reconnect in place.
 - **Ending a deployment does not wait on a sleeping camera.** While monitoring, the Himax may not
   answer the wake at all, and every step then sat out its timeout and retries: about 40 s under a
   "Disconnecting" spinner (#293). `session/endDeploymentSession.ts` probes once, skips every later
-  `AI` command after the first timeout, caps the lot at 20 s, and lets `dis` through because the
-  nRF answers it. The operator is told the camera was left running. Reuse it for any other flow
-  whose device steps are optional.
+  `AI` command after the first timeout, caps the lot at 20 s, and lets `ping` and `dis` through
+  because the nRF answers them. The 20 s start at the first `AI` command, so a wait on the nRF
+  goes before it: the final LoRaWAN check-in (#557) comes ahead of the bulk fetch for that reason.
+  The operator is told the camera was left running. Reuse it for any other flow whose device
+  steps are optional.
 - **A stale scan entry will hang you.** Auto-connect only trusts a device seen in the current
   scan session, the `lastSeen` gate. A just-disconnected device lingers in cache and
   connecting to it hangs until timeout.
@@ -84,8 +90,10 @@ day are in [traps.md](traps.md).
 
 ## Operational parameters
 
-- **Read ops through `session.getOps()`, not `execute(getops)`.** `AI getop -1` returns all 32
-  values and almost every hook wants one or two, so the array is cached per device for one wake
+- **Read ops through `session.getOps()`, not `execute(getops)`.** `AI getop -1` returns every op
+  the firmware reports
+  ([the index](../../../documentation/onboarding/04-ENGINEER-CONSOLE.md#op-parameter-index)),
+  and almost every hook wants one or two, so the array is cached per device for one wake
   window, in `ble/protocol/opCache.ts`. A `setop` patches the one value the device confirmed;
   the array is dropped on **Wake** and on disconnect, because the device rewrites its own
   parameters while asleep: automatic day and night switching moves the active slot, and the AE
@@ -171,7 +179,7 @@ day are in [traps.md](traps.md).
   `configureLorawan` do. `getop` now has a `failureRegex` for the out-of-range error and it is
   non-retryable: without it a rejection matched neither success nor failure and burned 8 s,
   then retried, which silently broke a whole flow for 16 s at a time.
-- **The nRF strips the op array out of the Sleep broadcast.** The Himax sends all 32 values on
+- **The nRF strips the op array out of the Sleep broadcast.** The Himax sends every op value on
   every sleep and the nRF logs them as `AI processor sends stats`, then forwards six bytes: the
   word `Sleep`. The app never sees the numbers, so there is nothing to parse and the cache
   above is the only app-side answer. Getting them forwarded is a firmware ask, and it would
@@ -206,11 +214,17 @@ day are in [traps.md](traps.md).
   no `Captured`; `capture` and `captureBurst` fail on it (`CAPTURE_FAILED_LINE`) with the
   camera's line as the error message, never retried. Between a cold boot and the first sleep the
   same firmware answers `AI capture` and `AI light` with
-  `Error: no captures until after the first sleep.` (`FIRST_SLEEP_REFUSAL`), and
-  `runCommandPipeline` waits for the next Sleep and sends the command once more, so no flow
-  handles it again. A new command that captures adds both to its `failureRegex`, and a flow
-  that follows the text stream instead, as the motion test does, ends on the failure line
-  itself.
+  `Error: no captures until after the first sleep.`, and once it is on its way to sleep, with
+  `Error: going to sleep, try again.` (Seeed #296's fix). Since Seeed #207 `setop`, `setdid`,
+  `setgps` and `md` give the second one too, and their `^Error:` patterns catch it. Both are
+  `SLEEP_REFUSAL`: `runCommandPipeline` waits for the next Sleep and sends the command once
+  more, so no flow handles it again. A new command that captures, or that changes a saved
+  setting, adds both to its `failureRegex` (`^Error:` does), and a flow that follows the text
+  stream instead, as the motion test does, ends on the failure line itself.
+  A file transfer gets the same treatment without the words: a `FILE_START` reaching an AI
+  processor on its way to sleep finds the card unmounted and comes back `ftx err 6`, so
+  `runFileTransferPipeline` starts the file once more after the next Sleep (`deviceSleep.ts`,
+  #555). A second `ftx err 6` is a real card problem and is shown.
 - **The focus lens forgets its position when the AI processor sleeps.** `AI vcm` only holds
   while the processor is awake, because the camera powers off with it, so a photo at a lens
   position must follow its `vcm` inside one keepAwake hold. Below about 256 the lens does not

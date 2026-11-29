@@ -1,65 +1,57 @@
 import { render, screen, fireEvent } from '@testing-library/react-native'
+import { Dialog } from 'react-native-paper'
 
-import { BatteryAction, FirmwareAction, SdCardAction, firmwareWords } from '../DeviceCheckActions'
+import { BatteryAction, SdCardAction, SoftwareAction, NOT_CONNECTED_WORDS } from '../DeviceCheckActions'
 import { batteryLowWarning } from '../../../../utils/initWarnings'
 
-
-const BLE = { type: 'ble', currentVersion: '0.30.58', latestVersion: '0.30.58', latestFirmware: null, isOutdated: false }
-const HIMAX = {
-    type: 'himax', currentVersion: 'WW500_C02 01:06:33 Oct 26 2026', latestVersion: 'WW500_C02 01:06:33 Oct 26 2026',
-    latestFirmware: null, isOutdated: false,
-}
-
-const firmware = (himax: Record<string, unknown> = {}, ble: Record<string, unknown> = {}) => ({
+const firmware = (extra: Record<string, unknown> = {}) => ({
     isChecking: false,
     lastChecked: new Date(),
     errorMsg: null,
     checkStatus: jest.fn(),
-    statuses: { ble: { ...BLE, ...ble }, himax: { ...HIMAX, ...himax } },
+    statuses: {},
+    ...extra,
 }) as any
 
-describe('firmwareWords', () => {
-    // #374: an AI update that stopped part way read as up to date
-    it('says an AI update that stopped part way is not finished', () => {
-        expect(firmwareWords({ ...HIMAX, isOutdated: true, unfinished: { endVariant: 'HM0360', done: 1, total: 2 } } as any))
-            .toBe('Update not finished')
-    })
-
-    it('says an ordinary update is available', () => {
-        expect(firmwareWords({ ...HIMAX, isOutdated: true } as any)).toBe('Update available')
-    })
-
-    // #437: only the other camera's build is published
-    it('says an update with only one camera built is not ready', () => {
-        expect(firmwareWords({ ...HIMAX, missingVariant: true } as any)).toBe('Update not ready')
-    })
-})
-
-describe('FirmwareAction', () => {
+// #529: Check Software says one thing about the camera's software, and offers
+// one Update software; the processors and their versions are the Engineer Console's
+describe('SoftwareAction', () => {
     beforeEach(() => jest.clearAllMocks())
 
-    it('judges nothing until a check has found the latest builds', () => {
-        render(<FirmwareAction firmwareStatus={firmware({ latestVersion: null }, { latestVersion: null })} onShowHelp={jest.fn()} />)
+    it('says nothing on the row until a check has found the latest builds', () => {
+        render(<SoftwareAction firmwareStatus={firmware()} softwareState="not_checked" onShowHelp={jest.fn()} />)
         expect(screen.queryByText('Up to date')).toBeNull()
-        expect(screen.getAllByText('Not checked')).toHaveLength(2)
+        expect(screen.getByText('Not checked')).toBeTruthy()
     })
 
-    it('keeps the versions under Details', () => {
-        render(<FirmwareAction firmwareStatus={firmware()} onShowHelp={jest.fn()} />)
-        expect(screen.queryByText(/0\.30\.58/)).toBeNull()
-        fireEvent.press(screen.getByText('Details'))
-        expect(screen.getByText('Current 0.30.58, latest 0.30.58')).toBeTruthy()
-    })
-
-    it('offers Update for the processor that is behind, and checks again when opened', () => {
-        const status = firmware({ isOutdated: true })
-        const onUpdate = jest.fn()
-        render(<FirmwareAction firmwareStatus={status} onUpdateFirmware={onUpdate} onShowHelp={jest.fn()} />)
-        expect(screen.getAllByText('Update available').length).toBeGreaterThan(0)
-        fireEvent.press(screen.getByText('Update'))
-        expect(onUpdate).toHaveBeenCalledWith('himax')
-        fireEvent.press(screen.getByLabelText('Check Firmware'))
+    it('says up to date with no button and no processors, and checks again when opened', () => {
+        const status = firmware()
+        render(<SoftwareAction firmwareStatus={status} softwareState="up_to_date" onUpdateSoftware={jest.fn()} onShowHelp={jest.fn()} />)
+        expect(screen.getAllByText('Up to date').length).toBeGreaterThan(0)
+        expect(screen.queryByText('Update software')).toBeNull()
+        expect(screen.queryByText(/Bluetooth|AI processor/)).toBeNull()
+        fireEvent.press(screen.getByLabelText('Check Software'))
         expect(status.checkStatus).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+        ['available', 'Update available'],
+        ['unfinished', 'Update not finished'],
+    ] as const)('when %s, offers Update software and closes the popup before it opens', (state, words) => {
+        const onUpdate = jest.fn()
+        render(<SoftwareAction firmwareStatus={firmware()} softwareState={state} onUpdateSoftware={onUpdate} onShowHelp={jest.fn()} />)
+        expect(screen.getAllByText(words).length).toBeGreaterThan(0)
+        fireEvent.press(screen.getByLabelText('Check Software'))
+        expect(screen.UNSAFE_getByType(Dialog).props.visible).toBe(true)
+        fireEvent.press(screen.getByText('Update software'))
+        expect(onUpdate).toHaveBeenCalledTimes(1)
+        // Left open, it stayed drawn over the update screen
+        expect(screen.UNSAFE_getByType(Dialog).props.visible).toBe(false)
+    })
+
+    it('says the camera did not answer when a check found nothing', () => {
+        render(<SoftwareAction firmwareStatus={firmware({ errorMsg: 'timed out' })} softwareState="not_checked" onShowHelp={jest.fn()} />)
+        expect(screen.getByText('The camera did not answer. Wake it, then check again.')).toBeTruthy()
     })
 })
 
@@ -99,5 +91,29 @@ describe('SdCardAction', () => {
     it('says the card is nearly full at or below 10% free', () => {
         render(<SdCardAction sdCardStatus={{ total: 32 * GB, free: 2 * GB }} onCheck={jest.fn()} onShowHelp={jest.fn()} />)
         expect(screen.getByText(/Nearly full/)).toBeTruthy()
+    })
+})
+
+// #571: a camera that dropped the link is not asked, and its popup does not
+// pass the last reading off as a new one
+describe('checks while the camera is not connected', () => {
+    it('Battery says it is not connected, shows the last reading as that, and asks nothing', () => {
+        const onCheck = jest.fn()
+        render(<BatteryAction batteryLevel={25} onCheck={onCheck} disabled notConnected onShowHelp={jest.fn()} />)
+        fireEvent.press(screen.getByLabelText('Check Battery Level'))
+        expect(screen.getByText(NOT_CONNECTED_WORDS)).toBeTruthy()
+        expect(screen.getByText('Last reading: 25%')).toBeTruthy()
+        expect(screen.queryByText(batteryLowWarning())).toBeNull()
+        expect(onCheck).not.toHaveBeenCalled()
+    })
+
+    it('SD card says it is not connected and shows the last reading as that', () => {
+        const onCheck = jest.fn()
+        const gb = 1024 * 1024
+        render(<SdCardAction sdCardStatus={{ total: 32 * gb, free: 16 * gb }} onCheck={onCheck} disabled notConnected onShowHelp={jest.fn()} />)
+        fireEvent.press(screen.getByLabelText('Check SD Card'))
+        expect(screen.getByText(NOT_CONNECTED_WORDS)).toBeTruthy()
+        expect(screen.getByText('Last reading: 50% free of 32 GB')).toBeTruthy()
+        expect(onCheck).not.toHaveBeenCalled()
     })
 })

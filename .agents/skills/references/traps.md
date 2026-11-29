@@ -17,14 +17,22 @@ file is the list of things that look like an app bug and are not, and the revers
   `selftest` after waking the AI processor. The two are not duplicates, and neither is
   removable. Anything reading bits 8 or 9, the main camera and the HM0360, must reject the
   all-bits-set pattern or it will report five hardware failures on a healthy device.
-- **Self-test bit 14 is named but never arrives, so nothing should wait for it.** The Himax sets
-  it (`SELF_TEST_AI_NO_BLE`, Seeed PR #240) when the nRF has not read its first message within
-  300 ms of boot, then sends the nRF nothing until the nRF's next command, which clears it before
-  anything is answered: on the bench on 30 September 2026 the AI console showed `selfTest 4000`
-  for two minutes while the nRF reported `0000` (Seeed #246). What a Himax that lost the nRF at
-  boot leaves for the app to see is the preset above, still standing after the AI processor
-  should have reported, because its own report never reached the nRF to replace it. The app
-  names the bit (ww-hardware #56) only so a reading that does carry it is not shown as unknown.
+- **Self-test bit 14 arrives only on firmware with Seeed PR #286, so nothing should wait for it.**
+  The Himax sets it (`SELF_TEST_AI_NO_BLE`, Seeed PR #240) when the nRF has not read its first
+  message in time after boot, and stops sending to the nRF. Before PR #286 the nRF's next command
+  cleared it before anything was answered: on the bench on 30 September 2026 the AI console showed
+  `selfTest 4000` for two minutes while the nRF reported `0000` (Seeed #246). PR #286 keeps it
+  until a final reading has carried it, so a nRF that was only late learns of it on that wake. A
+  Himax that lost the nRF for good still leaves only the preset above. The app names the bit
+  (ww-hardware #56) as a warning that never blocks.
+- **The first self-test of a warm wake is provisional, so never take it for the SD card.** Since
+  Seeed PR #284 the Himax answers before its card is mounted. With the bit 15 fix (Seeed #290,
+  branch `261106_lorawanPing`) that reading carries bit 15 (`AI_PROVISIONAL`), and the final one
+  follows unasked, about 0.2 s after `Wake` with a card and 0.7 s without (bench, 7 November
+  2026). `selfTestCache.getFresh` and `waitForFresh` skip it; a flow left with only a provisional
+  reading must not pass bit 11 (#521). Firmware with PR #284 and no bit 15 sends only the early
+  reading, so a missing card reads `0000` on a warm wake (bench, 8 November 2026). A Himax with
+  the fix next to an older nRF leaves bit 15 set for the whole wake.
 - **The device is woken only by a command, so nothing may wait for a Wake it will not cause.**
   The transport queue paused on Sleep and resumed only on Wake; when a Sleep landed while a
   slow JavaScript thread was still completing `slots`, during a screen mounting eight gallery
@@ -60,20 +68,13 @@ file is the list of things that look like an app bug and are not, and the revers
   update restarts the camera after each image and checks `AI slots` before each write, and the
   phone that ran it keeps a record so it can be finished; see
   [Himax-Firmware-Update.md](../../../documentation/resources/Himax-Firmware-Update.md#an-update-that-stopped-between-images).
-- **A selected flash does not mean a flash.** op13 only chooses the LED; the firmware fires it
-  on a capture only when its last light decision, op25, was DARK, and the check after every
-  capture rewrites op25. In a lit room the LED never fires whatever the app selected, and that
-  is not an app bug. Before touching the app, isolate it in three console commands:
-  `AI flash 50 500` lights the white LED directly, proving hardware and command path, and
-  quietly stores 500 in op12, the RP3 capture flash length, which the next sleep saves;
-  `AI getop 25` shows the gate; and `AI setop 25 1` followed by `AI capture 1 500` proves the
-  capture path can fire it. Bench-proven 3 September 2026. Capture Picture forces it for now by
-  writing op25 = 1 before a capture with a flash chosen, marked `TODO(flash-mode-op)` in
-  `useCapturePicture.ts`. Do not copy that elsewhere. It is a stand-in for the always-on mode
-  Charles is adding behind a new op parameter, `flash_led_modes_proposal.md` on `ae_review`,
-  proposed from index 32, which this app already uses for `CAM_RESOLUTION` and 33 for
-  `MD_BLOCK_NUM_MAX`. Agree the index before either side ships, Seeed #209, then replace the
-  op25 write with the new parameter.
+- **A selected flash does not mean a flash.** op13 only picks the LED and op34 the mode, and
+  op25, the last light verdict, gates the flash only in the light-sensor mode (op34 = 1). In
+  that mode a lit room never fires the LED, whatever the app selected, and that is not an app bug.
+  Isolate it with the console commands in
+  [Light-Sensor.md](../../../documentation/resources/Light-Sensor.md#how-the-decision-reaches-the-flash-led)
+  before touching the app. `AI flash 50 500` among them also stores 500 in op12, which the next
+  sleep saves.
 - **A sleeping camera whose LED blinks at the motion rate is its STROBE, armed by settings, not a
   fault.** On the way into Deep Power Down the firmware arms the HM0360's STROBE when op11 is
   non-zero, op21 names an LED and the flash is armed with op13 set, and from then on op21's LED
@@ -150,6 +151,12 @@ file is the list of things that look like an app bug and are not, and the revers
   reported as a counting bug (#192). op0, the image sequence number, is the running total, but
   it also counts captures whose save was skipped (op18 bit 3, an AE-check wake). A true count
   needs a firmware counter; until then do not present op19 as a total.
+- **The nRF's bootloader is `WW500_DFU`, and it does not wait.** Bootloader 00.01.01 advertises
+  `WW500_DFU`, not Nordic's `DfuTarg` (WILD-SIFK, 27 Nov 2026), so every name check goes through
+  `isDfuBootloader`. A command written to it lands on the DFU control point and is refused
+  (`Init command larger than expected` on the nRF console): never open an ordinary session to it.
+  With valid firmware it restarts into it after two minutes without a flash, and that restart
+  reports reset reason 10.
 
 ## Screens and navigation
 
@@ -169,7 +176,9 @@ file is the list of things that look like an app bug and are not, and the revers
   `StatusBar.currentHeight`, or a screen will leave room for a status bar the banner sits under.
   A test fails if any other file renders `OfflineIndicator` or calls `useNetInfo`. A screen
   that has to know at a tap, such as Invite refusing to send offline, asks `isKnownOffline()` in
-  `services/connectivityWatch.ts` at that moment instead of following the connection.
+  `services/connectivityWatch.ts` at that moment instead of following the connection. A storage
+  download has no time limit, so code deciding whether to try one asks `isKnownWithoutInternet()`,
+  which also counts a connection NetInfo found reaches nothing.
 - **A paper `Menu` that re-opens with the arrow up and nothing drawn is
   `patches/react-native-paper+5.14.5.patch`, not the screen.** Every `WWSelect` is a
   `react-native-paper-dropdown` over paper's `Menu`, and on Android (Fabric) the Menu's close
@@ -240,8 +249,7 @@ file is the list of things that look like an app bug and are not, and the revers
   below `MIN_BLE_FIRMWARE_FOR_TRANSFER`, so "This camera's BLE firmware is ..., and sending
   files to it needs ..." is the gate working, not a bug: DFU the nRF and retry. When `ver` goes
   unanswered it streams anyway, and "The camera acknowledged N of the M packets sent, then went
-  silent" is the likely old-firmware face. Do not reach for `windowSize: 1` as a fix: it suits
-  that firmware and stalls on 0.30.47 and later. The rules are in
+  silent" is the likely old-firmware face. The rules are in
   [File-Transfer-Protocol.md](../../../documentation/resources/File-Transfer-Protocol.md#the-ble-firmware-floor).
 - **Nothing may be sent while an image is streaming in, and a flow must stop when its screen
   goes.** The nRF forwards any command to the Himax at once, restarts its binary packet
@@ -310,11 +318,11 @@ file is the list of things that look like an app bug and are not, and the revers
   that also submits, a failed submission that shows nothing in the web console until re-run
   from the CLI, and store identifiers that must match EAS's credential records rather than
   memory. Read that guide before dispatching a build or a submission.
-- **Version bumps are six files.** `package.json`, `app.config.ts` twice,
-  `android/app/build.gradle` twice, `strings.xml`, and `package-lock.json`, which is only
-  refreshed by `npm install` and sat three versions behind until August 2026. Because
-  `android/` is tracked, EAS reads the *native* values and ignores `app.config.ts`.
-  `npm run version:check` catches all six.
+- **A version bump is five files, and `package-lock.json` is one of them.** It is refreshed
+  only by `npm install`, so it is the one left behind. Because `android/` is tracked, EAS reads
+  the *native* values and ignores `app.config.ts`. The files are listed in
+  [publishing_guide.md](../../../documentation/resources/publishing_guide.md#release-process),
+  and `npm run version:check` catches a miss.
 - **`supabase gen types` needs auth and lies about failing.** It requires `npx supabase login`
   or `SUPABASE_ACCESS_TOKEN`, and on failure it **exits 0** while printing a JSON error blob to
   stdout. Any `cmd > file` capture therefore writes the error into the file. The script now
@@ -345,7 +353,8 @@ file is the list of things that look like an app bug and are not, and the revers
   `npx jest --testMatch "**/src/**/__tests__/**/*.{js,jsx,ts,tsx}" ...`, and check that
   `--listTests` counts every test file on disk. `--testMatch` takes every argument after it as
   another glob, so a file path appended after it runs the whole suite; to run one file, make its
-  name the glob. In the main checkout Jest also picks
+  name the glob, or filter with `--testPathPattern "<name>|<name>"`, a flag, which it does not
+  swallow (28 November 2026). In the main checkout Jest also picks
   up the worktrees' copies of every test, so add `--modulePathIgnorePatterns=<rootDir>/.claude/`
   **after** any test paths: the option swallows the paths that follow it and silently turns
   them into ignore patterns. An isolated agent may not run git against another worktree
@@ -358,3 +367,29 @@ file is the list of things that look like an app bug and are not, and the revers
   one. Inside an isolated agent worktree `cmd /c mklink /J` is refused, and PowerShell's
   `New-Item -ItemType Junction` works. Point the junction at an install whose
   `package-lock.json` matches the branch's: the main checkout is not always on a current branch.
+- **A worktree with its own install still borrows the main checkout's packages.** Node, Jest and
+  `tsc` walk up the folders looking for `node_modules`, so a module missing from the worktree's
+  install resolves from the main checkout's instead of failing. RNTL 13 dropped
+  `@testing-library/react-native/extend-expect`; the worktree loaded the main checkout's 12.9
+  copy and passed, while a clean install failed every suite with "Cannot find module" (27
+  November 2026). After a dependency change that removes or moves a file, check that
+  `node -p "require.resolve('<module>')"` points inside the worktree, or verify in a copy outside
+  the checkout (`git ls-files -co --exclude-standard` through `tar`, then `npm ci`).
+- **R8 optimisation breaks Expo's options objects unless Expo's Kotlin layer is kept.** Release
+  builds optimise since #513. Without `-keep class expo.modules.kotlin.** { *; }` in
+  `proguard-rules.pro`, every Expo call that takes an options object failed, in release builds
+  only: the phone's location ("Failed to get current location") and saving a photo downloaded
+  from the camera ("The 3rd argument cannot be cast to type ...WritingOptions",
+  NullPointerException). Keeping kotlin-reflect did not help. Jest, `tsc` and debug builds
+  cannot see this, and release builds drop the app's own logs (`logger.ts` logs only in
+  `__DEV__`), so test any R8 or keep-rule change on a phone. For that, a local release build
+  with `applicationIdSuffix '.expo'` on the release buildType installs over the dev app (same
+  debug key, data kept), and `npx expo run:android --variant release --no-bundler` loads
+  `.env.development` so it points at cloud dev; never commit the suffix (20 November 2026).
+- **A release build inside `.claude/worktrees` fails in CMake with "Filename longer than 260
+  characters".** The object paths embed the absolute path of each autolinked C++ source, and
+  CMake stops shortening them once the folder path passes its limit. A debug build at the same
+  depth still fits. Add `externalNativeBuild { cmake { arguments "-DCMAKE_OBJECT_PATH_MAX=259" } }`
+  to `defaultConfig` for the local build only, or build from a shorter path; a `subst` drive at
+  the project root breaks Expo autolinking, which cannot find `package.json` at a drive root.
+  A junctioned `node_modules` makes it worse (sources outside the tree), so copy it for real.

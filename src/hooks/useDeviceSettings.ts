@@ -76,11 +76,25 @@ export const OP_PARAMETER = {
     FLASH_TOD_START: 35,
     /** FLASH_MODE time of day: minutes the flash stays on, wrapping past midnight */
     FLASH_TOD_DURATION: 36,
+    /**
+     * RP camera auto-exposure state, written by the firmware, not user-set:
+     * the exposure in lines (8-5000) the AE loop last reached, restored at the
+     * next wake when op29 is 1 so AE starts there instead of the init table's
+     * 2368 lines (Seeed PR #283). 0 = none saved. Kept out of FACTORY_DEFAULTS.
+     */
+    CAM_AE_EXPOSURE: 37,
+    /**
+     * RP camera auto-exposure state, written by the firmware, not user-set:
+     * the analog gain code (0-960 = 1x-16x) reached with op37, restored with
+     * it (Seeed PR #283). Kept out of FACTORY_DEFAULTS.
+     */
+    CAM_AE_GAIN: 38,
 } as const
 
 /**
- * op32 when LoRaWAN is on: the 12-hour ping the BLE processor has always used
- * ("Ping timer set to 43200s"), and the factory default.
+ * op32's factory default: the 12-hour ping the BLE processor has always used
+ * ("Ping timer set to 43200s"). A reset writes it, so a reset camera matches
+ * the firmware's own default.
  */
 export const LORAWAN_PING_DEFAULT_MINUTES = 720
 
@@ -154,7 +168,9 @@ export const FACTORY_DEFAULTS: Record<number, number> = {
     [OP_PARAMETER.FLASH_LED]: 0,
     [OP_PARAMETER.MODEL_PROJECT]: 0,
     [OP_PARAMETER.MODEL_VERSION]: 0,
-    [OP_PARAMETER.MODEL_THRESHOLD]: 18,
+    // A percent since Seeed PR #289, and 60 is that firmware's own default.
+    // Older firmware reads it as the raw int8 output, (60 + 128) / 256 = 73%.
+    [OP_PARAMETER.MODEL_THRESHOLD]: 60,
     [OP_PARAMETER.MD_SENSITIVITY]: 1,
     [OP_PARAMETER.TEST_MODE_BITS]: 0,
     [OP_PARAMETER.IMAGES_COUNT]: 0,
@@ -214,6 +230,11 @@ export const FACTORY_DEFAULTS: Record<number, number> = {
     [OP_PARAMETER.FLASH_MODE]: 0,
     [OP_PARAMETER.FLASH_TOD_START]: 0,
     [OP_PARAMETER.FLASH_TOD_DURATION]: 0,
+    // op37 CAM_AE_EXPOSURE and op38 CAM_AE_GAIN are deliberately absent. The
+    // firmware writes them itself on every wake, so a reset to 0 at each
+    // deployment would throw away the exposure the camera has reached, and the
+    // first wakes at a bright site would start from the init table again;
+    // configVerification would also flag values that change on every wake.
 }
 
 

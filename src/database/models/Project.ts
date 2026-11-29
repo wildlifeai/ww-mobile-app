@@ -21,6 +21,8 @@ export default class Project extends Model {
     @field('timelapse_interval_seconds') timelapseIntervalSeconds?: number | null
     @field('record_gps_in_images') recordGpsInImages!: boolean
     @field('lorawan_required') lorawanRequired!: boolean
+    /** Minutes between LoRaWAN check-ins, written as op32 when LoRaWAN is required (#551). Set on the website. */
+    @field('lorawan_ping_minutes') lorawanPingMinutes!: number
     /** Capture flash mode written to the device as op34: off | light_sensor | always_on | time_of_day */
     @text('flash_mode') flashMode!: string
     /** LED the capture flash uses, written as op13: white | ir */
@@ -33,9 +35,11 @@ export default class Project extends Model {
     @field('photos_per_trigger') photosPerTrigger!: number
     /** Milliseconds between those pictures, 200 to 2000, written as op6 */
     @field('photo_interval_milliseconds') photoIntervalMilliseconds!: number
-    /** On-device detection threshold, percent, 50 to 99, written as op16 = ceil(pct * 2.56) - 128 */
+    /** On-device detection threshold, percent, 50 to 99, written as op16 unchanged (Seeed PR #289) */
     @field('detection_threshold_pct') detectionThresholdPct!: number
     @field('is_archived') isArchived!: boolean
+    /** The project's GBIF dataset, set on the website for the GBF report (ww-backend #329) */
+    @text('gbif_dataset_key') gbifDatasetKey?: string | null
     @text('project_image') projectImage?: string | null
     @text('website') website?: string | null
     @text('created_by') createdBy?: string

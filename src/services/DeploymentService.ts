@@ -75,6 +75,7 @@ export const DeploymentService = {
             sdCardAvailableKbAtStart?: number
             lorawanRssiAtStart?: number
             lorawanSnrAtStart?: number
+            lorawanPingMinutes?: number
         }
     ): Promise<Deployment> => {
         log('[DeploymentService] Creating deployment:', data.name)
@@ -161,6 +162,7 @@ export const DeploymentService = {
                     deployment.sdCardAvailableKbAtStart = data.sdCardAvailableKbAtStart
                     deployment.lorawanRssiAtStart = data.lorawanRssiAtStart
                     deployment.lorawanSnrAtStart = data.lorawanSnrAtStart
+                    deployment.lorawanPingMinutes = data.lorawanPingMinutes
 
                     log('[DeploymentService] Preparation function complete')
                 })
@@ -635,6 +637,7 @@ export function mapModelToPayload(model: Deployment): any {
         ai_model_id: model.aiModelId || null,
         ble_firmware_id: model.bleFirmwareId || null,
         himax_firmware_id: model.himaxFirmwareId || null,
+        lorawan_ping_minutes: model.lorawanPingMinutes ?? null,
         battery_level_at_start: model.batteryLevelAtStart ?? null,
         sd_card_total_kb_at_start: model.sdCardTotalKbAtStart ?? null,
         sd_card_available_kb_at_start: model.sdCardAvailableKbAtStart ?? null,

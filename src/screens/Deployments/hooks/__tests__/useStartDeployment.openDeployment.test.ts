@@ -1,9 +1,10 @@
 import { renderHook, act } from '@testing-library/react-native'
 import { Alert } from 'react-native'
 
-import { useStartDeployment } from '../useStartDeployment'
+import { useStartDeployment, cameraFirmwareFrom } from '../useStartDeployment'
 import { DeploymentService } from '../../../../services/DeploymentService'
 import * as pipeline from '../../../../ble/workflows/deploymentPipeline'
+import { NO_CAPTURE_METHOD } from '../../../../utils/projectCaptureMethod'
 import { resetFakeDatabase, seedRows } from '../../../../../tests/setup/helpers/fakeDatabase'
 
 /**
@@ -17,7 +18,7 @@ const mockState = {
 	devices: { 'ble-1': { id: 'ble-1', name: 'WILD-TEST', connected: true } },
 	authentication: { user: { id: 'user-1' }, currentOrganisation: { id: 'org-1' } },
 }
-const mockProject = { id: 'project-1', name: 'Sinbad Gully', capture_method_id: null, model_id: null, lorawan_required: false }
+const mockProject = { id: 'project-1', name: 'Sinbad Gully', capture_method_id: 1 as number | null, model_id: null, lorawan_required: false }
 const mockExecute = jest.fn(async (command: string): Promise<any> => {
 	if (command === 'getops') return Array(37).fill('0')
 	if (command === 'slots') return { running: 'RP3' }
@@ -66,15 +67,18 @@ jest.mock('../../../../ble/protocol/commandRegistry', () => ({
 }))
 jest.mock('../../../../ble/workflows/checkSdCard', () => ({ checkSdCard: jest.fn() }))
 jest.mock('../../../../ble/workflows/lorawanPing', () => ({
-	pingLorawan: jest.fn(), lorawanRequiredWarning: jest.fn(), LORAWAN_REQUIRED_WARNING: 'LoRaWAN',
+	testLorawan: jest.fn(), lorawanRequiredWarning: jest.fn(), LORAWAN_REQUIRED_WARNING: 'LoRaWAN',
+	lorawanRegistrationWarning: jest.fn(), LORAWAN_REGISTRATION_WARNING: 'This camera',
+	requestLorawanCheckIn: jest.fn(async () => 'sent'), describeLorawanCheckIn: jest.fn(() => 'LoRaWAN: first check-in sent'),
 }))
 jest.mock('../../../../ble/protocol/selfTestCache', () => ({ selfTestCache: { getFresh: jest.fn() } }))
 jest.mock('../../../../ble/workflows/deploymentPipeline', () => ({
+	resolveFirmwareIds: jest.fn(async () => ({})),
 	syncAiModel: jest.fn(), syncTime: jest.fn(), resetOps: jest.fn(async () => null),
 	configureDevice: jest.fn(), measureLight: jest.fn(),
 }))
 jest.mock('../../../../providers/BleEngineProvider', () => ({ useBleActions: jest.fn() }))
-jest.mock('../../../../hooks/useDeploymentConfiguration', () => ({ useDeploymentConfiguration: () => ({ configure: mockConfigure }) }))
+jest.mock('../../../../hooks/useDeploymentConfiguration', () => ({ useDeploymentConfiguration: () => ({ configure: mockConfigure }), deploymentPingMinutes: () => null }))
 jest.mock('../../../../hooks/useBle', () => ({ useBle: () => ({ disconnectDevice: jest.fn() }) }))
 jest.mock('../../../../hooks/useGPSLocation', () => ({ useGPSLocation: () => ({ getLocation: mockGetLocation, location: null }) }))
 jest.mock('../../../../hooks/useDeviceSettings', () => ({
@@ -93,10 +97,10 @@ const settle = async () => {
 	await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve() })
 }
 
-const mount = async () => {
+const mount = async (initPayload?: any) => {
 	const navigation = { addListener: jest.fn(() => jest.fn()), navigate: jest.fn(), canGoBack: jest.fn(() => false) }
 	const hook = renderHook(() => useStartDeployment({
-		deviceId: 'device-1', bleDeviceId: 'ble-1', projectId: 'project-1', navigation,
+		deviceId: 'device-1', bleDeviceId: 'ble-1', projectId: 'project-1', navigation, initPayload,
 	}))
 	await settle()
 	expect(hook.result.current.project?.id).toBe('project-1')
@@ -114,6 +118,33 @@ beforeEach(() => {
 	resetFakeDatabase()
 	seedRows('user_roles', [{ userId: 'user-1', role: 'project_member', scopeType: 'project', scopeId: 'project-1', isActive: true }])
 	createDeployment.mockResolvedValue({ id: 'dep-new-0001', deploymentStart: new Date() })
+})
+
+// #561: no capture method writes no capture settings, so the camera would never
+// take a picture by itself. The start stops, as for a person without the role.
+describe('a project with no capture method (#561)', () => {
+	afterEach(() => { mockProject.capture_method_id = 1 })
+
+	it('shows the reason as soon as the project is chosen', async () => {
+		mockProject.capture_method_id = null
+		const { result } = await mount()
+
+		expect(result.current.startRefusalReason).toBe(NO_CAPTURE_METHOD)
+	})
+
+	it('stops the start before the server or the camera is asked', async () => {
+		mockProject.capture_method_id = null
+		checkServer.mockResolvedValue({ kind: 'none' })
+		const { result } = await mount()
+
+		await start(result)
+
+		expect(Alert.alert).toHaveBeenCalledWith('Cannot Start Monitoring', NO_CAPTURE_METHOD)
+		expect(checkServer).not.toHaveBeenCalled()
+		expect(mockExecute).not.toHaveBeenCalled()
+		expect(createDeployment).not.toHaveBeenCalled()
+		expect(result.current.submitting).toBe(false)
+	})
 })
 
 describe('Start Monitoring and an open deployment on the server (#448)', () => {
@@ -157,5 +188,60 @@ describe('Start Monitoring and an open deployment on the server (#448)', () => {
 		expect(mockExecute).toHaveBeenCalledWith('getops')
 		expect(createDeployment).toHaveBeenCalled()
 		expect(Alert.alert).not.toHaveBeenCalled()
+	})
+})
+
+// #559: Update software on the same visit changes the builds after the
+// connection read them, so the screen passes its own latest reading.
+describe('the builds a deployment records (#559)', () => {
+	const connection = { deviceFirmwareVersion: '00.30.62', himaxFirmwareVersion: 'WW500_C02 01:04:15 Nov 27 2026' }
+
+	beforeEach(() => checkServer.mockResolvedValue({ kind: 'none' }))
+
+	it("uses the screen's reading after an update, not the connection's", async () => {
+		const { result } = await mount(connection)
+		const camera = { bleVersion: '0.30.63', aiVersion: 'WW500_C02 08:07:31 Nov 27 2026' }
+
+		await act(async () => { await result.current.handleStartDeployment(camera) })
+
+		expect(pipeline.resolveFirmwareIds).toHaveBeenCalledWith(mockSession, camera)
+		expect((pipeline.syncAiModel as jest.Mock).mock.calls[0][6]).toBe('0.30.63')
+	})
+
+	it('asks the camera when the screen has no reading', async () => {
+		const { result } = await mount(connection)
+
+		await act(async () => { await result.current.handleStartDeployment({ bleVersion: null, aiVersion: null }) })
+
+		expect(pipeline.resolveFirmwareIds).toHaveBeenCalledWith(mockSession, { bleVersion: null, aiVersion: null })
+	})
+
+	it("keeps the connection's reading when no screen passes one", async () => {
+		const { result } = await mount(connection)
+
+		await start(result)
+
+		expect(pipeline.resolveFirmwareIds).toHaveBeenCalledWith(mockSession, {
+			bleVersion: '00.30.62', aiVersion: 'WW500_C02 01:04:15 Nov 27 2026',
+		})
+	})
+})
+
+describe('cameraFirmwareFrom (#559)', () => {
+	const status = (ble: string | null, himax: string | null, isChecking = false) =>
+		({ isChecking, statuses: { ble: { currentVersion: ble }, himax: { currentVersion: himax } } }) as any
+
+	it('passes the versions the screen read', () => {
+		expect(cameraFirmwareFrom(status('0.30.63', 'WW500_C02 08:07:31 Nov 27 2026')))
+			.toEqual({ bleVersion: '0.30.63', aiVersion: 'WW500_C02 08:07:31 Nov 27 2026' })
+	})
+
+	it('leaves an unknown version to the camera', () => {
+		expect(cameraFirmwareFrom(status('Unknown', null))).toEqual({ bleVersion: null, aiVersion: null })
+	})
+
+	it('leaves both to the camera while the screen is still reading them', () => {
+		expect(cameraFirmwareFrom(status('0.30.62', 'WW500_C02 01:04:15 Nov 27 2026', true)))
+			.toEqual({ bleVersion: null, aiVersion: null })
 	})
 })

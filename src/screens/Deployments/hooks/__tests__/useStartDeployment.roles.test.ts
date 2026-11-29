@@ -19,7 +19,7 @@ const mockState = {
 	devices: { 'ble-1': { id: 'ble-1', name: 'WILD-TEST', connected: true } },
 	authentication: { user: { id: 'user-1' }, currentOrganisation: { id: 'org-1' } },
 }
-const project = (id: string, name: string) => ({ id, name, capture_method_id: null, model_id: null, lorawan_required: false })
+const project = (id: string, name: string) => ({ id, name, capture_method_id: 1, model_id: null, lorawan_required: false })
 const mockProjects = [project('project-1', 'Sinbad Gully'), project('project-2', 'Orokonui'), project('project-3', 'Zealandia')]
 const mockExecute = jest.fn(async (command: string): Promise<any> => {
 	if (command === 'getops') return Array(37).fill('0')
@@ -72,15 +72,18 @@ jest.mock('../../../../ble/protocol/commandRegistry', () => ({
 }))
 jest.mock('../../../../ble/workflows/checkSdCard', () => ({ checkSdCard: jest.fn() }))
 jest.mock('../../../../ble/workflows/lorawanPing', () => ({
-	pingLorawan: jest.fn(), lorawanRequiredWarning: jest.fn(), LORAWAN_REQUIRED_WARNING: 'LoRaWAN',
+	testLorawan: jest.fn(), lorawanRequiredWarning: jest.fn(), LORAWAN_REQUIRED_WARNING: 'LoRaWAN',
+	lorawanRegistrationWarning: jest.fn(), LORAWAN_REGISTRATION_WARNING: 'This camera',
+	requestLorawanCheckIn: jest.fn(async () => 'sent'), describeLorawanCheckIn: jest.fn(() => 'LoRaWAN: first check-in sent'),
 }))
 jest.mock('../../../../ble/protocol/selfTestCache', () => ({ selfTestCache: { getFresh: jest.fn() } }))
 jest.mock('../../../../ble/workflows/deploymentPipeline', () => ({
+	resolveFirmwareIds: jest.fn(async () => ({})),
 	syncAiModel: jest.fn(), syncTime: jest.fn(), resetOps: jest.fn(async () => null),
 	configureDevice: jest.fn(), measureLight: jest.fn(),
 }))
 jest.mock('../../../../providers/BleEngineProvider', () => ({ useBleActions: jest.fn() }))
-jest.mock('../../../../hooks/useDeploymentConfiguration', () => ({ useDeploymentConfiguration: () => ({ configure: mockConfigure }) }))
+jest.mock('../../../../hooks/useDeploymentConfiguration', () => ({ useDeploymentConfiguration: () => ({ configure: mockConfigure }), deploymentPingMinutes: () => null }))
 jest.mock('../../../../hooks/useBle', () => ({ useBle: () => ({ disconnectDevice: jest.fn() }) }))
 jest.mock('../../../../hooks/useGPSLocation', () => ({ useGPSLocation: () => ({ getLocation: mockGetLocation, location: null }) }))
 jest.mock('../../../../hooks/useDeviceSettings', () => ({

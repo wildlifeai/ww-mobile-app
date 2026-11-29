@@ -17,13 +17,15 @@ The Engineer Console is accessible from the side drawer at any time, independent
 
 ### DFU Recovery (Device Firmware Update)
 
-If a device becomes stuck in Nordic DFU mode (advertising as `DfuTarg` with the `fe59` service UUID), it will be **invisible** to the normal Scanner tab to prevent users from accidentally interrupting operations. 
+A WW500 in its DFU bootloader advertises as `WW500_DFU` (Nordic's default, `DfuTarg`, is recognised too: `isDfuBootloader` in [helpers.ts](../../src/utils/helpers.ts)) with the `fe59` service, and answers no camera command. Holding the middle button for 10 seconds puts a camera there. The Scanner hides it. The Engineer Console finds it and opens the Bluetooth update straight away, without connecting:
 
-To rescue a device in DFU mode:
-1. Open the Engineer Console.
-2. The Engineer Console scanner automatically includes the DFU service UUID in its scan.
-3. When the `DfuTarg` device is discovered, the Engineer Console will immediately intercept it and route you to the **DFU Firmware Update** screen.
-4. From there, you can select a firmware ZIP file from your phone and flash the device back to a working state.
+- **Start Update** flashes the catalogue's latest Bluetooth build, downloaded or already cached by the offline prefetch.
+- **Flash a file from this phone** flashes a `.zip` picked on the phone, for a build the catalogue does not have.
+
+When the flash is done the camera restarts on the new firmware under its own name; connect to it again.
+
+> [!IMPORTANT]
+> With valid firmware on the camera, the bootloader gives up after two minutes without a flash and restarts it (`Inactivity timeout.` on the nRF console), so start the flash within that time. A camera whose firmware is broken stays in the bootloader.
 
 ---
 
@@ -74,11 +76,20 @@ Direct commands handled by the BLE chip, no `AI` prefix.
 
 | Command | Response | Purpose |
 |---------|----------|---------|
-| `get deveui` | `DevEui: XX:XX:...` | Read LoRaWAN DevEUI |
+| `get deveui` | `DevEui: 70:B3:D5:7E:D0:07:00:01` / `Failed N` | Read LoRaWAN DevEUI. Registration records it (#536) |
 | `get appeui` | `AppEui: XX:XX:...` | Read LoRaWAN AppEUI (JoinEUI) |
-| `join` | `Already joined` / `OK` / `Wrong state: ...` | Request LoRaWAN join |
-| `ping` | `OK` / `Not joined yet.` / `Busy` | Send LoRaWAN test packet |
+| `join` | `Already joined` / `OK` / `OK (one-off join, LoRaWAN is off)` (BLE 0.30.56 on, op32 at 0) / `Wrong state: ...` | Request LoRaWAN join. While LoRaWAN is off it joins once and leaves op32 as it is. Ends in `Joined.` or `Failed to join.` |
+| `ping` | `OK` / `Not joined yet.` / `Busy` / `LoRaWAN is off. Use 'AI setop 32 <minutes>' or 'join'` (BLE 0.30.56 on, op32 at 0) | Send LoRaWAN test packet, a confirmed uplink: `Uplink message acknowledged.` or `Uplink message NOT acknowledged.` follows |
 | `network` | `RSSI: -85dB, SNR: 7dB, PER: 0%. Last seen 3 minutes ago.` | Most recent LoRaWAN signal quality |
+
+The nRF also tells a connected phone about its radio unasked: `Joined.` or `Failed to join.`
+after a join, `Uplink message acknowledged.` or `Uplink message NOT acknowledged.` after each
+confirmed uplink, and `Downlink message. RSSI=-19dBm SNR=15dB. Rx 0 bytes.` for every downlink,
+an acknowledgement included. A failed join or uplink is one attempt: the camera tries again by
+itself, up to six times with the wait doubling from 5 s, says `Retrying transmission now.` each
+time, and ends with `Join failed after N retries. ...`, `Uplink failed after N retries. ...` or
+`Empty packet failed after N retries. ...` when it stops. Start Monitoring's LoRaWAN Signal test
+reads them (`parseLorawanRadioLine` in `commandRegistry.ts`, #552, #560).
 
 #### LED Diagnostics
 
@@ -154,6 +165,7 @@ so rather than the button failing:
 | `Captured 1 images. Last is` with an old name or none, and no new file | op18 bit 3, `TEST_BIT_SKIP_FILE_CREATION`, was left set by a motion test that did not finish | `AI setop 18 0` |
 | `Capture failed after N of M images: <reason>` | AI firmware from Seeed PR #275 on abandons a capture after a camera datapath fault (`EDM WDT2 timeout`, `No frame`) and no longer retries by itself. N photos were saved | Tap again. The app's own flows show this line instead of waiting out a timeout (#476) |
 | `Error: no captures until after the first sleep.` | The same firmware takes no capture or light check between a cold boot (power-on, RESET, `AI reset`, `AI switchslot`, a firmware update, a reset after a fault) and its first sleep | Wait for `Sleep`, then tap again. The app's own flows do this by themselves (#476) |
+| `Error: going to sleep, try again.` | AI firmware from Seeed #296 takes no capture or light check once it is on its way to sleep, and from Seeed #207 no `setop`, `setdid`, `setgps` or `md` either: its settings are already saved, so nothing was set | The same: wait for `Sleep`, then tap again. The app's own flows do this by themselves (#535) |
 
 It is a real capture in every other way: it counts toward op19, runs the AI model if one is
 loaded, and when automatic camera switching (op26) is on, its light check can schedule a slot
@@ -162,7 +174,7 @@ wake, so to photograph with it, let the device sleep first.
 
 ### OP Parameter Index
 
-The complete index (`OP_PARAMETER` enum + `FACTORY_DEFAULTS`) is defined in [`useDeviceSettings.ts`](../../src/hooks/useDeviceSettings.ts). That file is the **single source of truth** for all parameter indices and default values. The range extends well past OP 20 (MD illumination, AE thresholds, white balance, camera resolution); read the enum rather than assuming an upper bound.
+The complete index (`OP_PARAMETER` enum + `FACTORY_DEFAULTS`) is defined in [`useDeviceSettings.ts`](../../src/hooks/useDeviceSettings.ts). That file is the **single source of truth** for all parameter indices and default values. The range extends well past OP 20 (MD illumination, AE thresholds, white balance, LoRaWAN ping, flash mode); read the enum rather than assuming an upper bound.
 
 The following subset is directly used during deployment:
 
@@ -179,15 +191,21 @@ The following subset is directly used during deployment:
 | 13 | `FLASH_LED` | Which LED the capture flash uses: 0 = none, 1 = visible, 2 = IR. Written from the project's `flash_led` at deployment |
 | 14 | `MODEL_PROJECT` | Currently loaded AI model ID |
 | 15 | `MODEL_VERSION` | Currently loaded AI model version |
-| 16 | `MODEL_THRESHOLD` | The score the model's int8 output must reach: q means probability (q + 128) / 256. Both deployment flows write the project's `detection_threshold_pct` as `ceil(pct * 2.56) - 128` (#342), see E under [Device Configuration](./05-DEVICE-FLOWS.md#device-configuration-usedeploymentconfiguration); the reset sets 18, which is 57%, the column default |
-| 17 | `MD_SENSITIVITY` | The project's sensitivity for activity/mixed (low 1, medium 2, high 3; medium when the project has none), 0 for timelapse. Only the HM0360 image applies it until Seeed #211 |
+| 16 | `MODEL_THRESHOLD` | Detection threshold, a percent (0 to 100) since Seeed PR #289: how sure the model must be of the target. Both deployment flows write the project's `detection_threshold_pct` unchanged (#342, #520), see E under [Device Configuration](./05-DEVICE-FLOWS.md#device-configuration-usedeploymentconfiguration); the reset sets 60, the firmware's default. Older firmware reads it as the raw int8 output, probability (q + 128) / 256 |
+| 17 | `MD_SENSITIVITY` | The project's sensitivity for activity/mixed (low 1, medium 2, high 3; medium when the project has none). Timelapse leaves it as the reset left it: since Seeed PR #276 it takes 1 to 3 only. Only the HM0360 image applies it until Seeed #211 |
 | 18 | `TEST_MODE_BITS` | Diagnostic bitmask (bit 1 = `TEST_BIT_SAVE_BMP`, bit 3 = `TEST_BIT_SKIP_FILE_CREATION`). Neither deployment writes it since 21 September 2026; the reset leaves it 0 |
 | 19 | `IMAGES_COUNT` | Total images captured (reset on new deployment) |
 | 20 | `IMAGES_FILE_INDEX` | Image subdirectory counter (reset on new deployment) |
-| 32 | `LORAWAN_PING_MINUTES` | LoRaWAN ping period in minutes, 0 = never join. Factory 720 (12 h); a deployment writes 720 or 0 from the project's `lorawan_required`. Was `CAM_RESOLUTION` before ae_review, so firmware without op34 is never written |
+| 32 | `LORAWAN_PING_MINUTES` | LoRaWAN ping period in minutes, 0 = never join. Factory 720 (12 h), which a reset writes; a deployment writes the project's check-in period (`projects.lorawan_ping_minutes`, set on the website, default 240, #551) or 0 from the project's `lorawan_required`, and records it as `deployments.lorawan_ping_minutes`. Was `CAM_RESOLUTION` before ae_review, so firmware without op34 is never written |
 | 34 | `FLASH_MODE` | When the flash is armed: 0 = off, 1 = light sensor, 2 = always on, 3 = time of day. Written from the project's `flash_mode`. With op13 it is the gate the firmware's `ledFlashIsActive()` tests, so it also decides whether motion frames get IR light at night |
 | 35 | `FLASH_TOD_START` | Time-of-day mode only: minutes after midnight UTC when the flash turns on |
 | 36 | `FLASH_TOD_DURATION` | Time-of-day mode only: how many minutes it stays on, wrapping past midnight |
+
+Ops 37 `CAM_AE_EXPOSURE` and 38 `CAM_AE_GAIN` (Seeed PR #283) are the exposure and gain the RP
+camera's auto-exposure last reached, which the firmware saves and restores at the next wake. They
+are state, not settings: no screen shows them, and the reset and the deployments never write them,
+so a camera keeps the exposure it has learnt. The BLE firmware's `getop -1` stops at op36 until its
+own table grows.
 
 ### OP Bulk Fetch Optimization (`AI getop -1`)
 
@@ -204,9 +222,9 @@ All deployment flows use the **bulk parameter fetch** command to minimize BLE ro
 
 | Method | Commands | Notes |
 |--------|----------|-------|
-| Activity Detection | `setop 17 1`, `setop 11 1000`, `setop 7 0`, `setop 8 1000`, `setop 10 1` | MD on, timelapse off |
-| Timelapse | `setop 17 0`, `setop 11 0`, `setop 7 <secs>`, `setop 8 1000`, `setop 10 1` | MD off, timelapse on |
-| Mixed | `setop 17 1`, `setop 11 1000`, `setop 7 <secs>`, `setop 8 1000`, `setop 10 1` | MD on + timelapse on |
+| Activity Detection | `setop 17 <1 to 3>`, `setop 11 1000`, `setop 7 0`, `setop 8 1000`, `setop 10 1` | MD on at the project's sensitivity, timelapse off |
+| Timelapse | `setop 11 0`, `setop 7 <secs>`, `setop 8 1000`, `setop 10 1` | MD off (op11 = 0; op17 is not written), timelapse on |
+| Mixed | `setop 17 <1 to 3>`, `setop 11 1000`, `setop 7 <secs>`, `setop 8 1000`, `setop 10 1` | MD on + timelapse on |
 
 Camera enable (`setop 10 1`) is always sent **last** to avoid premature triggers. All writes are conditional: unchanged values are skipped. A Start Monitoring burst then raises `setop 8` past the picture interval, see D under [Device Configuration](./05-DEVICE-FLOWS.md#device-configuration-usedeploymentconfiguration).
 
@@ -261,12 +279,13 @@ trying to do rather than by the mechanism underneath.
 
 | Flow | What It Does |
 |------|-------------|
-| `UPDATE_BLE_FIRMWARE` | Nordic nRF52 OTA update (ZIP) via the DFU screen. |
+| `UPDATE_BLE_FIRMWARE` | Nordic DFU update of the nRF: the catalogue's latest, or a `.zip` picked on the phone. |
 | `UPDATE_HIMAX_FIRMWARE` | Himax AI processor update (`AI firmware <file> <0xCRC>`, then `AI reset` and `AI dpd`). Normally flashes **both** camera-variant images, see [Himax-Firmware-Update.md](../resources/Himax-Firmware-Update.md#dual-image-update-camera-variant-pair). An update this phone left part way is finished instead, ending on the camera it started on. |
-| `FIRMWARE_STATUS` | One line per chip, up to date or update available, with Update. With one camera's AI build in the catalogue, the AI line names the camera whose firmware is missing instead ([why](../resources/Himax-Firmware-Update.md#one-cameras-build-only)). An AI update this phone ran that stopped between its two images reads "Update not finished", with Finish update ([why](../resources/Himax-Firmware-Update.md#an-update-that-stopped-between-images)). Also reached from Start Monitoring, so the screen is production code, not only a bench tool. |
+| `FIRMWARE_STATUS` | One line per chip, up to date or update available, with Update. With one camera's AI build in the catalogue, the AI line names the camera whose firmware is missing instead ([why](../resources/Himax-Firmware-Update.md#one-cameras-build-only)). An AI update this phone ran that stopped between its two images reads "Update not finished", with Finish update ([why](../resources/Himax-Firmware-Update.md#an-update-that-stopped-between-images)). |
 | `MODEL_VALIDATION` | Full AI model lifecycle: validate metadata → download → transfer to SD → `erasemodel` → `loadmodel`. Grouped here rather than under file transfer because the transfer is how it works, not what it is for. |
 
-From the console, all three open the **engineer view** of the update screen (`engineer: true`): the build picker, the SD-card or cloud source and the transfer cards. Start Monitoring opens the operator's view, one version line, one button, one bar and one status line with the update's last steps under them, and one result line (#344).
+The firmware screens are reached from the Engineer Console only. The person deploying updates from
+Start Monitoring's **Update software**, see [05-DEVICE-FLOWS.md](./05-DEVICE-FLOWS.md#user-form).
 
 ### ⚙️ Device Configuration
 
@@ -346,30 +365,11 @@ turns motion capture back on, so a restore a dropped link leaves owed is kept on
 the next test on that camera, and a deployment drops it, because it writes op11 itself at the
 same 1000 ms the Start Monitoring card tests at.
 
-### Camera Settings Test Screen
+### Capture Picture Screen
 
-**Screen:** `CapturePictureScreen.tsx`
-**Purpose:** Capture test images with configurable flash parameters to validate LED hardware and exposure settings.
-
-**Features:**
-- **Flash:** Off / White / IR (op13) and `LED Brightness` (op9, 0-100%), via the shared
-  [`FlashSelector`](../../src/components/device/FlashSelector.tsx). Brightness only appears once a
-  flash is chosen, and picking one while op9 reads 0 raises it to 50%: the bench found op13 written
-  and the LED selected while the device reported `Flash brightness: 0%`, so the flash lit nothing
-  and nothing on screen said why. White balance was removed from this flow; op27/op28 remain in
-  `OP_PARAMETER` and are still covered by the factory reset.
-- **Direct Capture:** Triggers via `AI capture 1 1000` (direct command)
-- **DPD Synchronisation:** Before capture, writes `MD_INTERVAL=0` and `TIMELAPSE_INTERVAL=0` alongside flash OPs (9, 12, 13), then waits for Deep Power Down (`Sleep` message). This ensures CONFIG.TXT is committed with new flash parameters and zeroed background triggers.
-- **Post-Capture Cleanup:** Sends `CAMERA_ENABLED=0` (`setop 10 0`) and waits for the resulting sleep cycle, which returns the device to a clean idle state.
-- **Auto Exposure (AE) Data:** Captures console logs (`Integration time`, `Analog gain`, etc.) and renders live AE metrics with a visual AE Mean progress bar (0–255)
-- **Gallery:** Every captured image is stored with its `cameraParams` and `aeData`. Tapping a thumbnail opens a light-box modal showing the exact settings for that frame.
-
-> [!NOTE]
-> This section predates [Capture-Picture.md](../resources/Capture-Picture.md), which is how the
-> flow behaves now. The manual-capture strobe bug it used to warn about is gone: every capture,
-> `AI capture` included, arms the HM0360 STROBE from `ledFlashIsActive()` when it starts the
-> sensor (`configure_image_sensor(CAMERA_CONFIG_RUN)` in the Seeed repo's `image_task.c`, `dev`,
-> 30 September 2026). Whether the LED fires is op13 with the flash mode op34.
+**Screen:** `CapturePictureScreen.tsx`. One picture with a chosen camera and flash, its steps
+and a gallery. What it sends and in what order is in
+[Capture-Picture.md](../resources/Capture-Picture.md).
 
 > [!NOTE]
 > The flash LED hardware is driven by the Himax AI processor (HX6538), not the nRF52 (WW500). The nRF only stores and forwards the OP values; the Himax reads them from CONFIG.TXT during the capture wake cycle.
@@ -444,7 +444,7 @@ This is a compile-time setting. BMP output (via `SAVEBMP`) provides uncompressed
 **Camera Settings Test Screen** (single captures, manual parameter adjustment):
 1. Connect via Engineer Console
 2. Navigate to Flows → Camera Settings Test
-3. Select flash type (Off / Visible / IR) and brightness
+3. Select flash type (Off / White / IR) and brightness
 4. Tap "Capture Image". The image and its AE data are saved to the gallery
 5. Adjust settings and repeat. The gallery preserves per-image metadata for comparison
 
@@ -512,7 +512,7 @@ Goal: Validate MD triggers when subject is only illuminated by flash.
 | Heartbeat | 30s with nothing sent or received → sends `get heartbeat` (or reads RSSI if UART paused, which does not reach the nRF) |
 | Disconnect Detection | `WWBleDisconnectedBanner` shown on all BLE-dependent screens |
 | DFU Suppression | Banner is hidden when `dfuInProgress` is `true`, since the BLE disconnect during firmware updates is expected |
-| Disconnect Signal | `DEVICE_SIGNAL(DISCONNECT)` → `commandQueue.clearAll()`, which rejects all in-flight commands instantly |
+| Disconnect Signal | `DEVICE_SIGNAL(DISCONNECT)` → `bleTransport.clearAll()`, which rejects all in-flight commands instantly |
 | Navigation Guard | `isNavigatingAway` ref prevents spurious disconnect alerts during screen transitions |
 
 All screens use `bleDeviceRef` (a `useRef`) for device state inside timer callbacks, preventing stale closure bugs.

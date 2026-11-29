@@ -14,6 +14,8 @@ import {
 	useGetSamplingDesignsQuery,
 } from "../../../redux/api/projectsApi"
 import { formatUtcMinutes, parseUtcMinutes, resolveProjectFlash } from "../../../utils/projectFlash"
+import { captureMethodLabel } from '../../../utils/captureMethodLabel'
+import { motionSensitivityLabel } from '../../../utils/motionSensitivityLabel'
 
 export interface ProjectFormData {
 	name: string
@@ -138,12 +140,12 @@ export const useProjectDetails = (projectId: string, initialEditMode = false) =>
 
 	// Options for Select components
 	const captureMethodOptions = useMemo(() =>
-		captureMethods?.map(cm => ({ label: cm.value, value: cm.id.toString() })) || [],
+		captureMethods?.map(cm => ({ label: captureMethodLabel(cm.value), value: cm.id.toString() })) || [],
 		[captureMethods]
 	)
 
 	const sensitivityOptions = useMemo(() =>
-		activitySensitivities?.map(as => ({ label: as.value, value: as.id.toString() })) || [],
+		activitySensitivities?.map(as => ({ label: motionSensitivityLabel(as.value), value: as.id.toString() })) || [],
 		[activitySensitivities]
 	)
 

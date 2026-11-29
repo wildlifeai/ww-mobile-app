@@ -80,17 +80,22 @@ export interface CommandDefinitionOptions {
 export const CAPTURE_FAILED_LINE = /^Capture failed after \d+ of \d+ images/i;
 
 /**
- * The reply of `AI capture` and `AI light` between a cold boot and the first
- * sleep, from the same firmware. A cold boot follows power-on, RESET,
- * `AI reset`, `AI switchslot`, a firmware update, and the AI processor
- * resetting itself after a fault. The command has woken the processor, so the
- * same command sent after its next Sleep works: runCommandPipeline waits for
- * that Sleep and sends it once more, so no screen has to (#476).
+ * The replies of `AI capture` and `AI light` that ask for the command again
+ * after the processor's next Sleep:
+ * - `Error: no captures until after the first sleep.`, between a cold boot and
+ *   the first sleep. A cold boot follows power-on, RESET, `AI reset`,
+ *   `AI switchslot`, a firmware update, and the AI processor resetting itself
+ *   after a fault (#476).
+ * - `Error: going to sleep, try again.`, while the processor is already on
+ *   its way to sleep (Seeed #296; #535). Since Seeed #207 `setop`, `setdid`,
+ *   `setgps` and `md` give it too, and their `^Error:` patterns catch it.
+ * runCommandPipeline waits for that Sleep and sends the command once more, so
+ * no screen has to.
  */
-export const FIRST_SLEEP_REFUSAL = /^Error: no captures until after the first sleep/i;
+export const SLEEP_REFUSAL = /^Error: (?:no captures until after the first sleep|going to sleep, try again)/i;
 
 /** Either of the two, for the commands that capture. */
-const CAPTURE_REFUSED = new RegExp(`${CAPTURE_FAILED_LINE.source}|${FIRST_SLEEP_REFUSAL.source}`, 'i');
+const CAPTURE_REFUSED = new RegExp(`${CAPTURE_FAILED_LINE.source}|${SLEEP_REFUSAL.source}`, 'i');
 
 /**
  * Helper to create a simple single-line matching command.
@@ -98,11 +103,14 @@ const CAPTURE_REFUSED = new RegExp(`${CAPTURE_FAILED_LINE.source}|${FIRST_SLEEP_
 export function createSingleLineCommand<T>(
   name: string,
   buildCommand: (...args: any[]) => string,
-  regex: RegExp,
+  // A pattern, or one built from the command's arguments when the reply
+  // names them, as `getop` and `setop` name their op (#535)
+  pattern: RegExp | ((...args: any[]) => RegExp),
   _parseResult: (match: RegExpMatchArray, line?: string) => T,
   options?: CommandDefinitionOptions
 ): (...args: any[]) => CommandContext<T> {
   return (...args: any[]) => {
+    const regex = typeof pattern === 'function' ? pattern(...args) : pattern;
     let matchedString: string | null = null;
     let failedString: string | null = null;
 
@@ -261,20 +269,80 @@ const utcSeconds = (isoDateStr?: string): string =>
   new Date(isoDateStr || Date.now()).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 /** What the nRF did with a `ping`, the LoRaWAN uplink it sends on request. */
-export type LorawanPingReply = 'sent' | 'not_joined' | 'busy';
+export type LorawanPingReply = 'sent' | 'not_joined' | 'busy' | 'off';
 
 /**
- * The nRF's three answers to `ping`, word for word: processPing() in
- * ww-hardware MokoTech/Workspace/WildlifeWatcher_1/ble_commands.c, on dev in
- * October 2026. `OK` means joined and the uplink is scheduled, `Busy` means
- * joined but the radio is already in use, and nothing is sent for either of
- * the other two.
+ * The nRF's answers to `ping`, word for word: processPing() in ww-hardware
+ * MokoTech/Workspace/WildlifeWatcher_1/ble_commands.c. `OK` means joined and
+ * the uplink is scheduled, `Busy` means joined but the radio is already in
+ * use, and nothing is sent for the other two. `LoRaWAN is off. Use 'AI setop
+ * 32 <minutes>' or 'join'` comes from BLE 0.30.56 on, the firmware that made
+ * op32 decide the join, when op32 is 0 or not reported yet (#535).
  */
 const LORAWAN_PING_REPLIES: Record<string, LorawanPingReply> = {
   'OK': 'sent',
   'Not joined yet.': 'not_joined',
   'Busy': 'busy',
+  'LoRaWAN is off.': 'off',
 };
+
+/**
+ * What the nRF did with a `join`: processJoin() in ww-hardware ble_commands.c.
+ * `joining` is `OK`, or `OK (one-off join, LoRaWAN is off)`, the one-off join
+ * for field testing that BLE 0.30.56 and later make while op32 is 0, leaving
+ * op32 as it is. `wrong_state` is `Wrong state: <state>`, for instance a join
+ * already under way. A join ends in `Joined.` or `Failed to join.` (#552).
+ */
+export type LorawanJoinReply = 'joining' | 'already_joined' | 'wrong_state';
+
+/**
+ * What the nRF tells a connected phone about its radio unasked (#552), word for
+ * word from ww-hardware lorawan_actions.c:
+ * - `Joined.` and `Failed to join.`, OnJoinRequest(). A join accept comes from
+ *   the network server itself, so `Joined.` means a gateway heard the camera
+ *   and the network knows it.
+ * - `Uplink message acknowledged.` and `Uplink message NOT acknowledged.`,
+ *   OnTxData(), after each confirmed uplink: a `ping`, a check-in, and the
+ *   empty packets the camera sends right after it joins.
+ * - `Downlink message. RSSI=-19dBm SNR=15dB. Rx 0 bytes.`, OnRxData(), for
+ *   every downlink the camera receives, an acknowledgement included: the
+ *   strength of the gateway's signal at the camera. On Charles's bench (Nov
+ *   2026) it followed each `acknowledged` line by about 12 ms.
+ * - `Retrying transmission now.`, stateMachine.c onRetryTimerEvent(): the camera
+ *   tries a failed join or uplink again by itself, up to six times, the wait
+ *   doubling from 5 s. `Failed to join.` and `Uplink message NOT acknowledged.`
+ *   are each one attempt, not the result (#560).
+ * - `Join failed after N retries. ...`, `Uplink failed after N retries. ...`
+ *   (stateMachine.c reportRetriesFinished()) and `Empty packet failed after N
+ *   retries. ...`: the camera has stopped trying.
+ */
+export type LorawanRadioEvent =
+  | { kind: 'joined' }
+  | { kind: 'join_failed' }
+  | { kind: 'acknowledged' }
+  | { kind: 'not_acknowledged' }
+  | { kind: 'downlink'; rssi: number; snr: number }
+  | { kind: 'retrying' }
+  | { kind: 'gave_up'; retries: number };
+
+const LORAWAN_RADIO_LINES: [RegExp, (match: RegExpMatchArray) => LorawanRadioEvent][] = [
+  [/^Joined\.\s*$/, () => ({ kind: 'joined' })],
+  [/^Failed to join\.\s*$/, () => ({ kind: 'join_failed' })],
+  [/^Uplink message acknowledged\.\s*$/, () => ({ kind: 'acknowledged' })],
+  [/^Uplink message NOT acknowledged\.\s*$/, () => ({ kind: 'not_acknowledged' })],
+  [/^Downlink message\. RSSI=(-?\d+)dBm SNR=(-?\d+)dB\./, (m) => ({ kind: 'downlink', rssi: parseInt(m[1], 10), snr: parseInt(m[2], 10) })],
+  [/^Retrying transmission now\.\s*$/, () => ({ kind: 'retrying' })],
+  [/^(?:Join|Uplink|Empty packet) failed after (\d+) retries\./, (m) => ({ kind: 'gave_up', retries: parseInt(m[1], 10) })],
+];
+
+/** One of the nRF's unasked LoRaWAN lines (`LorawanRadioEvent`), or null for any other line. */
+export function parseLorawanRadioLine(line: string): LorawanRadioEvent | null {
+  for (const [pattern, read] of LORAWAN_RADIO_LINES) {
+    const match = line.match(pattern);
+    if (match) return read(match);
+  }
+  return null;
+}
 
 /**
  * The BLE processor's record of the fault it last reset itself after, the reply
@@ -457,13 +525,26 @@ export const commandRegistry = {
    * is the command failing: callers go through `workflows/lorawanPing.ts`,
    * which says what each one means. Until #348 the Signal Test waited for
    * `Pong`, which the nRF never sends, so every test timed out. Never retried,
-   * because a lost `OK` still sent an uplink.
+   * because a lost `OK` still sent an uplink. Whether the network heard it
+   * comes afterwards, unasked (`parseLorawanRadioLine`).
    */
   ping: createSingleLineCommand<LorawanPingReply>(
     'ping',
     () => 'ping',
-    /^(OK|Not joined yet\.|Busy)$/,
+    /^(OK$|Not joined yet\.$|Busy$|LoRaWAN is off\.)/,
     (match) => LORAWAN_PING_REPLIES[match[1]],
+    { retryPolicy: { maxRetries: 0 } }
+  ),
+  /**
+   * Ask the nRF to join the LoRaWAN network now (`LorawanJoinReply`). While
+   * LoRaWAN is off it joins once without turning it on. Never retried: a lost
+   * `OK` still started a join.
+   */
+  join: createSingleLineCommand<LorawanJoinReply>(
+    'join',
+    () => 'join',
+    /^(?:(OK)(?: \(one-off join, LoRaWAN is off\))?\s*$|(Already joined)\s*$|(Wrong state): )/,
+    (match) => (match[1] ? 'joining' : match[2] ? 'already_joined' : 'wrong_state'),
     { retryPolicy: { maxRetries: 0 } }
   ),
   network: createSingleLineCommand<{ rssi: number; snr: number; joined: boolean }>(
@@ -501,12 +582,18 @@ export const commandRegistry = {
   ),
 
   // -- Deployment & Operations --
+  //
+  // `^Error:` on setdid and setgps, as on setop and md: since Seeed #207 all
+  // four reply `Error: going to sleep, try again.` while the camera saves its
+  // settings for sleep, and set nothing. runCommandPipeline waits for that
+  // Sleep and sends the command again. Without the pattern the refusal matched
+  // nothing and the command sat out its 8 s before a retry.
   setdid: createSingleLineCommand<boolean>(
     'setdid',
     (uuid: string | null) => `AI setdid ${uuid || '00000000-0000-0000-0000-000000000000'}`,
     /^Deployment ID set to/i,
     () => true,
-    { timeoutMs: 8000, failureRegex: /invalid/i, retryPolicy: { maxRetries: 3 } }
+    { timeoutMs: 8000, failureRegex: /invalid|^Error:/i, retryPolicy: { maxRetries: 3 } }
   ),
 
   setgps: createSingleLineCommand<boolean>(
@@ -514,13 +601,15 @@ export const commandRegistry = {
     (gpsString: string) => `AI setgps ${gpsString}`,
     /^Device GPS set/i,
     () => true,
-    { timeoutMs: 8000, failureRegex: /format error/i }
+    { timeoutMs: 8000, failureRegex: /format error|^Error:/i }
   ),
 
   setop: createSingleLineCommand<boolean>(
     'setop',
     ({ index, value }: { index: number, value: number | string }) => `AI setop ${index} ${value}`,
-    /^(?:Set\s+OpParam.*?|Op(?:Param)?(?:\s+|\[)\d+\]?\s*=)/i,
+    // Only this op's reply: a server's op get or set by downlink (ww-hardware
+    // PR #81) sends its reply to a connected phone too, unasked (#535)
+    ({ index }: { index: number }) => new RegExp(`^(?:Set\\s+OpParam\\s+${index}(?!\\d)|Op(?:Param)?(?:\\s+|\\[)${index}\\]?\\s*=)`, 'i'),
     () => true,
     // 8s timeout: DPD wake cycle (boot → selftest → process → respond)
     // takes 3-5s. Default 3s caused premature retries/duplicates.
@@ -546,7 +635,8 @@ export const commandRegistry = {
   getop: createSingleLineCommand<string>(
     'getop',
     (index: number | string) => `AI getop ${index}`,
-    /^Op(?:Param)?(?:\s+|\[)\d+\]?\s*=\s*(.*)$/i,
+    // Only this op's reply, as for setop (#535)
+    (index: number | string) => new RegExp(`^Op(?:Param)?(?:\\s+|\\[)${index}\\]?\\s*=\\s*(.*)$`, 'i'),
     (match) => match[1].trim(),
     // 8s: AI processor may need DPD wake cycle (3-5s)
     //
@@ -604,7 +694,7 @@ export const commandRegistry = {
     // The cold-boot refusal (#476) is a failure too, so it ends the command at
     // once and runCommandPipeline sends it again after the next Sleep. It is
     // never `Unrecognised`, so it cannot reach the fall-back-to-a-capture path.
-    { timeoutMs: 8000, retryPolicy: { maxRetries: 0 }, failureRegex: new RegExp(`^Unrecognised|^Failed to queue light check|${FIRST_SLEEP_REFUSAL.source}`, 'i') },
+    { timeoutMs: 8000, retryPolicy: { maxRetries: 0 }, failureRegex: new RegExp(`^Unrecognised|^Failed to queue light check|${SLEEP_REFUSAL.source}`, 'i') },
   ),
 
   /**
@@ -696,11 +786,20 @@ export const commandRegistry = {
   ),
 
   // -- LoRaWAN Network Commands --
+  /**
+   * The camera's LoRaWAN DevEUI, answered by the nRF itself (`getKey` in
+   * ww-hardware `ble_commands.c`): `DevEui: ` and eight bytes of colon-separated
+   * hex, or `Failed <LoRaMacStatus_t>` when it cannot read it. Returned as 16
+   * hex digits, uppercase and without separators, the form The Things Network
+   * sends and `devices.device_eui` is matched on (#536). Not retried: registration
+   * goes on without it.
+   */
   deveui: createSingleLineCommand<string>(
     'deveui',
     () => 'get deveui',
-    /DevEui\s+(.+)/i,
-    (match) => match[1].trim()
+    /^DevEui:\s*((?:[0-9A-F]{2}:){7}[0-9A-F]{2})\s*$/i,
+    (match) => match[1].replace(/:/g, '').toUpperCase(),
+    { timeoutMs: 3000, retryPolicy: { maxRetries: 0 }, failureRegex: /^Failed -?\d+\s*$/ }
   ),
   
   appeui: createSingleLineCommand<string>(

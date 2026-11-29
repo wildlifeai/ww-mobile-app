@@ -30,7 +30,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ios: {
         supportsTablet: true,
         bundleIdentifier: BUNDLE_ID,
-        buildNumber: "71",
+        buildNumber: "72",
         config: {
             googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY_IOS,
         },
@@ -49,7 +49,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
     android: {
         package: BUNDLE_ID,
-        versionCode: 71,
+        versionCode: 72,
         adaptiveIcon: {
             foregroundImage: "./assets/adaptive-icon.png",
             backgroundColor: "#ffffff"
@@ -65,7 +65,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
             "BLUETOOTH",
             "BLUETOOTH_ADMIN",
             "BLUETOOTH_CONNECT",
-            "BLUETOOTH_SCAN"
+            "BLUETOOTH_SCAN",
+            // The Bluetooth firmware update runs as a "connectedDevice" foreground
+            // service (expo-nordic-dfu). Without this Android 14+ refuses it and the
+            // update runs in the background, where Android can stop it (#577).
+            "FOREGROUND_SERVICE",
+            "FOREGROUND_SERVICE_CONNECTED_DEVICE"
         ],
         softwareKeyboardLayoutMode: "pan",
         intentFilters: [

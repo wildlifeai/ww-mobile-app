@@ -91,11 +91,13 @@ tableSchema({
 })
 ```
 
-Which projects, devices and deployments a user sees on the phone follows the backend's role
+Which projects and deployments a user sees on the phone follows the backend's role
 rules, in `services/roleAccess.ts` (#351): `ww_admin` is system scope and sees everything, an
 `organisation_manager` sees every project of its organisation, and project roles cover their
 own project only. Sync already sends only what the account may read; the local rule keeps
-another account's unsynced rows out of view on a shared phone.
+another account's unsynced rows out of view on a shared phone. Cameras are not filtered: every
+account reads every camera ([the
+contract](../../.agents/skills/references/cross-repo-contracts.md)).
 
 What a user may do with a deployment follows the backend too, in the same file (#450), from
 ww-backend's `yyy_policies/52_deployments.sql` and `has_project_role`:
@@ -278,7 +280,8 @@ async sync(): Promise<void> {
 }
 ```
 
-Sync tracks per-entity status via `syncSlice` in Redux. See the full sync method table in [01-TECHNOLOGY-STACK.md](./01-TECHNOLOGY-STACK.md#sync-architecture).
+Sync tracks per-entity status via `syncSlice` in Redux. The sync methods are in
+[SupabaseSyncService.ts](../../src/services/SupabaseSyncService.ts).
 
 ### When the outbox is pushed
 
@@ -559,9 +562,13 @@ that depend on it. Two kinds of operation are kept but never sent again:
   is fixed on the server, the change has to be made again. If the server later deletes its
   project or deployment, it turns `orphaned` with the rest of the work there.
 
-Settings, under **Data Synchronization**, shows a line such as `2 changes the server refused`
-while there are any (`RefusedChangesItem`, fed by `OutboxService.observeRefusedOperations`), and
-a tap lists each change with the reason above. `OutboxService.getStatistics()` counts them as
+Settings, under **Data**, shows a line such as `2 changes the server refused`
+while there are any (`RefusedChangesItem`, fed by `OutboxService.observeRefusedOperations`). A
+tap lists each change with its record's name, from the change or, for an update that carries
+only the columns it changed, from the phone's own copy, and why in one plain sentence per code
+above, with a fallback for any other (`refusalSentence` in `src/services/refusedChanges.ts`,
+#461). The code and the server's message are not shown; the tap writes them to the app log. A
+new code in this table needs a sentence there. `OutboxService.getStatistics()` counts them as
 `refused`.
 
 ---
@@ -581,12 +588,17 @@ file at a time, in the background:
 | AI models | The model of every active project in the local database, which holds what RLS let this user sync. Skips a model not in the reference data or without firmware IDs, since the deployment refuses those anyway (#290) | `documentDirectory/aimodels/`, through `AiModelService.ensureFilesDownloaded` |
 | Firmware | The latest BLE image, and the latest Himax image per camera variant (RP3, HM0360): the images the update screen flashes. Older images of a variant are deleted once its new one is complete, never while an update holds the cache | `documentDirectory/firmware/`, through `FirmwareService.ensureFirmwareDownloaded` |
 
-- **Nothing runs offline**, and nothing on mobile data when Settings says "Sync on Wi-Fi only"
-  or "Ask before syncing". In the default automatic mode it uses mobile data too. For scale,
+- **Nothing runs offline**, and nothing on mobile data while the Settings switch "Download
+  camera software on mobile data" is off. It is on by default, so mobile data is used too. The
+  switch is stored under `@settings_sync_mode`, the key of the three sync choices it replaced
+  (#573): `auto`, or nothing, is on, and `wifi` or `ask` is off. It decides only this
+  pre-download; sync and uploads use any connection. For scale,
   the rat model is 73 KB, the person model 920 KB and a Himax image about 450 KB, and each is
   fetched once.
-- **A file already there is not fetched again.** The check is the one the consumer makes: the
-  binary's size for a model (labels by presence), the size within 100 bytes for firmware.
+- **A file already there is not fetched again** when it passes the check the consumer makes:
+  for a model, [the row's hash and size](../resources/AI-Model-Integration.md#what-the-app-does-with-them)
+  (labels by presence, and a model whose row has neither is fetched once per app session), the
+  size within 100 bytes for firmware.
   Model files are written to a `.part` name and moved into place, so a file under its final
   name is always whole.
 - **Failures are quiet.** A warning in the log, and the next sync tries again.
@@ -602,19 +614,13 @@ nor its card and not on the phone, before anything is written to the camera.
 
 ## Conflict Resolution
 
-**Strategy: Last Write Wins** — compares `updated_at` timestamps.
+There is no conflict step. Two rules decide what happens to a record changed on the phone and
+on the server before a sync:
 
-Conflicts occur when the same record is modified both locally (offline) and on the server (by another user) before sync runs.
-
-```typescript
-async resolveConflict(localRecord, serverRecord) {
-  if (serverRecord.updated_at > localRecord.updated_at) {
-    return serverRecord   // Server wins — update local
-  } else {
-    return localRecord    // Local wins — push to server
-  }
-}
-```
+- A pull keeps a local row that still has a change to push ([Pull](#pull), #349).
+- A project or deployment update sends only the columns it changed, so the server keeps every
+  column the phone did not touch
+  ([data-and-sync.md](../../.agents/skills/references/data-and-sync.md), #330, #411).
 
 ---
 

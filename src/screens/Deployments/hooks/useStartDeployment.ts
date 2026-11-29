@@ -8,31 +8,37 @@ import { DeploymentService } from '../../../services/DeploymentService'
 import { DeploymentPhotoService } from '../../../services/DeploymentPhotoService'
 import ProjectService from '../../../services/ProjectService'
 import { projectsToDeployInto, startRefusal, START_REFUSED_TITLE } from '../../../services/deploymentAccess'
+import { captureMethodRefusal } from '../../../utils/projectCaptureMethod'
 import ReferenceDataService from '../../../services/ReferenceDataService'
 import Device from '../../../database/models/Device'
 import Deployment from '../../../database/models/Deployment'
 import { DeviceService } from '../../../services/DeviceService'
-import FirmwareService from '../../../services/FirmwareService'
 import { useBleSession } from '../../../hooks/useBleSession'
 import { commandRegistry } from '../../../ble/protocol/commandRegistry'
 import { checkSdCard } from '../../../ble/workflows/checkSdCard'
-import { pingLorawan, lorawanRequiredWarning, LORAWAN_REQUIRED_WARNING } from '../../../ble/workflows/lorawanPing'
+import {
+    testLorawan, lorawanRequiredWarning, lorawanRetryingWarning, LORAWAN_REQUIRED_WARNING, lorawanRegistrationWarning, LORAWAN_REGISTRATION_WARNING,
+    requestLorawanCheckIn, describeLorawanCheckIn,
+} from '../../../ble/workflows/lorawanPing'
 import { sleep } from '../../../utils/helpers'
 import { selfTestCache } from '../../../ble/protocol/selfTestCache'
 import { parseSelfTestBits, SelfTestBit, SD_CARD_POWER_CYCLE_HINT, HM0360_POWER_CYCLE_HINT, NIGHT_SENSOR_WARNING } from '../../../utils/deviceSelfTest'
 import { useBleActions } from '../../../providers/BleEngineProvider'
-import { useDeploymentConfiguration } from '../../../hooks/useDeploymentConfiguration'
+import { deploymentPingMinutes, useDeploymentConfiguration } from '../../../hooks/useDeploymentConfiguration'
+import { resolveLorawanPingMinutes } from '../../../utils/projectLorawanPing'
 import { useBle } from '../../../hooks/useBle'
 import { useGPSLocation } from '../../../hooks/useGPSLocation'
 import { useDeviceSettings, OP_PARAMETER } from '../../../hooks/useDeviceSettings'
-import { useDeploymentProgress } from '../../../hooks/useDeploymentProgress'
+import { FINISH_STEP_COMPLETE, useDeploymentProgress } from '../../../hooks/useDeploymentProgress'
 import { useMonitoringActions } from '../../../hooks/useMonitoringActions'
 import * as pipeline from '../../../ble/workflows/deploymentPipeline'
+import { FileTransferError } from '../../../ble/protocol/fileTransfer/fileTransferTypes'
 
 import { log, logError, logWarn } from '../../../utils/logger'
 import { selectCurrentOrganisation } from '../../../redux/slices/authSlice'
 import { ProjectWithDetails } from '../../../types/project'
 import { InitPayload } from '../../../navigation/types'
+import type { UseFirmwareStatusReturn } from '../../Devices/hooks/useFirmwareStatus'
 import { calculateDistance } from '../../../utils/gpsUtils'
 import { CAMERA_VARIANT_LABELS, CameraVariant, parseVariant } from '../../../utils/cameraVariant'
 import { checkFlashAgainstCamera } from '../../../utils/flashCameraMatch'
@@ -46,6 +52,44 @@ interface UseStartDeploymentParams {
     navigation: any
     initPayload?: InitPayload
 }
+
+/**
+ * The builds the screen last read from the camera, for the deployment record
+ * and the model transfer. The screen reads them again after Update software, so
+ * they can differ from the connection's `initPayload` (#559). Null asks the
+ * camera itself.
+ */
+/** How long Reconnect tries before saying the camera did not answer */
+const RECONNECT_TIMEOUT_MS = 20000
+
+export interface CameraFirmware {
+    bleVersion: string | null
+    aiVersion: string | null
+}
+
+/**
+ * The firmware status's latest reading as a CameraFirmware. It is read again
+ * after Update software; unknown, or still being read, is null, so the start
+ * asks the camera itself (#559).
+ */
+export const cameraFirmwareFrom = (
+    { isChecking, statuses }: Pick<UseFirmwareStatusReturn, 'isChecking' | 'statuses'>,
+): CameraFirmware => {
+    const known = (version: string | null) => (!isChecking && version && version !== 'Unknown' ? version : null)
+    return { bleVersion: known(statuses.ble.currentVersion), aiVersion: known(statuses.himax.currentVersion) }
+}
+
+
+/** A model the camera's Bluetooth processor is too old to receive (#289), in Start Monitoring's words */
+export const SOFTWARE_TOO_OLD_FOR_MODEL = "The camera's software is too old for this model. Update software, then start monitoring."
+
+/**
+ * Site Name fills in by itself only from an earlier site this close to the
+ * phone, in metres as calculateDistance returns. Farther ones are offered,
+ * never chosen: a camera 150 km from the nearest site was saved under that
+ * site's name (#572).
+ */
+const SITE_AUTOFILL_RADIUS_M = 200
 
 export const useStartDeployment = ({
     deviceId,
@@ -61,7 +105,7 @@ export const useStartDeployment = ({
     const currentOrganisation = useAppSelector(selectCurrentOrganisation)
 
     // BLE Hooks
-    const { disconnectDevice } = useBle()
+    const { disconnectDevice, connectDevice } = useBle()
     const { quiesceDevice } = useDeviceSettings()
     
     // NEW EVENT-FIRST ARCHITECTURE (SHADOW MODE)
@@ -80,7 +124,6 @@ export const useStartDeployment = ({
     
     // Refs for DFU
     const isDfuInProgress = useRef(false)
-    const isReconnectingAfterDfu = useRef(false)
 
 
 
@@ -118,7 +161,6 @@ export const useStartDeployment = ({
     // Why this account may not start a deployment in the chosen project, or
     // null: shown under the picker, and again on the press
     const [startRefusalReason, setStartRefusalReason] = useState<string | null>(null)
-    const [captureMethodName, setCaptureMethodName] = useState<string>('')
     const [sensitivityLabel, setSensitivityLabel] = useState<string>('')
     
     // Site Name (Location Name) States
@@ -208,21 +250,11 @@ export const useStartDeployment = ({
                     setDeployableProjects(await projectsToDeployInto(user.id, withoutArchived(projs)))
                 }
 
-                if (proj && proj.capture_method_id) {
-                    log('[DeploymentDetails] Resolving capture method name for ID:', proj.capture_method_id);
-                    const methods = await ReferenceDataService.getCaptureMethods()
-                    const method = methods.find((m: any) => String(m.id) === String(proj.capture_method_id))
-                    log('[DeploymentDetails] Method resolved:', method?.value);
-                    setCaptureMethodName(method ? method.value : 'Unknown')
-
-                    if (proj.activity_detection_sensitivity_id) {
-                        const sensitivities = await ReferenceDataService.getActivitySensitivity()
-                        const sensitivity = sensitivities.find((s: any) => String(s.id) === String(proj.activity_detection_sensitivity_id))
-                        setSensitivityLabel(sensitivity ? sensitivity.value : 'Unknown')
-                    }
-                } else {
-                    log('[DeploymentDetails] No capture method ID on project');
-                    setCaptureMethodName('Not Set')
+                // The sensitivity names a capture method's; no method, no label
+                if (proj?.capture_method_id && proj.activity_detection_sensitivity_id) {
+                    const sensitivities = await ReferenceDataService.getActivitySensitivity()
+                    const sensitivity = sensitivities.find((s: any) => String(s.id) === String(proj.activity_detection_sensitivity_id))
+                    setSensitivityLabel(sensitivity ? sensitivity.value : 'Unknown')
                 }
             } else {
                 logWarn('[DeploymentDetails] No projectId provided');
@@ -248,11 +280,13 @@ export const useStartDeployment = ({
             setStartRefusalReason(null)
             return
         }
+        // A project with no capture method would deploy a camera that takes no pictures (#561)
+        const noCapture = captureMethodRefusal(project.capture_method_id)
         startRefusal(user?.id, project.id)
-            .then(reason => { if (isMounted) setStartRefusalReason(reason) })
+            .then(reason => { if (isMounted) setStartRefusalReason(reason ?? noCapture) })
             .catch(err => logWarn('[DeploymentDetails] Role check failed:', err))
         return () => { isMounted = false }
-    }, [project?.id, user?.id])
+    }, [project?.id, project?.capture_method_id, user?.id])
 
     // Location Name logic based on GPS and Project Deployments
     useEffect(() => {
@@ -317,10 +351,14 @@ export const useStartDeployment = ({
                 const ops = sorted.map(([name]) => ({ label: name, value: name }))
                 setAvailableLocations(ops)
 
-                // Autofill closest
-                if (ops.length > 0) {
-                    setLocationName(ops[0].value)
+                const [closestName, closestMetres] = sorted[0]
+                if (closestMetres <= SITE_AUTOFILL_RADIUS_M) {
+                    setLocationName(closestName)
                     setIsCustomLocation(false)
+                } else {
+                    // None that close: start empty, and drop a name filled in before the phone moved
+                    setLocationName('')
+                    setIsCustomLocation(true)
                 }
             } catch (err) {
                 logError('[Deployment] Failed to calculate closest locations', err)
@@ -343,52 +381,52 @@ export const useStartDeployment = ({
         log('[DeploymentDetails] Project changed by user:', projectId)
         setProject(newProject);
 
-        if (newProject.capture_method_id) {
-            const methods = await ReferenceDataService.getCaptureMethods()
-            const method = methods.find((m: any) => String(m.id) === String(newProject.capture_method_id))
-            setCaptureMethodName(method ? method.value : 'Unknown')
-
-            if (newProject.activity_detection_sensitivity_id) {
-                const sensitivities = await ReferenceDataService.getActivitySensitivity()
-                const sensitivity = sensitivities.find((s: any) => String(s.id) === String(newProject.activity_detection_sensitivity_id))
-                setSensitivityLabel(sensitivity ? sensitivity.value : 'Unknown')
-            } else {
-                setSensitivityLabel('')
-            }
+        if (newProject.capture_method_id && newProject.activity_detection_sensitivity_id) {
+            const sensitivities = await ReferenceDataService.getActivitySensitivity()
+            const sensitivity = sensitivities.find((s: any) => String(s.id) === String(newProject.activity_detection_sensitivity_id))
+            setSensitivityLabel(sensitivity ? sensitivity.value : 'Unknown')
         } else {
-            setCaptureMethodName('Not Set')
             setSensitivityLabel('')
         }
     }, [availableProjects, project?.id]);
 
-    // Validate LoRaWAN connectivity if required, reading the same result as
-    // the Signal Test card (#348)
+    /** Replace the device-health warnings that start with `prefix` by `warning`, or drop them for null. */
+    const setOwnWarning = useCallback((prefix: string, warning: string | null) => {
+        setInitErrors(prev => {
+            const others = (prev.deviceHealth || []).filter(msg => !msg.startsWith(prefix))
+            return { ...prev, deviceHealth: warning ? [...others, warning] : others }
+        })
+    }, [])
+
+    // Test whether the LoRaWAN network hears the camera, once per connection,
+    // with the same test as the LoRaWAN Signal row (#348, #552). A failure
+    // warns and never stops the deployment. Keyed on the camera's id, not its
+    // record, which changes often: each test uses one of the camera's 10
+    // downlinks a day on The Things Network.
     useEffect(() => {
         let isMounted = true;
         const checkLorawan = async () => {
              if (project?.lorawan_required && bleDevice?.connected && bleSession) {
-                  log('[Deployment] Project requires LoRaWAN. Pinging network...')
-                  const result = await pingLorawan(bleSession)
-                  log(`[Deployment] LoRaWAN ping: ${result}`)
-                  const warning = lorawanRequiredWarning(result)
-                  if (isMounted) {
-                      setInitErrors(prev => {
-                          const others = (prev.deviceHealth || []).filter(msg => !msg.startsWith(LORAWAN_REQUIRED_WARNING))
-                          return { ...prev, deviceHealth: warning ? [...others, warning] : others }
-                      })
-                  }
+                  log('[Deployment] Project requires LoRaWAN. Testing the network...')
+                  // While the camera tries again the warning says so; the result replaces it (#560)
+                  const result = await testLorawan(bleSession, bleDevice.id, attempt => {
+                      if (isMounted) setOwnWarning(LORAWAN_REQUIRED_WARNING, lorawanRetryingWarning(attempt))
+                  })
+                  log(`[Deployment] LoRaWAN test: ${result.outcome}${result.signal ? `, RSSI ${result.signal.rssi} dBm, SNR ${result.signal.snr} dB` : ''}`)
+                  if (isMounted) setOwnWarning(LORAWAN_REQUIRED_WARNING, lorawanRequiredWarning(result))
              } else if (!project?.lorawan_required) {
-                 if (isMounted) {
-                      setInitErrors(prev => ({
-                          ...prev,
-                          deviceHealth: (prev.deviceHealth || []).filter(msg => !msg.startsWith(LORAWAN_REQUIRED_WARNING))
-                      }))
-                 }
+                 if (isMounted) setOwnWarning(LORAWAN_REQUIRED_WARNING, null)
              }
         }
         checkLorawan()
         return () => { isMounted = false }
-    }, [project?.lorawan_required, bleDevice?.connected, bleDevice]) // eslint-disable-line react-hooks/exhaustive-deps
+    }, [project?.lorawan_required, bleDevice?.connected, bleDevice?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+    // A camera with no DevEUI on its record sends messages that reach no
+    // project (#552). Needs no connection.
+    useEffect(() => {
+        setOwnWarning(LORAWAN_REGISTRATION_WARNING, project?.lorawan_required && device ? lorawanRegistrationWarning(device.deviceEui) : null)
+    }, [project?.lorawan_required, device, device?.deviceEui, setOwnWarning])
 
     // Navigation Interceptor
     useEffect(() => {
@@ -408,7 +446,7 @@ export const useStartDeployment = ({
                     bleSession?.execute(commandRegistry.disconnect).finally(() => disconnectDevice(bleDevice)).catch((err: any) => logWarn('[Deployment] Auto-disconnect failed:', err))
                 }
 
-                navigation.navigate('Home', { initialTab: 'deployment' })
+                navigation.navigate('Home')
             }
         })
 
@@ -417,32 +455,52 @@ export const useStartDeployment = ({
 
     // Robust Connection Lost Alert
     useEffect(() => {
-        if (!isInitializing && !submitting && bleDevice && !bleDevice.connected && !isNavigatingAway.current && !isStartDeploymentInProgress.current && !isDfuInProgress.current && !isReconnectingAfterDfu.current) {
+        if (!isInitializing && !submitting && bleDevice && !bleDevice.connected && !isNavigatingAway.current && !isStartDeploymentInProgress.current && !isDfuInProgress.current) {
             if (monitoring.isMonitoring) {
                 logWarn('[Monitor] Connection lost. Auto-navigating to home.')
                 Alert.alert('Connection Lost', 'Connection lost. The device continues recording.', [{ text: 'OK' }])
                 isNavigatingAway.current = true
-                navigation.navigate('Home', { initialTab: 'deployment' })
+                navigation.navigate('Home')
             } else {
-                Alert.alert(
-                    'Connection Lost',
-                    'Device disconnected unexpectedly during deployment setup.',
-                    [{
-                        text: 'OK', onPress: () => {
-                            isNavigatingAway.current = true
-                            if (navigation.canGoBack()) {
-                                navigation.goBack()
-                            }
-                        }
-                    }]
-                )
+                // During setup the screen says so itself and offers Reconnect, keeping
+                // what was entered (#571). An alert raised while the phone camera was in
+                // front never showed, and its OK went back and lost the form.
+                logWarn('[Deployment] Connection lost during setup; offering Reconnect')
             }
         }
     }, [bleDevice, submitting, navigation, isInitializing, monitoring.isMonitoring])  
 
-    const handleStartDeployment = useCallback(async () => {
+    // Reconnect in place after the link dropped during setup (#571). The camera
+    // advertises again only after its middle button, so the screen asks for that
+    // first. Nothing else is written: the connection needs no setup of its own here.
+    const [isReconnecting, setIsReconnecting] = useState(false)
+    const [reconnectFailed, setReconnectFailed] = useState(false)
+    const connectionLost = !!bleDevice && !bleDevice.connected && !monitoring.isMonitoring && !submitting
+    useEffect(() => {
+        if (bleDevice?.connected) setReconnectFailed(false)
+    }, [bleDevice?.connected])
+    const handleReconnect = useCallback(async () => {
+        if (!bleDevice || bleDevice.connected || isReconnecting) return
+        setIsReconnecting(true)
+        setReconnectFailed(false)
+        try {
+            const result = await connectDevice({ ...bleDevice, connected: false }, RECONNECT_TIMEOUT_MS)
+            if (!result?.connected) setReconnectFailed(true)
+        } catch (e) {
+            logWarn('[Deployment] Reconnect failed:', e)
+            setReconnectFailed(true)
+        } finally {
+            setIsReconnecting(false)
+        }
+    }, [bleDevice, isReconnecting, connectDevice])
+
+    const handleStartDeployment = useCallback(async (cameraFirmware?: CameraFirmware) => {
+        // What the camera runs: the screen's latest reading when it passes one,
+        // else what the connection read (#559)
+        const bleVersion = cameraFirmware ? cameraFirmware.bleVersion : initPayload?.deviceFirmwareVersion
+        const aiVersion = cameraFirmware ? cameraFirmware.aiVersion : initPayload?.himaxFirmwareVersion
         if (!bleDevice?.connected) {
-            Alert.alert('Device Disconnected', 'Please ensure the device is connected before starting the deployment.', [{ text: 'OK' }])
+            Alert.alert('Camera Not Connected', "Press the camera's middle button, then tap Reconnect at the top of the screen.", [{ text: 'OK' }])
             return
         }
         if (!project || !user) {
@@ -482,7 +540,10 @@ export const useStartDeployment = ({
         // so a viewer is stopped here, before the server is asked or anything
         // is written to the camera (#450). Asked again at the press, from the
         // phone's roles: a sync may have changed them since the screen opened.
-        const refusal = await startRefusal(user.id, project.id)
+        //
+        // 0a. A project with no capture method writes no capture settings, so
+        // the camera would never take a picture by itself (#561).
+        const refusal = await startRefusal(user.id, project.id) ?? captureMethodRefusal(project.capture_method_id)
         if (refusal) {
             setStartRefusalReason(refusal)
             setSubmitting(false)
@@ -528,8 +589,8 @@ export const useStartDeployment = ({
             // a 1000ms inactivity timer that shuts down the IMAGE task. setutc is handled
             // by the BLE module (not the AI processor), so it does NOT reset this timer.
             // If syncTime runs first, the IMAGE task dies before loadmodel arrives.
-            // The pre-deployment checks' `ver` spares the model transfer its own (#289)
-            await pipeline.syncAiModel(bleDevice, bleSession, project.model_id, cb, true, currentOps, initPayload?.deviceFirmwareVersion)
+            // A `ver` reading already held spares the model transfer its own (#289)
+            await pipeline.syncAiModel(bleDevice, bleSession, project.model_id, cb, true, currentOps, bleVersion)
             await pipeline.syncTime(bleSession, cb)
 
             // 4. Gather snapshot data (unique to production deployment)
@@ -539,7 +600,6 @@ export const useStartDeployment = ({
             
             let lorawanRssi: number | undefined
             let lorawanSnr: number | undefined
-            let bleFirmwareId: string | undefined
 
             if (bleDevice && project?.lorawan_required) {
                 try {
@@ -556,20 +616,8 @@ export const useStartDeployment = ({
                 }
             }
 
-            if (bleDevice) {
-                try {
-                    let response = initPayload?.deviceFirmwareVersion
-                    if (!response) {
-                        response = await bleSession?.execute(commandRegistry.version)
-                    }
-                    if (response) {
-                        const resolvedId = await FirmwareService.getFirmwareIdByVersion('ble', response)
-                        if (resolvedId) bleFirmwareId = resolvedId
-                    }
-                } catch (e) {
-                    logWarn('Failed to resolve firmware ID:', e)
-                }
-            }
+            // Both builds the camera runs: the LoRaWAN message no longer says (#534)
+            const firmwareIds = await pipeline.resolveFirmwareIds(bleSession, { bleVersion, aiVersion })
 
             // 5. Create deployment record
             progress.addLog('Creating deployment record...')
@@ -593,7 +641,10 @@ export const useStartDeployment = ({
                 batteryLevelAtStart: batteryLevel ?? undefined,
                 sdCardTotalKbAtStart: sdCardStatus?.total,
                 sdCardAvailableKbAtStart: sdCardStatus?.free,
-                bleFirmwareId: bleFirmwareId,
+                bleFirmwareId: firmwareIds.bleFirmwareId,
+                himaxFirmwareId: firmwareIds.himaxFirmwareId,
+                // What configuration writes as op32 below, for silence (#532)
+                lorawanPingMinutes: deploymentPingMinutes(project.lorawan_required ?? false, resolveLorawanPingMinutes(project), currentOps) ?? undefined,
                 lorawanRssiAtStart: lorawanRssi,
                 lorawanSnrAtStart: lorawanSnr,
                 startComments: formState.notes,
@@ -643,11 +694,12 @@ export const useStartDeployment = ({
                     // raised past the interval when there is more than one.
                     burst: project,
                     // The detection threshold (op16), from the project since
-                    // #342. The reset sets op16 to 18, which is the default 57%.
+                    // #342. The reset sets op16 to 60, the firmware's default.
                     detectionThreshold: project,
-                    // LoRaWAN on or off (op32) as the project asks: the 720 min
-                    // ping when it is required, 0 (never join) when not
+                    // LoRaWAN on or off (op32) as the project asks: its check-in
+                    // period when it is required (#551), 0 (never join) when not
                     lorawanRequired: project.lorawan_required ?? false,
+                    lorawanPingMinutes: resolveLorawanPingMinutes(project),
                 }, cb, opsAfterReset)
             } catch (configError) {
                 logError('[Deployment] Configuration failed:', configError)
@@ -853,7 +905,13 @@ export const useStartDeployment = ({
                 logWarn('[Deployment] Model verification read failed (non-fatal):', verifyError)
             }
 
-            progress.setFinishStep('Complete')
+            // Last: the camera's first check-in now, on this deployment, rather
+            // than a whole period later when the LoRaWAN test joined it already
+            if (project.lorawan_required && bleSession) {
+                progress.addLog(describeLorawanCheckIn(await requestLorawanCheckIn(bleSession)))
+            }
+
+            progress.setFinishStep(FINISH_STEP_COMPLETE)
             progress.setFinishProgress(1.0)
             progress.setIsSuccess(true)
             progress.addLog('Deployment started successfully')
@@ -872,10 +930,15 @@ export const useStartDeployment = ({
             // Nothing else clears it: without this a stopped start left the button
             // spinning and the project picker locked until the screen was left
             setSubmitting(false)
-            Alert.alert('Error', 'Failed to start deployment: ' + (error as any).message)
+            if (error instanceof FileTransferError && error.reason === 'BLE_FIRMWARE_TOO_OLD') {
+                // Said as the page says it: no processors, and the one update for it (#529)
+                Alert.alert('Update software', SOFTWARE_TOO_OLD_FOR_MODEL)
+            } else {
+                Alert.alert('Error', 'Failed to start deployment: ' + (error as any).message)
+            }
             isStartDeploymentInProgress.current = false
         }
-    }, [formState.cameraHeight, formState.notes, bleDevice, bleSession, project, user, deviceId, startConfigure, progress, monitoring, batteryLevel, device?.deviceEui, gpsLocation, locationName, sdCardStatus?.free, sdCardStatus?.total, aiProcessorFailed, initPayload?.deviceFirmwareVersion, initErrors.deviceHealth, deploymentPhotoPaths, sensitivityLabel])
+    }, [formState.cameraHeight, formState.notes, bleDevice, bleSession, project, user, deviceId, startConfigure, progress, monitoring, batteryLevel, device?.deviceEui, gpsLocation, locationName, sdCardStatus?.free, sdCardStatus?.total, aiProcessorFailed, initPayload?.deviceFirmwareVersion, initPayload?.himaxFirmwareVersion, initErrors.deviceHealth, deploymentPhotoPaths, sensitivityLabel])
 
     const handleFinishDismiss = useCallback(() => {
         progress.setIsFinishing(false)
@@ -977,8 +1040,8 @@ export const useStartDeployment = ({
     const [deploymentStartTime, setDeploymentStartTime] = useState<Date | null>(null)
 
     return {
-        formState, submitting, project, availableProjects, startRefusalReason, captureMethodName, sensitivityLabel,
-        device, bleDevice, isInitializing, initProgress, initStep, initErrors, setInitErrors, aiProcessorFailed,
+        formState, submitting, project, availableProjects, startRefusalReason, sensitivityLabel,
+        device, bleDevice, isInitializing, initProgress, initStep, initErrors, aiProcessorFailed,
         finishProgress: progress.finishProgress, finishStep: progress.finishStep,
         finishLogs: progress.finishLogs, isFinishing: progress.isFinishing,
         isStartSuccess: progress.isSuccess,
@@ -1002,5 +1065,7 @@ export const useStartDeployment = ({
         //   recordJpegOnly, setRecordJpegOnly,
         // DFU control
         isDfuInProgress,
+        // The link dropped during setup, and reconnecting in place (#571)
+        connectionLost, isReconnecting, reconnectFailed, handleReconnect,
     }
 }

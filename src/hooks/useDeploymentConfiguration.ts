@@ -3,7 +3,8 @@ import { ExtendedPeripheral } from '../redux/slices/devicesSlice'
 import { createBleSession } from '../ble/session/createBleSession'
 import { mdIntervalHold } from '../ble/session/mdIntervalHold'
 import { commandRegistry } from '../ble/protocol/commandRegistry'
-import { OP_PARAMETER, LORAWAN_PING_DEFAULT_MINUTES } from './useDeviceSettings'
+import { OP_PARAMETER } from './useDeviceSettings'
+import { DEFAULT_LORAWAN_PING_MINUTES } from '../utils/projectLorawanPing'
 import { log, logError, logWarn } from '../utils/logger'
 import { describeProjectFlash, ProjectFlashColumns, resolveProjectFlashOps } from '../utils/projectFlash'
 import { DEPLOYMENT_INTERVAL_BEFORE_DPD_MS, ProjectBurstColumns, resolveProjectBurstOps } from '../utils/projectBurst'
@@ -48,17 +49,30 @@ export interface DeploymentConfig {
     recordRawBmp?: boolean
     /**
      * The project's detection threshold, written as op16 (#342). Omitted
-     * leaves op16 at the reset's factory 18, which is 57%, the column default.
+     * leaves op16 at the reset's 60, the firmware's default.
      */
     detectionThreshold?: ProjectDetectionThresholdColumns
     /**
-     * The project's `lorawan_required`, written as op32: the default ping
-     * period when it is on, 0 (never join) when it is off, which also stops
-     * the join failures at sites with no gateway. Omitted leaves the reset's
-     * default, LoRaWAN on.
+     * The project's `lorawan_required`, written as op32: the project's
+     * check-in period when it is on, 0 (never join) when it is off, which also
+     * stops the join failures at sites with no gateway. Omitted leaves the
+     * reset's default, LoRaWAN on.
      */
     lorawanRequired?: boolean
+    /** The project's check-in period, `resolveLorawanPingMinutes` (#551). Omitted is the default, 240. */
+    lorawanPingMinutes?: number
 }
+
+/**
+ * op32 as a deployment writes it: the project's check-in period when the
+ * project requires LoRaWAN (#532, #551), 0 when it does not. Null on firmware
+ * without the flash mode (op34), which predates op32's LoRaWAN meaning: there
+ * it was the hi-res switch, and is left alone. The deployment records the same
+ * value, since the camera no longer sends its ping period and silence is
+ * judged from it (ww-backend #372).
+ */
+export const deploymentPingMinutes = (required: boolean, periodMinutes: number, currentOps: string[]): number | null =>
+    currentOps.length <= OP_PARAMETER.FLASH_MODE ? null : (required ? periodMinutes : 0)
 
 export const useDeploymentConfiguration = () => {
 
@@ -258,12 +272,12 @@ export const useDeploymentConfiguration = () => {
 
     /**
      * Writes the project's detection threshold to the device as op16
-     * MODEL_THRESHOLD, ceil(pct * 2.56) - 128 (#342).
+     * MODEL_THRESHOLD, the percent itself since Seeed PR #289 (#342, #520).
      *
-     * The reset before this sets op16 to the factory 18, which is 57%, the
-     * column default, so a project on the default writes nothing here. Only a
-     * model on the device reads op16; it is written whatever the model, since
-     * with none the value is never read.
+     * The reset before this sets op16 to 60, the firmware's default, so a
+     * project at 60% writes nothing here. Only a model on the device reads
+     * op16; it is written whatever the model, since with none the value is
+     * never read.
      */
     const configureDetectionThreshold = useCallback(async (
         session: any,
@@ -277,21 +291,18 @@ export const useDeploymentConfiguration = () => {
         ], currentOps)
     }, [applyUpdates])
 
-    /**
-     * op32 from the project's `lorawan_required`. Firmware without the flash
-     * mode (op34) predates op32's LoRaWAN meaning: there it was the hi-res
-     * switch, so it is left alone.
-     */
+    /** op32 from the project's `lorawan_required` and check-in period, as `deploymentPingMinutes` decides it */
     const configureLorawan = useCallback(async (
         session: any,
         required: boolean,
+        periodMinutes: number,
         currentOps: string[]
     ): Promise<void> => {
-        if (currentOps.length <= OP_PARAMETER.FLASH_MODE) {
+        const minutes = deploymentPingMinutes(required, periodMinutes, currentOps)
+        if (minutes === null) {
             logWarn(`[DeployConfig] Firmware reports ${currentOps.length} parameters, so op32 is not the LoRaWAN ping on it; not writing it`)
             return
         }
-        const minutes = required ? LORAWAN_PING_DEFAULT_MINUTES : 0
         log(`[DeployConfig] LoRaWAN ${required ? `on, ping every ${minutes} min` : 'off'} (op32 ${minutes})`)
         await applyUpdates(session, [{ index: OP_PARAMETER.LORAWAN_PING_MINUTES, value: minutes }], currentOps)
     }, [applyUpdates])
@@ -356,7 +367,7 @@ export const useDeploymentConfiguration = () => {
 
             // 6. LoRaWAN on or off (op32), likewise
             if (config.lorawanRequired !== undefined) {
-                await configureLorawan(session, config.lorawanRequired, currentOps)
+                await configureLorawan(session, config.lorawanRequired, config.lorawanPingMinutes ?? DEFAULT_LORAWAN_PING_MINUTES, currentOps)
             }
 
             log('[DeployConfig] Deployment configuration complete (Atomic)')

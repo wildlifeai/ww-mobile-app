@@ -8,7 +8,7 @@ import { WWIcon } from '../../../components/ui/WWIcon'
 import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
 import { useMotionDetectionStream, FrameSnapshot } from '../hooks/useMotionDetectionStream'
 import { createBleSession } from '../../../ble/session/createBleSession'
-import { OP_PARAMETER, mdBlockThresholdOf } from '../../../hooks/useDeviceSettings'
+import { FLASH_LED_LABELS, OP_PARAMETER, mdBlockThresholdOf } from '../../../hooks/useDeviceSettings'
 import { log, logWarn } from '../../../utils/logger'
 import { MotionGrid, MiniGrid } from './MotionGrid'
 
@@ -42,6 +42,9 @@ export const MotionDetectionSection: React.FC<MotionDetectionSectionProps> = ({
     const [intervalText, setIntervalText] = useState(DEFAULT_INTERVAL_SEC)
     const [intervalError, setIntervalError] = useState<string | undefined>(undefined)
     const [photosText, setPhotosText] = useState(DEFAULT_PHOTOS)
+    // Image 1 is the reference and has no grid, so N photos give N - 1 frames,
+    // as Frame History counts them (#563)
+    const framesExpected = Math.max((parseInt(photosText, 10) || 1) - 1, 1)
     const [photosError, setPhotosError] = useState<string | undefined>(undefined)
     // Null until the camera reports a threshold, and on firmware without one,
     // where the field is not shown and the test works as before.
@@ -345,16 +348,12 @@ export const MotionDetectionSection: React.FC<MotionDetectionSectionProps> = ({
                             </WWText>
                         )}
 
-                        {/* Flash LED controls */}
+                        {/* Flash LED controls: Off, White, IR, as Capture Picture names them (#575) */}
                         <WWText variant="bodyMedium" style={styles.label}>Flash LED Type</WWText>
                         <SegmentedButtons
                             value={flashLed}
                             onValueChange={setFlashLed}
-                            buttons={[
-                                { value: '0', label: 'Off', disabled },
-                                { value: '1', label: 'Visible', disabled },
-                                { value: '2', label: 'IR', disabled },
-                            ]}
+                            buttons={FLASH_LED_LABELS.map((label, value) => ({ value: value.toString(), label, disabled }))}
                             style={styles.segmented}
                         />
 
@@ -432,7 +431,7 @@ export const MotionDetectionSection: React.FC<MotionDetectionSectionProps> = ({
                                 </WWText>
                             </View>
                             <ProgressBar
-                                progress={frameCount / Math.max(parseInt(photosText, 10) || 1, 1)}
+                                progress={frameCount / framesExpected}
                                 color={theme.colors.primary}
                                 style={styles.progressBar}
                             />
@@ -440,7 +439,7 @@ export const MotionDetectionSection: React.FC<MotionDetectionSectionProps> = ({
 
                         {/* Frame count + blocks info */}
                         <WWText variant="bodySmall" style={styles.blocksText}>
-                            Frame {frameCount}/{photosText} · Motion in {mdBlocksCount} blocks
+                            Frame {frameCount}/{framesExpected} · Motion in {mdBlocksCount} blocks
                             {wakeThreshold !== null && (mdBlocksCount > wakeThreshold ? ' · would wake' : ` · wakes above ${wakeThreshold}`)}
                         </WWText>
 

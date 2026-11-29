@@ -4,13 +4,10 @@ import { useBleInitialization } from './useBleInitialization'
 import { createBleSession } from '../ble/session/createBleSession'
 import { commandRegistry } from '../ble/protocol/commandRegistry'
 import { selfTestCache } from '../ble/protocol/selfTestCache'
-import ReferenceDataService from '../services/ReferenceDataService'
-import { himaxStatus, himaxVersionOf, latestHimaxBuilds } from '../services/himaxStatus'
 import { log, logWarn } from '../utils/logger'
-import { convertBleToSemanticVersion } from '../utils/versionUtils'
 import { InitPayload } from '../navigation/types'
-import { CRITICAL_AI_MASK, formatSelfTestBits, parseSelfTestBits, selfTestWarnings } from '../utils/deviceSelfTest'
-import { batteryLowWarning, NEWER_AI_FIRMWARE, NEWER_BLE_FIRMWARE, sdCardAlmostFullWarning } from '../utils/initWarnings'
+import { CRITICAL_AI_MASK, formatSelfTestBits, isProvisional, parseSelfTestBits, PROVISIONAL_BIT, SD_CARD_NOT_CHECKED_WARNING, selfTestWarnings } from '../utils/deviceSelfTest'
+import { batteryLowWarning, sdCardAlmostFullWarning } from '../utils/initWarnings'
 
 /**
  * Pre-deployment checks: what the Scanner runs between "connected" and the Start
@@ -37,7 +34,6 @@ export const useDevicePreDeploymentChecks = () => {
             sdCardStatus: null,
             deviceFirmwareVersion: null,
             himaxFirmwareVersion: null,
-            bleFirmwareUpdateAvailable: false,
             aiProcessorFailed: false,
             initErrors: {}
         }
@@ -126,6 +122,10 @@ export const useDevicePreDeploymentChecks = () => {
             // Post-wake health: the broadcast carries the real camera, SD and NN bits
             // (bits 8-15), which the pre-wake selftest in useBleInitialization masks.
             // The cache has usually heard it by now; give it a moment, then ask.
+            // The wait is for the final reading, past a provisional one (bit
+            // 15): it comes about 0.2 s after "Wake" with a card and 0.7 s
+            // without (Seeed issue #290), and this starts after `AI info` has
+            // answered, so 1500 ms covers both.
             let bits: number | null = null
             const heard = await selfTestCache.waitForFresh(device.id, wakeStartedAt, 1500)
             if (heard) {
@@ -142,7 +142,20 @@ export const useDevicePreDeploymentChecks = () => {
                 }
             }
 
-            if (bits !== null && bits !== 0) {
+            // Only a provisional reading (bit 15): the camera answered before it
+            // mounted its card, and the final reading never came, as with an
+            // older BLE processor. Its other bits are real, but its bit 11 is
+            // not a pass. `AI info` above has read the card itself when it
+            // reported a size; otherwise say the card was not checked. A
+            // warning, not a block, since that firmware never sends the final.
+            if (bits !== null && isProvisional(bits)) {
+                logWarn(`[Pre-Deployment] Only a provisional self-test arrived (${formatSelfTestBits(bits)}), so bit 11 is unknown`)
+                if (!(payload.sdCardStatus?.total) && !newErrors.deviceHealth.includes(SD_CARD_NOT_CHECKED_WARNING)) {
+                    newErrors.deviceHealth.push(SD_CARD_NOT_CHECKED_WARNING)
+                }
+            }
+
+            if (bits !== null && (bits & ~PROVISIONAL_BIT) !== 0) {
                 logWarn(`[Pre-Deployment] Non-zero error bits detected after AI wake: ${formatSelfTestBits(bits)} (${bits})`)
                 for (const warning of selfTestWarnings(bits)) {
                     if (!newErrors.deviceHealth.includes(warning)) {
@@ -161,12 +174,7 @@ export const useDevicePreDeploymentChecks = () => {
             onProgress('Checking firmware...')
             const version = await session.execute(commandRegistry.version)
             payload.deviceFirmwareVersion = version
-            const latest = await ReferenceDataService.getLatestFirmware('ble')
-            const normalizedVersion = convertBleToSemanticVersion(version)
-            if (latest && normalizedVersion !== latest.version) {
-                payload.bleFirmwareUpdateAvailable = true
-                newErrors.deviceHealth.push(`${NEWER_BLE_FIRMWARE}: ${latest.version}`)
-            }
+            // Whether it is behind is Start Monitoring's Update software banner's to say (#529)
         } catch (e) {
             logWarn('[Pre-Deployment] Firmware check failed:', e)
         }
@@ -178,17 +186,8 @@ export const useDevicePreDeploymentChecks = () => {
                 const aiVersion = await session.execute(commandRegistry.aiver)
                 payload.himaxFirmwareVersion = aiVersion
                 log(`[Pre-Deployment] Himax firmware: ${aiVersion}`)
-                // Firmware Status's judgement (#464): the camera against the
-                // latest build of the camera it runs, not the newest of either.
-                // No `slots` here, this check sends nothing more (#268), so
-                // either camera's latest counts as current. An unfinished
-                // update has its own card on Start Monitoring.
-                if (aiVersion) {
-                    const status = await himaxStatus(device.id, himaxVersionOf(aiVersion), null, await latestHimaxBuilds())
-                    if (status.isOutdated && !status.unfinished) {
-                        newErrors.deviceHealth.push(NEWER_AI_FIRMWARE)
-                    }
-                }
+                // Read for Start Monitoring's firmware check, which judges it
+                // and says Update software once (#529): no warning line here
             } catch (e) {
                 logWarn('[Pre-Deployment] Himax firmware check failed:', e)
             }

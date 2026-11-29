@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect, useRef } from 'react'
 import { Platform, PermissionsAndroid } from 'react-native'
 import BleManager, { Peripheral } from 'react-native-ble-manager'
 
-import { createBleSession } from '../../../ble/session/createBleSession'
+import { createBleSession, BleSession } from '../../../ble/session/createBleSession'
 import { commandRegistry } from '../../../ble/protocol/commandRegistry'
 import { bleEventBus } from '../../../ble/protocol/eventBus'
 import { DfuService } from '../../../services/DfuService'
@@ -22,6 +22,8 @@ import {
     classifyHimax, HimaxUpdateRecord, HimaxVariant, isRunningFromSelectedSlot, planPair, SlotsReply,
 } from '../../../utils/himaxFirmwareState'
 import { log, logError, logWarn } from '../../../utils/logger'
+import { isDfuBootloader } from '../../../utils/helpers'
+import type { BleFirmwareFile } from '../../../services/bleFirmwareFile'
 import { convertBleToSemanticVersion } from '../../../utils/versionUtils'
 
 // ────────────────────────────────────────────────────────────────────
@@ -55,7 +57,7 @@ export type UpdatePhase =
     | 'preflight'      // Querying battery + version
     | 'downloading'    // BLE only: downloading .zip from Supabase
     | 'entering_dfu'   // BLE only: sending `dfu` command
-    | 'scanning'       // BLE only: scanning for DfuTarg bootloader
+    | 'scanning'       // BLE only: scanning for the DFU bootloader
     | 'transferring'   // Himax only: transferring firmware via BLE file transfer
     | 'sending'        // Himax only: sending aifirmware command
     | 'waking'         // Himax only: AI processor waking
@@ -202,7 +204,7 @@ function parseSdCardFiles(lines: string[]): string[] {
         .filter(name => name && name.endsWith('.IMG'));
 }
 
-/** Scan for the Nordic DFU bootloader (advertises as "WW500_DFU" or "DfuTarg") */
+/** Scan for the Nordic DFU bootloader (see isDfuBootloader for its names) */
 function scanForBootloader(timeoutMs = 10000): Promise<string | null> {
     return new Promise((resolve) => {
         let timeoutHandle: NodeJS.Timeout
@@ -210,7 +212,7 @@ function scanForBootloader(timeoutMs = 10000): Promise<string | null> {
         const listener = BleManager.addListener(
             'BleManagerDiscoverPeripheral',
             (peripheral: Peripheral) => {
-                if (peripheral.name === 'WW500_DFU' || peripheral.name === 'DfuTarg') {
+                if (isDfuBootloader(peripheral.name)) {
                     log('[FW Update] Found bootloader:', peripheral.id)
                     BleManager.stopScan().catch(() => {})
                     clearTimeout(timeoutHandle)
@@ -283,6 +285,14 @@ export type HimaxFirmwareSource = 'sdcard' | 'download'
 export interface StartUpdateOptions {
     himaxSource?: HimaxFirmwareSource
     selectedFirmware?: Firmware | string
+    /**
+     * AI only: stop once image 1 of the pair is in, leaving the update half
+     * done for the Bluetooth update to go between the two images (Update
+     * software, #529). The record says so, and the next AI update finishes it.
+     */
+    stopAfterFirstImage?: boolean
+    /** Bluetooth only: flash this package from the phone instead of the catalogue's latest */
+    bleFile?: BleFirmwareFile
 }
 
 /** The image one pass of a Himax update sends: its 8.3 name on the SD card, and its cloud path when it is a release */
@@ -294,6 +304,36 @@ interface PassImage {
 interface UseFirmwareUpdateOptions {
     target: FirmwareTarget
     device: ExtendedPeripheral | undefined
+}
+
+/**
+ * What the Bluetooth update does once the camera is back on its new firmware.
+ * The restart cleared the BLE processor's clock (it reads 2024-01-01), and this
+ * reconnect skips the `setutc` a normal connection sends, so set it first: the
+ * AI processor takes the time from the BLE processor at its next wake (#578).
+ * Then read the version the camera now runs. Neither failure stops the update.
+ */
+export async function afterBleRestart(
+    session: Pick<BleSession, 'execute'>,
+    appendLog: (line: string) => void,
+): Promise<string | null> {
+    try {
+        await session.execute(() => commandRegistry.setutc())
+        appendLog('Camera clock set.')
+    } catch (e) {
+        logWarn('[FW Update] Post-DFU setutc failed:', e)
+        appendLog('Could not set the camera clock. The next connection sets it.')
+    }
+    appendLog('Querying new firmware version...')
+    try {
+        const ver = await session.execute(() => commandRegistry.version())
+        appendLog(`New version: ${ver}`)
+        return ver
+    } catch (e) {
+        logWarn('[FW Update] Post-DFU version query failed:', e)
+        appendLog('Version query failed, check manually.')
+        return null
+    }
 }
 
 export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) {
@@ -355,6 +395,8 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
     // passes - drives an honest status label instead of "pre-flight checks".
     const [interPassWait, setInterPassWait] = useState(false)
     const preflightDoneRef = useRef(false)
+    // Bumped to run the pre-flight again, for Update software's retry (#529)
+    const [preflightRun, setPreflightRun] = useState(0)
 
     const unmountedRef = useRef(false)
     const phaseRef = useRef<UpdatePhase>('idle')
@@ -406,7 +448,7 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
     // ── Pre-flight: run on mount ───────────────────────────────────
 
     useEffect(() => {
-        const isDfuMode = !!device?.name?.includes('DfuTarg')
+        const isDfuMode = isDfuBootloader(device?.name)
 
         // Normal devices must be connected for preflight. DFU devices can skip this requirement.
         if (!device?.connected && !isDfuMode) {
@@ -522,12 +564,21 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
         run()
         return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [device?.connected, device?.name, isUpdating, target])
+    }, [device?.connected, device?.name, isUpdating, target, preflightRun])
+
+    /** Reads the camera again, as the screen does on opening */
+    const rerunPreflight = useCallback(() => {
+        preflightDoneRef.current = false
+        setIsPreflightDone(false)
+        setPreflightRun(run => run + 1)
+    }, [])
 
     // ── Graceful Disconnect Fallback ───────────────────────────────
     
     useEffect(() => {
         if (isUpdating && device && !device.connected) {
+            // A camera in its bootloader is never connected: the DFU library connects itself
+            if (isDfuBootloader(device.name)) return
             // Reconnecting and rebooting phases legitimately lose BLE connection
             if (phase === 'reconnecting' || phase === 'rebooting') return
             // Entering DFU, scanning, and flashing phases legitimately lose BLE connection for BLE target
@@ -607,27 +658,36 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
 
     // ── BLE DFU flow ───────────────────────────────────────────────
 
-    const runBleDfu = useCallback(async () => {
+    const runBleDfu = useCallback(async (bleFile?: BleFirmwareFile) => {
         if (!device) throw new Error('No device')
 
-        // 1. Download firmware
-        advancePhase('downloading')
-        appendLog('Downloading firmware package...')
+        // 1. The package: one picked on the phone, or the catalogue's latest
+        let localUri: string
+        let flashing: string
+        if (bleFile) {
+            localUri = bleFile.uri
+            flashing = bleFile.name
+            appendLog(`Flashing ${bleFile.name} from this phone`)
+        } else {
+            advancePhase('downloading')
+            appendLog('Downloading firmware package...')
 
-        if (!latestFirmware) throw new Error('No firmware available for download. Sync reference data first.')
-        
-        const localUri = await FirmwareService.ensureFirmwareDownloaded(latestFirmware, {
-            signal: abortControllerRef.current?.signal,
-            onStateChange: (state) => {
-                if (!unmountedRef.current) setDownloadState(state)
-            },
-            onProgress: (data) => {
-                if (!unmountedRef.current) setDownloadProgress(data)
-            }
-        })
-        appendLog(`Downloaded: ${latestFirmware.version}`)
+            if (!latestFirmware) throw new Error('No firmware available for download. Sync reference data first.')
 
-        const isDfuMode = !!device?.name?.includes('DfuTarg')
+            localUri = await FirmwareService.ensureFirmwareDownloaded(latestFirmware, {
+                signal: abortControllerRef.current?.signal,
+                onStateChange: (state) => {
+                    if (!unmountedRef.current) setDownloadState(state)
+                },
+                onProgress: (data) => {
+                    if (!unmountedRef.current) setDownloadProgress(data)
+                }
+            })
+            flashing = latestFirmware.version
+            appendLog(`Downloaded: ${latestFirmware.version}`)
+        }
+
+        const isDfuMode = isDfuBootloader(device?.name)
         let bootloaderAddr = device.id
 
         // 2. Enter DFU mode (skip if already in DFU)
@@ -688,6 +748,15 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
         setDfuProgress(100)
         appendLog('DFU transfer complete.')
 
+        // Started in the bootloader: the camera restarts on the new firmware
+        // under its own name and address, which this screen does not know
+        if (isDfuMode) {
+            if (!unmountedRef.current) setNewVersion(flashing)
+            appendLog('The camera restarts on its new firmware. Connect to it again from the Engineer Console.')
+            advancePhase('complete')
+            return
+        }
+
         // 6. Reboot and reconnect
         advancePhase('rebooting')
         appendLog('Device rebooting with new firmware...')
@@ -703,18 +772,10 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
         appendLog('Reconnected successfully.')
         await new Promise(r => setTimeout(r, 2000))
 
-        // 7. Verify
+        // 7. Set the clock, then verify
         advancePhase('verifying')
-        appendLog('Querying new firmware version...')
-        try {
-            const session = createBleSession(device)
-            const ver = await session.execute(() => commandRegistry.version())
-            if (!unmountedRef.current) setNewVersion(ver)
-            appendLog(`New version: ${ver}`)
-        } catch (e) {
-            logWarn('[FW Update] Post-DFU version query failed:', e)
-            appendLog('Version query failed — check manually.')
-        }
+        const ver = await afterBleRestart(createBleSession(device), appendLog)
+        if (ver && !unmountedRef.current) setNewVersion(ver)
 
         advancePhase('complete')
     }, [device, latestFirmware, disconnectDevice, connectDevice, advancePhase, appendLog])
@@ -809,6 +870,7 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
         filenameToFlash: string,
         passLabel: string,
         record?: { beforeFlash: () => Promise<void>; afterFlash: () => Promise<void> },
+        restart = true,
     ) => {
         if (!device?.connected) throw new Error('Device disconnected.')
 
@@ -980,6 +1042,17 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
 
         if (unmountedRef.current) return
 
+        if (!restart) {
+            // Image 1 of Update software with the Bluetooth update next (#529):
+            // the new Bluetooth firmware resets the AI processor when it boots,
+            // and the finish restarts the camera before image 2 anyway. Across
+            // Seeed PR #284 this restart only waited out its timeouts, 36 s on
+            // the bench (WILD-CAAE, 21 November 2026), since the new image
+            // cannot answer the old Bluetooth processor.
+            appendLog(`${passLabel}Firmware write complete. The camera starts it after the Bluetooth update.`)
+            return
+        }
+
         appendLog(`${passLabel}Firmware write complete. Waiting for device to sleep...`)
 
         // Wait for the Himax to finish and send Sleep signal
@@ -1042,7 +1115,11 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
      * not available (legacy firmware database) or when an explicit SD-card
      * filename is given.
      */
-    const runHimaxUpdate = useCallback(async (source: HimaxFirmwareSource = 'sdcard', selectedFirmware?: Firmware | string) => {
+    const runHimaxUpdate = useCallback(async (
+        source: HimaxFirmwareSource = 'sdcard',
+        selectedFirmware?: Firmware | string,
+        stopAfterFirstImage = false,
+    ) => {
         if (!device?.connected) throw new Error('Device disconnected.')
 
         // `endVariant`, when known, is the camera the update must leave
@@ -1244,6 +1321,8 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
                 appendLog(`Starting second image (${fw.cameraVariant ?? 'unknown'})...`)
             }
 
+            // Update software stops after image 1 for the Bluetooth update (#529)
+            const stopsHere = stopAfterFirstImage && n === 0 && plan.length > 1
             const runPass = async () => {
                 if (slotsSupported) {
                     if (!unmountedRef.current) setInterPassWait(n > 0)
@@ -1263,7 +1342,7 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
                 await flashHimaxImage(source, fw, filename, passLabel, {
                     beforeFlash: () => saveRecord(n + 1, n),
                     afterFlash: () => saveRecord(n + 1, n + 1),
-                })
+                }, !stopsHere)
             }
 
             try {
@@ -1283,6 +1362,12 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
                 await runPass()
             }
             if (unmountedRef.current) return
+            if (stopsHere) {
+                if (!unmountedRef.current) setPairProgress({ total, done: 1 })
+                appendLog('Image 1 of 2 written. Image 2 goes after the Bluetooth update.')
+                advancePhase('complete')
+                return
+            }
         }
 
         if (!unmountedRef.current) setPairProgress({ total, done: total })
@@ -1292,7 +1377,8 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
 
     // ── Public start ───────────────────────────────────────────────
 
-    const startUpdate = useCallback(async (options?: StartUpdateOptions) => {
+    /** Runs the update; resolves true when it finished, false when it failed */
+    const startUpdate = useCallback(async (options?: StartUpdateOptions): Promise<boolean> => {
         setIsUpdating(true)
         setErrorMsg(null)
         setNewVersion(null)
@@ -1313,13 +1399,16 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
         if (device?.id) dispatch(setDfuStatus({ id: device.id, status: true }))
         // The offline pre-download must not delete the image this update reads
         const releaseCache = FirmwareService.holdCache()
+        let finished = false
 
         try {
             if (target === 'ble') {
-                await runBleDfu()
+                await runBleDfu(options?.bleFile)
             } else {
-                await runHimaxUpdate(options?.himaxSource, options?.selectedFirmware)
+                await runHimaxUpdate(options?.himaxSource, options?.selectedFirmware, options?.stopAfterFirstImage)
             }
+            // Read through the ref: the run moves it, which the compiler cannot see
+            finished = (phaseRef.current as UpdatePhase) === 'complete'
         } catch (err: any) {
             if (!unmountedRef.current) {
                 logError(`[FW Update] ${target} update failed:`, err)
@@ -1332,6 +1421,7 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
             if (device?.id) dispatch(setDfuStatus({ id: device.id, status: false }))
             if (!unmountedRef.current) setIsUpdating(false)
         }
+        return finished
     }, [target, runBleDfu, runHimaxUpdate, advancePhase, dispatch, device?.id])
 
     // ── Derived values ─────────────────────────────────────────────
@@ -1430,5 +1520,6 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
         // Actions
         startUpdate,
         cancelUpdate,
+        rerunPreflight,
     }
 }

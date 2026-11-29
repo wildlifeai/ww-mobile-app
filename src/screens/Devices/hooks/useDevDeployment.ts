@@ -29,11 +29,13 @@ import { registerCamera, CANNOT_REGISTER_TITLE } from '../../../services/cameraR
 import { useBleSession } from '../../../hooks/useBleSession'
 import { commandRegistry } from '../../../ble/protocol/commandRegistry'
 import { useBleActions } from '../../../providers/BleEngineProvider'
-import { useDeploymentConfiguration } from '../../../hooks/useDeploymentConfiguration'
+import { deploymentPingMinutes, useDeploymentConfiguration } from '../../../hooks/useDeploymentConfiguration'
+import { resolveLorawanPingMinutes } from '../../../utils/projectLorawanPing'
+import { requestLorawanCheckIn, describeLorawanCheckIn } from '../../../ble/workflows/lorawanPing'
 import { useBle } from '../../../hooks/useBle'
 import { useGPSLocation } from '../../../hooks/useGPSLocation'
 import { useDeviceSettings, OP_PARAMETER, FACTORY_DEFAULTS } from '../../../hooks/useDeviceSettings'
-import { useDeploymentProgress } from '../../../hooks/useDeploymentProgress'
+import { FINISH_STEP_COMPLETE, useDeploymentProgress } from '../../../hooks/useDeploymentProgress'
 import { useMonitoringActions, endDeploymentSequence } from '../../../hooks/useMonitoringActions'
 import { useCameraSwitch, CAMERA_VARIANT_LABELS, type CameraVariant } from '../../../hooks/useCameraSwitch'
 import { useDeviceSelfTest } from '../../../hooks/useDeviceSelfTest'
@@ -324,7 +326,7 @@ export const useDevDeployment = ({
                 progress,
                 disconnect: false,
             })
-            progress.setFinishStep('Complete')
+            progress.setFinishStep(FINISH_STEP_COMPLETE)
             progress.setFinishProgress(1.0)
             progress.setIsSuccess(true)
             progress.addLog('Deployment ended')
@@ -597,7 +599,8 @@ export const useDevDeployment = ({
         // without the scanner, which is what registers a camera, so one met
         // only through the console has none, and its deployment used to be
         // saved with no camera: never uploaded, and never found again (#480).
-        // This writes the phone's database only, never the camera.
+        // This writes the phone's database only, never the camera; it reads
+        // the camera's DevEUI for a new row (#536).
         let cameraRow = device
         if (!cameraRow) {
             setSubmitting(true)
@@ -605,6 +608,7 @@ export const useDevDeployment = ({
                 bluetoothId: bleDevice.id,
                 name: bleDevice.name || 'Unknown Device',
                 userId: user.id,
+                session: bleSession,
             })
             setSubmitting(false)
             if (registration.kind !== 'registered') {
@@ -746,6 +750,9 @@ export const useDevDeployment = ({
             progress.setFinishStep('Creating record...')
             progress.setFinishProgress(0.3)
 
+            // Both builds the camera runs: the LoRaWAN message no longer says (#534)
+            const firmwareIds = await pipeline.resolveFirmwareIds(bleSession)
+
             const newDeployment = await DeploymentService.createDeployment({
                 name: locationName || 'Dev Deployment Test',
                 projectId: project.id,
@@ -760,6 +767,10 @@ export const useDevDeployment = ({
                 captureMethodId: effectiveCaptureMethod,
                 aiModelId: aiModelIdOverride || undefined,
                 deviceEui: cameraRow.deviceEui,
+                bleFirmwareId: firmwareIds.bleFirmwareId,
+                himaxFirmwareId: firmwareIds.himaxFirmwareId,
+                // What configuration writes as op32 below, for silence (#532)
+                lorawanPingMinutes: deploymentPingMinutes(lorawanOverride, resolveLorawanPingMinutes(project), currentOps) ?? undefined,
                 batteryLevelAtStart: batteryLevel ?? undefined,
                 sdCardTotalKbAtStart: sdCardStatus?.total,
                 sdCardAvailableKbAtStart: sdCardStatus?.free,
@@ -792,8 +803,9 @@ export const useDevDeployment = ({
                 // screen is tried at the threshold the project would deploy it at.
                 detectionThreshold: project,
                 // LoRaWAN on or off (op32) from this screen's switch, the
-                // value it saves to the project
+                // value it saves to the project, at the project's check-in period (#551)
                 lorawanRequired: lorawanOverride,
+                lorawanPingMinutes: resolveLorawanPingMinutes(project),
             }, cb, opsAfterReset)
 
             // 7. Flash brightness, dev only (the LED and the mode went in above).
@@ -821,8 +833,13 @@ export const useDevDeployment = ({
             await session.execute(() => commandRegistry.setop({ index: OP_PARAMETER.NUM_PICTURES, value: numPictures }))
             progress.addLog(`Pictures per trigger: ${numPictures}`)
 
-            // 8. Done
-            progress.setFinishStep('Complete')
+            // 8. The camera's first check-in now, on this deployment, as Start Monitoring asks for it
+            if (lorawanOverride) {
+                progress.addLog(describeLorawanCheckIn(await requestLorawanCheckIn(session)))
+            }
+
+            // 9. Done
+            progress.setFinishStep(FINISH_STEP_COMPLETE)
             progress.setFinishProgress(1.0)
             progress.setIsSuccess(true)
             progress.addLog('Dev deployment started successfully')

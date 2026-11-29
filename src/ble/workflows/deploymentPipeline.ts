@@ -12,6 +12,9 @@ import { runFileTransferPipeline } from '../protocol/fileTransfer'
 import { crc16ccitt } from '../protocol/fileTransfer/crc16ccitt'
 import { FileTransferError } from '../protocol/fileTransfer/fileTransferTypes'
 import ReferenceDataService from '../../services/ReferenceDataService'
+import FirmwareService from '../../services/FirmwareService'
+import { himaxVersionOf } from '../../services/himaxStatus'
+import { convertBleToSemanticVersion } from '../../utils/versionUtils'
 import AiModelService from '../../services/AiModelService'
 import AiModel from '../../database/models/AiModel'
 import { ExtendedPeripheral } from '../../redux/slices/devicesSlice'
@@ -22,6 +25,7 @@ import { describeProjectFlash, ProjectFlashColumns } from '../../utils/projectFl
 import { describeProjectBurst, ProjectBurstColumns } from '../../utils/projectBurst'
 import { describeDetectionThreshold, ProjectDetectionThresholdColumns } from '../../utils/projectDetectionThreshold'
 import { describeModelFile, isTfliteModel } from '../../utils/tfliteModel'
+import { captureMethodOf } from '../../utils/projectCaptureMethod'
 
 interface ProgressCallbacks {
     addLog: (msg: string) => void
@@ -502,6 +506,39 @@ export async function syncAiModel(
 }
 
 /**
+ * The catalogue rows of the builds the camera runs, for the deployment record.
+ * The LoRaWAN message carries no firmware version since ww-hardware PR #81, so
+ * the deployment is the only record of it, and the website's Realtime page
+ * reads it there (#534). `ver` answers padded ("00.30.61") where the catalogue
+ * writes "0.30.61"; `AI ver` answers the build stamp the catalogue holds. A
+ * reply the caller already has is used, else the camera is asked. Either id is
+ * left out when its build is not in the phone's catalogue.
+ */
+export async function resolveFirmwareIds(
+    session: Pick<BleSession, 'execute'>,
+    known: { bleVersion?: string | null; aiVersion?: string | null } = {},
+): Promise<{ bleFirmwareId?: string; himaxFirmwareId?: string }> {
+    const ids: { bleFirmwareId?: string; himaxFirmwareId?: string } = {}
+    try {
+        const ver = known.bleVersion || await session.execute(() => commandRegistry.version())
+        const id = ver ? await FirmwareService.getFirmwareIdByVersion('ble', convertBleToSemanticVersion(ver)) : null
+        if (id) ids.bleFirmwareId = id
+        else logWarn(`[Deployment] No catalogue row for BLE firmware ${ver ?? '(no reply)'}`)
+    } catch (e) {
+        logWarn('[Deployment] Could not read the BLE firmware version:', e)
+    }
+    try {
+        const aiVer = known.aiVersion || await session.execute(() => commandRegistry.aiver()) as string
+        const id = aiVer ? await FirmwareService.getFirmwareIdByVersion('himax', himaxVersionOf(aiVer).trim()) : null
+        if (id) ids.himaxFirmwareId = id
+        else logWarn(`[Deployment] No catalogue row for AI firmware ${aiVer ?? '(no reply)'}`)
+    } catch (e) {
+        logWarn('[Deployment] Could not read the AI firmware version:', e)
+    }
+    return ids
+}
+
+/**
  * Step 4: Configure device operational parameters via the deployment configuration hook.
  *
  * `currentOps` must be the op table as it stands now, which after step 5's
@@ -523,10 +560,12 @@ export async function configureDevice(
         burst?: ProjectBurstColumns | null
         /** Doubles op5 so each JPEG keeps its raw BMP. */
         recordRawBmp?: boolean
-        /** op16 from the project's detection threshold (#342). Omitted leaves the reset's 18. */
+        /** op16 from the project's detection threshold (#342). Omitted leaves the reset's 60. */
         detectionThreshold?: ProjectDetectionThresholdColumns | null
         /** op32 from the project's LoRaWAN setting. Omitted leaves the reset's default, on. */
         lorawanRequired?: boolean
+        /** The project's check-in period for op32 (#551) */
+        lorawanPingMinutes?: number
     },
     { addLog, setStep, setProgress }: ProgressCallbacks,
     currentOps?: string[]
@@ -535,10 +574,7 @@ export async function configureDevice(
     setStep('Configuring device...')
     setProgress(0.5)
 
-    let method: 'activity' | 'timelapse' | 'mixed' | 'unknown' = 'unknown'
-    if (config.captureMethodId === 1) method = 'activity'
-    else if (config.captureMethodId === 2) method = 'timelapse'
-    else if (config.captureMethodId === 3) method = 'mixed'
+    const method = captureMethodOf(config.captureMethodId)
 
     log('[Deployment] Configuring device via standardized hook...')
 
@@ -559,6 +595,7 @@ export async function configureDevice(
         recordRawBmp: config.recordRawBmp,
         detectionThreshold: config.detectionThreshold ?? undefined,
         lorawanRequired: config.lorawanRequired,
+        lorawanPingMinutes: config.lorawanPingMinutes,
     }, currentOps)
 
     if (config.flash !== undefined) addLog(`Capture flash: ${describeProjectFlash(config.flash)}`)

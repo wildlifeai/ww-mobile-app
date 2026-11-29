@@ -8,7 +8,8 @@ import { useExtendedTheme } from '../../theme'
 import { useAppSelector } from '../../redux'
 import { WWText } from '../../components/ui/WWText'
 import { useFirmwareStatus, FirmwareComponentStatus } from './hooks/useFirmwareStatus'
-import { friendlyVersion, missingFirmware, unfinishedLine } from '../../utils/firmwareWords'
+import { bleUpdateWaits } from '../../utils/firmwareOrder'
+import { BLE_WAITS_FOR_AI, friendlyVersion, missingFirmware, unfinishedLine } from '../../utils/firmwareWords'
 
 interface FirmwareComponentCardProps {
     title: string
@@ -17,10 +18,18 @@ interface FirmwareComponentCardProps {
     spacing: number
     isChecking: boolean
     isConnected: boolean
-    /** Opened from the Engineer Console: Update stays offered when up to date */
-    engineer: boolean
+    /**
+     * Bluetooth only: the AI processor has an update waiting, not yet half
+     * done, so this card offers no update until it has run (#527)
+     */
+    waitsForAi?: boolean
     onUpdate: () => void
 }
+
+/** A known build, nothing newer and nothing unfinished: statusLine's "Up to date" */
+const isUpToDate = (status: FirmwareComponentStatus): boolean =>
+    !!status.currentVersion && status.currentVersion !== 'Unknown'
+    && !status.unfinished && !status.isOutdated && !status.missingVariant
 
 /**
  * "Up to date: 30 Sep build", or "23 Sep build, update available" (#344), or,
@@ -41,7 +50,14 @@ const statusLine = (status: FirmwareComponentStatus): string => {
     return current ? `Up to date: ${current}` : 'Version unknown'
 }
 
-const FirmwareComponentCard = ({ title, status, colors, spacing, isChecking, isConnected, engineer, onUpdate }: FirmwareComponentCardProps) => (
+/**
+ * Up to date, the button is a quiet Reinstall rather than a green Update: the
+ * update screen still flashes a build by hand, the same one or a chosen one (#575)
+ */
+const updateLabel = (status: FirmwareComponentStatus): string =>
+    status.unfinished ? 'Finish update' : isUpToDate(status) ? 'Reinstall' : 'Update'
+
+const FirmwareComponentCard = ({ title, status, colors, spacing, isChecking, isConnected, waitsForAi, onUpdate }: FirmwareComponentCardProps) => (
     <View style={[styles.card, { backgroundColor: colors.surfaceVariant, marginBottom: spacing }]}>
         <WWText variant="titleMedium" style={{ color: colors.onSurfaceVariant }}>
             {title}
@@ -49,14 +65,19 @@ const FirmwareComponentCard = ({ title, status, colors, spacing, isChecking, isC
         <WWText variant="bodyMedium" style={{ color: status.isOutdated ? colors.error : colors.onSurfaceVariant }}>
             {statusLine(status)}
         </WWText>
-        {(status.isOutdated || engineer) && (
+        {waitsForAi && (
+            <WWText variant="bodyMedium" style={{ color: colors.onSurfaceVariant }}>
+                {BLE_WAITS_FOR_AI}
+            </WWText>
+        )}
+        {!waitsForAi && (
             <Button
-                mode="contained"
+                mode={isUpToDate(status) ? 'outlined' : 'contained'}
                 style={styles.marginTop12}
                 onPress={onUpdate}
                 disabled={!isConnected || isChecking}
             >
-                <WWText>{status.unfinished ? 'Finish update' : 'Update'}</WWText>
+                <WWText>{updateLabel(status)}</WWText>
             </Button>
         )}
     </View>
@@ -68,8 +89,6 @@ export const FirmwareStatusScreen = () => {
     const { colors, spacing } = useExtendedTheme()
 
     const deviceId = route.params?.deviceId
-    // Opened from the Engineer Console: the update screens it opens are its view (#344)
-    const engineer: boolean = route.params?.engineer ?? false
     const device = useAppSelector(state => state.devices[deviceId || ''])
     const isFocused = useIsFocused()
 
@@ -113,8 +132,8 @@ export const FirmwareStatusScreen = () => {
                             spacing={spacing}
                             isChecking={isChecking}
                             isConnected={!!device?.connected}
-                            engineer={engineer}
-                            onUpdate={() => navigation.navigate('FirmwareUpdateScreen', { deviceId, target: 'ble', engineer })}
+                            waitsForAi={bleUpdateWaits(statuses)}
+                            onUpdate={() => navigation.navigate('FirmwareUpdateScreen', { deviceId, target: 'ble' })}
                         />
                         
                         <FirmwareComponentCard
@@ -124,8 +143,7 @@ export const FirmwareStatusScreen = () => {
                             spacing={spacing}
                             isChecking={isChecking}
                             isConnected={!!device?.connected}
-                            engineer={engineer}
-                            onUpdate={() => navigation.navigate('FirmwareUpdateScreen', { deviceId, target: 'himax', engineer })}
+                            onUpdate={() => navigation.navigate('FirmwareUpdateScreen', { deviceId, target: 'himax' })}
                         />
 
                     </>

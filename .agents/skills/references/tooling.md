@@ -90,6 +90,11 @@ shell boundary, and none of them reproduced in a Linux container.
   fails on the text `console.log` anywhere in `src/` outside `__tests__/` and `logger.ts`, so a
   comment that names it fails CI exactly like a call. #337's first run failed on a comment in
   `utils/networkErrors.ts`. Describe it in other words in prose.
+- **Every test runs on fake timers.** The root `beforeEach` in `tests/setup/sanitySetup.ts`
+  calls `jest.useFakeTimers()`, so a test that awaits anything behind a `setTimeout` waits out
+  the 15 s test limit instead. Advance them (`await jest.advanceTimersByTimeAsync(ms)`), as
+  `lorawanPing.test.ts` does; a small advance that returns the result also proves the code acted
+  on a message rather than a give-up (#552, 27 November 2026).
 - **"Accessing the Jest environment after it has been torn down" after a button press.** The
   root `afterEach` in `tests/setup/sanitySetup.ts` switches to real timers before RNTL's
   cleanup unmounts, so the store notification RTK auto-batches for the unmounted mutation goes
@@ -101,10 +106,14 @@ shell boundary, and none of them reproduced in a Linux container.
   `SideNavigation` on a cold run, 0.2 s for the next test (#416, 8 October 2026). Render once in
   a `beforeAll` with its own limit and unmount, as `SideNavigation.signOut.test.tsx` does, rather
   than raising the test timeout.
-- **The coverage floor is a ratchet, not a target.** `quality-gate-validation` fails below
-  20% statements, set just under the 21.29% measured on 21 September 2026. Until then the
-  awk checked `< 10` while the message claimed 70. Raise the floor by hand when coverage
-  has genuinely climbed; never lower it to make a PR pass.
+- **The shared `react-native-paper` mock renders a `List.Item`'s title and children only.**
+  The one in `tests/setup/sanitySetup.ts` drops `description`, `left` and `right`, so a switch
+  or radio on the right of a row never renders. Mock paper in the test file, as
+  `SettingsScreen.test.tsx` does (#573, 28 November 2026).
+- **The coverage floor is a ratchet, not a target.** `FLOOR` in
+  `.github/workflows/quality-gate-validation.yml` sets it; the value is in the
+  [Testing Guide](../../../documentation/resources/Testing-Guide.md#cicd)'s CI/CD table. Raise it by
+  hand when coverage has genuinely climbed; never lower it to make a PR pass.
 - `scripts/check-op-indices.js` diffs `OP_PARAMETER` against the firmware enum on Seeed
   `dev`, and `scripts/check-selftest-bits.js` diffs `SelfTestBit` against `selfTest_type_t`
   there. Each runs on PRs touching its app file and on Mondays, and is advisory, because the

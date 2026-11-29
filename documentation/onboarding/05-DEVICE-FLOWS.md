@@ -45,7 +45,11 @@ The scanner looks the camera up by its Bluetooth id, on the phone first
    unregistered camera, or one whose row was deleted.
 3. **Otherwise it registers the camera** (`DeviceService.createDevice`), which queues its
    `CREATE`. In no organisation: a camera belongs to none (ww-backend #327), so a field user
-   invited to one project registers the camera in their hand (#501).
+   invited to one project registers the camera in their hand (#501). First it reads the camera's
+   DevEUI with `get deveui` and puts it in the `CREATE` as `device_eui` (#536), the only time the
+   server takes it from the app. A refusal, no answer within 3 s, all zeros or the firmware's
+   built-in default (`00:80:E1:01:01:01:01:01`, shared by every camera not given its own)
+   registers the camera without one; a camera taken from the server in step 2 is asked nothing.
 
 The Engineer Console connects without any of this, so a camera met only through it has no
 device on the phone. The Dev Deployment Test runs the same steps 2 and 3 when Start is pressed on
@@ -60,10 +64,9 @@ the server already has under another id is settled by the push
 
 ### ScannerRoutingDialog States
 
-| State | Trigger | User Action |
-|-------|---------|-------------|
-| `no_access_active_deployment` | Device has `status = deployed` but user lacks access to project | "OK" → Dismiss & Disconnect |
-| `no_projects` | User has 0 projects in current org | "Create Project" → New Project screen |
+The states are `ScannerRoutingState` in
+[ScannerRoutingDialog.tsx](../../src/screens/Devices/components/ScannerRoutingDialog.tsx), each
+with its dialog.
 
 ### Direct Deployment Routing
 
@@ -85,13 +88,12 @@ flowchart TD
     B -- "Ready / New" --> D["StartMonitoringDetailsStep Screen"]
     
     D --> E["Load Project & Device data"]
-    E --> F["Silent OP reset on mount"]
-    F --> G["User fills form"]
-    G --> H{"Firmware outdated?"}
-    H -- Yes --> I["Show warning banner (optional update)"]
+    E --> G["User fills form"]
+    G --> H{"Software behind?"}
+    H -- Yes --> I["Software update banner (optional)"]
     I --> G
     H -- No --> J{"Tap 'Start Monitoring'"}
-    J --> K["Pipeline: Role check → Server check → Time Sync → AI Model → Snapshot → DB Record → Reset OPs → Configure"]
+    J --> K["Pipeline: Role check → Server check → AI Model → Time Sync → Snapshot → DB Record → Reset OPs → Configure"]
     K --> L["Live Monitor (DeploymentMonitorView)"]
     L --> M["User taps 'Disconnect'"]
     M --> N["Navigate to Home"]
@@ -105,7 +107,7 @@ BLE initialization happens **upstream** in the Scanner connection flow, and the 
 |---|---|---|
 | `useBleInitialization` | `selftest`, `setutc`, `battery` | There is **no SD card command**: SD status is bit 11 of the self-test bitmask, and battery level is bit 0 plus the `battery` command |
 | AI wake | `AI info` | Up to 3 attempts; the Himax is asleep until something addresses it. The only Himax wake on connect |
-| Post-wake health | none sent | The Himax broadcasts `Error bits = 0x....` on every wake (on the bench, 60 ms after `Wake`). The shared `selfTestCache` (`src/ble/protocol/selfTestCache.ts`) hears every such line; `useDevicePreDeploymentChecks` waits up to 1.5 s for the one that follows its `AI info` wake and only sends `selftest` if none came. The Capture Picture and camera-readiness checks read the same cache, so a console flow entered after a wake sends no `selftest` either |
+| Post-wake health | none sent | The Himax broadcasts `Error bits = 0x....` on every wake (on the bench, 60 ms after `Wake`). The shared `selfTestCache` (`src/ble/protocol/selfTestCache.ts`) hears every such line; `useDevicePreDeploymentChecks` waits up to 1.5 s for the one that follows its `AI info` wake and only sends `selftest` if none came. On firmware with Seeed #290 a warm wake's first reading is provisional (bit 15, sent before the SD card is mounted) and the final one follows within 0.7 s; the wait is for the final one. If only a provisional reading arrives and `AI info` did not read the card, Start Monitoring warns that the card was not checked, without blocking (#521). The Capture Picture and camera-readiness checks read the same cache, so a console flow entered after a wake sends no `selftest` either |
 | Version checks | `ver`, `AI ver` | Once each. The screen trusts this snapshot; it re-queries only on focus return after a firmware update or on pull-to-refresh |
 
 > [!WARNING]
@@ -125,10 +127,11 @@ BLE initialization happens **upstream** in the Scanner connection flow, and the 
 
 On this screen:
 - `isInitializing` is hardcoded to `false` (initialization is already complete)
-- `initErrors` displays any warnings from the upstream checks (e.g., LoRaWAN connectivity). A fault is listed under "Hardware:" and the banner asks for a report; a minor line (a low battery, newer firmware, a card nearly full, `utils/initWarnings.ts`) is not, and a banner of minor lines only has **Dismiss**, which holds until a new line arrives. Until 26 October 2026 every line asked for a report, and people reported their batteries
-- `useBleSession` + `useBleActions` maintain the BLE heartbeat during form entry
+- `initErrors` displays any warnings from the upstream checks (e.g., LoRaWAN connectivity). A fault is listed under "Hardware:" and the banner asks for a report; a minor line (a low battery, a card nearly full, `utils/initWarnings.ts`) is not, and a banner of minor lines only has **Dismiss**, which holds until a new line arrives. Until 26 October 2026 every line asked for a report, and people reported their batteries
+- `useBleSession` + `useBleActions` maintain the BLE heartbeat during form entry, but only while the app is in front. Out of the app (the Site Photo's phone camera, a permission prompt) the heartbeat stops, and after 60 s the camera drops the link
+- **The link drops during setup:** the screen says so at the top (`CameraDisconnectedBanner`) and offers **Reconnect**: press the camera's middle button, then tap it, and `connectDevice` reconnects to the same camera. Project, notes, site photo, site name and camera height are kept. Until then Camera View, Test Motion Detection and LoRaWAN Signal are off, the battery and SD card popups say the camera is not connected and show their numbers as the last reading, and Start asks for Reconnect. Until #571 an alert came instead, often unseen behind the phone camera, and its OK left the screen and lost the form
 - **BLE query optimization:** On screen mount, the firmware versions are resolved silently from `initPayload` rather than actively querying the connected device over BLE. Before #268 the hook re-queried the device whenever the snapshot looked outdated, which on a bench build was every time.
-- **Focus state recheck:** When the screen regains focus (e.g., after the operator navigates back from a successful firmware update), the active BLE query `checkStatus()` is run to refresh the firmware status and clear the outdated firmware warning banner automatically.
+- **Focus state recheck:** When the screen regains focus (e.g., after the operator navigates back from a successful firmware update), the active BLE query `checkStatus()` is run to refresh the firmware status and clear the software update banner automatically.
 
 ### User Form
 
@@ -155,8 +158,8 @@ From the top:
 | Feature Icons Row | | Under the Project box, an icon with a word for each setting the project deploys: capture method and sensitivity, flash, pictures per trigger, LoRaWAN, GPS in images, AI model |
 | Model readiness line | | Only when the project has a model: "Model ready on this phone", or "Model not downloaded: connect to download". Offline, a start with a model the phone lacks stops unless the camera already carries it (#333). Refreshes when the pre-download lands the files. |
 | Camera View | Action | The Watcher's own picture, to aim it (`useCapturePreview`, the same capture as Capture Picture). Tapping takes the picture at once; the popup shows it with Take Another, and the row keeps it as a thumbnail. |
-| Test Motion Detection | Action | Activity Detection projects only. Tapping starts a 20-frame test at the project's sensitivity, at the motion interval the deployment writes; the popup shows the 16×16 grid live, and the row then says Motion seen or No motion (a frame counts only if it would have woken the camera, #500). The firmware runs the capture, so it cannot be stopped: Close leaves it running. |
-| LoRaWAN Signal | Action | Only if `project.lorawan_required`. Tapping sends `ping`, and the row says Sent, Not joined yet, Busy, LoRaWAN is off or No answer. Off is the app's reading of `Not joined yet.` on a camera whose OP 32 is 0. The screen also pings once the project is chosen and the camera is connected, and warns unless the answer is Sent or Busy. Both read `src/ble/workflows/lorawanPing.ts` (#348); the nRF's replies are in the [console guide](04-ENGINEER-CONSOLE.md). A ping answered `OK` sends a real uplink. |
+| Test Motion Detection | Action | Activity Detection projects only. Tapping starts a 20-photo test at the project's sensitivity, 19 frames since the first photo is the reference, at the motion interval the deployment writes; the popup shows the 16×16 grid live, and the row then says Motion seen or No motion (a frame counts only if it would have woken the camera, #500). The firmware runs the capture, so it cannot be stopped: Close leaves it running. |
+| LoRaWAN Signal | Action | Only if `project.lorawan_required`. Tapping tests whether the network hears the camera, with no phone signal needed and no setting changed: `ping`, and a one-off `join` first when LoRaWAN is off or not joined; the camera's own lines then say whether the network answered and how strong its signal was at the camera. A failed attempt is not the result: the camera tries again by itself, and the test follows it to `Joined.`, an acknowledgement or `... failed after N retries`, the popup and the screen's warning saying "trying again (attempt N)" meanwhile; the popup can be closed, and the result shows on the row (#560). The row says Heard by the network, Weak signal, No gateway answered, Not heard, Busy or No answer, and the popup gives the RSSI and SNR. The screen runs the same test once per connection once the project is chosen, and warns unless the network heard the camera well; a warning never stops the start (#552). It also warns, connected or not, when the camera's record has no DevEUI, because its messages would then reach no project. Both read `src/ble/workflows/lorawanPing.ts` (#348) and share a test already under way; the nRF's lines are in the [console guide](04-ENGINEER-CONSOLE.md). Each test sends a real uplink, whose acknowledgement is one of the camera's 10 downlinks a day on The Things Network. Its messages arrive before the deployment starts, so they stay off the deployment; the deployment asks for its own first check-in at the end (step F). |
 | Notes | Input | Free text: deployment conditions, observations, bait used. |
 | Site Photo | Action | The phone's picture of the Watcher in place, so anyone in the project can find the camera again. Tapping opens the phone camera at once (no gallery since 26 October 2026), and the popup then lists the shots, up to five, with delete. They are stored on the deployment record. |
 | Advanced settings | Plain row | Collapsed by default. Contents below. |
@@ -165,17 +168,20 @@ Inside Advanced settings:
 
 | Element | Kind | Notes |
 |---------|------|-------|
-| Site Name | Input | Dropdown of nearby past deployment locations (auto-selected closest), or free text for a new site. Used as both `name` and `locationName` for the deployment record. |
+| Site Name | Input | Dropdown of the project's three past deployment sites nearest the phone, or free text for a new site. The nearest is selected by itself only when it is within 200 m of the phone; otherwise the field starts empty and "Select from nearby locations instead" opens the list (#572). Used as both `name` and `locationName` for the deployment record, "Automated Deployment" when left empty. |
 | Camera Height (cm) | Input | Height of the lens from the ground |
 | Check Battery Level | Action | The row shows the level read at connection; tapping reads `battery` again. The popup warns at or below 30%. |
 | Check SD Card | Action | The row shows the free space; tapping reads `aiinfo` again. The popup says nearly full at or below 10% free. |
-| Check Firmware | Action | Up to date, Update available, Update not ready (one camera's build only, #437) or Update not finished (#374), per processor; versions only under Details. Update opens `FirmwareUpdateScreen`. |
+| Check Software | Action | Up to date, Update available or Update not finished, for the camera as a whole (#529); no processors, no versions. Update software opens `SoftwareUpdateScreen`. |
 
-**Firmware Warning Banner** (conditional, shown when any firmware is outdated)
+**Software update banner** (conditional, #529)
 
 | Element | Notes |
 |---------|-------|
-| Warning banner | Orange banner with "Update Firmware" button navigating to `FirmwareStatusScreen`: one line per chip, and Update opens the operator's view of the update, from which build to which, one button, one bar and one status line while it runs with the update's last steps under them, one result line (#344). The build picker and the SD-card source are the Engineer Console's view. Non-blocking, user can proceed without updating. |
+| Banner | "Software update available" or "Software update not finished", and **Update software**, nothing else, when `useSoftwareState` says so. A half-done update shows even when the AI processor does not answer, since across Seeed PR #284 that is the state it leaves. Optional: Start Monitoring is never blocked by it. |
+| `SoftwareUpdateScreen` | Runs every step the camera needs (`utils/softwareUpdate.ts`): AI image 1, the Bluetooth update, then the rest of the AI update, or only the steps that are behind. It starts on its own once the camera is read; below 30% battery it asks once, "It's on USB power, update anyway", for every step. One bar across the whole update, with the update's own step line and log lines under it. A stop says "The update stopped. Tap Update software to finish.", and the button reads the camera again and does what is left. |
+
+What counts as behind for the person deploying: older than the catalogue (Bluetooth by release number, AI by build time) or half done. A camera newer than the catalogue reads up to date. An update also reads up to date while its files are not on the phone or a camera's AI build is missing (#437). The per-processor screens, downgrades and single images are the Engineer Console's.
 
 Project settings (capture method, sensitivity, timelapse interval, GPS image tagging, capture flash, pictures per trigger) are inherited from the selected project and displayed as feature icons. The user can switch projects at any time via the dropdown.
 
@@ -183,7 +189,7 @@ Project settings (capture method, sensitivity, timelapse interval, GPS image tag
 
 When the user taps "Start Monitoring", `handleStartDeployment` in `useStartDeployment.ts` executes a multi-step pipeline. Steps 1–2 and 5–6 are shared with the [Dev Deployment](../resources/Dev-Deployment-Guide.md) flow via `deploymentPipeline.ts`.
 
-**First it asks the phone's roles** whether this account may deploy into the project (`startRefusal` in `deploymentAccess.ts`, #450, [the rule](./03-DATA-AND-SYNC.md#key-tables)). A viewer, an organisation manager with no role in the project, or a phone with no roles synced yet **stops the start** with "Cannot Start Monitoring" and the reason, before the server is asked or anything is written to the camera. It needs no connection.
+**First it asks the phone's roles** whether this account may deploy into the project (`startRefusal` in `deploymentAccess.ts`, #450, [the rule](./03-DATA-AND-SYNC.md#key-tables)). A viewer, an organisation manager with no role in the project, or a phone with no roles synced yet **stops the start** with "Cannot Start Monitoring" and the reason, before the server is asked or anything is written to the camera. It needs no connection. **A project with no capture method is refused the same way** (`captureMethodRefusal`, `utils/projectCaptureMethod.ts`, #561): it would write no capture settings, so the camera would never take a picture by itself.
 
 **Then, before step 1, it asks the server about the camera** (`DeploymentService.checkServerForOpenDeployment`, #448). The server allows one open deployment per camera ([the contract](../../.agents/skills/references/cross-repo-contracts.md)), and the scanner only knows the phone's own. An open deployment on the server that this phone does not hold, or holds and has not ended, **stops the start** with "Already Deployed", naming its project, who started it when the server will say, and when; nothing has been written to the camera. A deployment this account may read (in its projects, in an organisation it manages, or everywhere for a `ww_admin`) is described in full. One in any other project is not readable, so the check then asks `camera_open_deployment` with the camera's Bluetooth id (ww-backend #346), which says whether it is deployed anywhere and in which project, and nothing else: no start date, no person (#502). One this phone has ended, the end not uploaded yet, is not in the way either way. Offline, on a failed read or after 10 s without an answer, it says so in the progress log and carries on.
 
@@ -191,7 +197,7 @@ When the user taps "Start Monitoring", `handleStartDeployment` in `useStartDeplo
 |------|--------|--------|
 | 1 | AI Model Sync | Checks SD card (`dir`) for existing model files before downloading. Only transfers missing files via BLE. Issues `loadmodel` if OPs mismatch, never `erasemodel` first. Retries reference data sync if model not found locally, and **stops the deployment** if the project's model is still missing or has no firmware IDs (#290), or if it is on neither the camera (op14/op15) nor the card and its files cannot be had from the phone's cache or a download (#333), or if the transfer is refused because the camera's BLE firmware is below the [transfer floor](../resources/File-Transfer-Protocol.md#the-ble-firmware-floor) (#289), or if the phone's copy of the model is not a TFLite model, bytes 4 to 7 not `TFL3` (#428). Those four stops come before the deployment is created or anything is written to the device. It also stops when the camera never answers `loadmodel`, after the transfer, because a file the Himax cannot parse halts it (Seeed #241, #428). A failed transfer, or a `loadmodel` the camera refuses, stays a warning. The files are normally already on the phone: the [offline pre-download](./03-DATA-AND-SYNC.md#files-for-the-field) fetches them after each sync. Runs **before** time sync to stay within the firmware's 1000ms IMAGE task inactivity window. |
 | 2 | Time Sync | `setutc`, see [BLE Command Reference](./04-ENGINEER-CONSOLE.md#ble-command-reference). Handled by BLE module (not AI processor). |
-| 3 | Snapshot Data | Reads `battery`, `network` (if LoRaWAN required), `ver` for deployment record metadata |
+| 3 | Snapshot Data | Reads `battery`, `network` (if LoRaWAN required), and both builds for the record: `ver` and `AI ver`, from the screen's latest reading, which it takes again after Update software, or the connection's when none is passed; unknown or still being read, the camera is asked (#559). `resolveFirmwareIds` (`deploymentPipeline.ts`) finds their catalogue rows, `ver` unpadded (#534); the LoRaWAN message carries no firmware version, so the record is where the website reads it. A build not in the phone's catalogue (it syncs only active rows) is left out |
 | 4 | Create DB Record | `DeploymentService.createDeployment()` → `OutboxService` → `SupabaseSyncService` |
 | 5 | Reset to Defaults | `pipeline.resetOps()` calls `executeResetToDefaults()`, shared workflow that intelligently resets parameters, skips tracking counters, and clears AI models. |
 | 6 | Configure Device | `pipeline.configureDevice()`, applies [capture method OPs](./04-ENGINEER-CONSOLE.md#capture-method-op-mapping), deployment ID, GPS, the project's capture flash, its pictures per trigger and its detection threshold (C, D and E under [Device Configuration](#device-configuration-usedeploymentconfiguration)). It configures against the op table **`resetOps` returned**, not the pre-reset snapshot |
@@ -210,7 +216,7 @@ When the user taps "Start Monitoring", `handleStartDeployment` in `useStartDeplo
 > It **warns and never switches the slot**: #304 deliberately stopped the app moving the camera
 > on its own, and a switch costs a reboot at the next sleep. The operator decides.
 >
-> Every line the progress dialog shows also goes to the logger, prefixed `[DeploymentLog]`. The dialog auto-transitions to the live monitor when the deployment finishes, so this is the only copy that survives a field report or a bench capture.
+> Every line the progress dialog shows also goes to the logger, prefixed `[DeploymentLog]`. The dialog auto-transitions to the live monitor when the deployment finishes, so this is the only copy that survives a field report or a bench capture. A clean finish shows only the tick and the title; a finish with more to say, such as a camera that did not answer while a deployment ends, keeps the step and the log (#575).
 
 > [!NOTE]
 > Live monitoring after step 7 polls `AI getop 19` once a minute for the stored-image count; the poll is owned by `DeploymentMonitorView`'s single `useDeploymentMonitor` instance, which also feeds the activity log. Each poll wakes the Himax. It makes one attempt, and it stops while the deployment is ending, because it shares the queue with the end sequence (#293).
@@ -315,61 +321,92 @@ OP 6 at the reset's 500 and OP 8 at 1000.
 model's threshold (#342):
 
 ```
-AI setop 16 <0 to 126>   (MODEL_THRESHOLD, ceil(projects.detection_threshold_pct * 2.56) - 128)
+AI setop 16 <50 to 99>   (MODEL_THRESHOLD, projects.detection_threshold_pct unchanged)
 ```
 
 The mapping lives in
 [`src/utils/projectDetectionThreshold.ts`](../../src/utils/projectDetectionThreshold.ts),
-and the deployment log says `Detection threshold: 57% (op16 18)`. The Himax compares
-the target class's int8 softmax output, scale 1/256 and zero point -128, with OP 16,
-so OP 16 = q means probability (q + 128) / 256, and the formula gives the smallest q
-that reaches the percent: 50% is 0, the lowest the camera can be set, and 99% is 126.
-The column's 50 to 99 CHECK is mirrored, and a value outside it deploys as 57.
+and the deployment log says `Detection threshold: 57% (op16 57)`. Since Seeed PR #289
+OP 16 is a percent, 0 to 100: a frame is a detection when the model is at least that
+sure of the target class (#520). The column's 50 to 99 CHECK is mirrored, and a value
+outside it deploys as 57.
 
-The default, 57%, is OP 16 = 18, the factory value the reset (step 5) has just
-written, so a project on it writes nothing here and deploys exactly as before #342.
-Until then nothing else wrote OP 16, so a threshold set on the bench was lost at the
-next deployment. It is written whatever the model; with none on the device the
+Firmware before that PR read OP 16 as the model's raw int8 output, probability
+(q + 128) / 256, and the app wrote `ceil(pct * 2.56) - 128`. The app cannot tell the two
+apart, since the AI `ver` reply is only a build stamp, so an app with this change on
+older firmware runs the default 57% at 72%: stricter, not broken. The release order
+covers it: the app reaches the stores before firmware with that PR reaches the
+production catalogue.
+
+The reset (step 5) has just written 60, the firmware's own default, so the column
+default 57% is always written here, and a project at 60% writes nothing. Until #342
+nothing else wrote OP 16, so a threshold set on the bench was lost at the next
+deployment. It is written whatever the model; with none on the device the
 firmware never reads it. The Dev Deployment Test screen writes the selected project's
 threshold the same way.
 
-**F. Configure LoRaWAN:** the project's `lorawan_required`, as the LoRaWAN ping period
-(OP 32, `LORAWAN_PING_MINUTES`, agreed with Charles Palmer on 6 October 2026):
+**F. Configure LoRaWAN:** the project's `lorawan_required` and its check-in period
+`lorawan_ping_minutes`, as the LoRaWAN ping period (OP 32, `LORAWAN_PING_MINUTES`, agreed
+with Charles Palmer on 6 October 2026):
 
 ```
-AI setop 32 720   (LoRaWAN required: ping every 12 hours, the factory default)
+AI setop 32 240   (LoRaWAN required: the project's period, every 4 hours by default, #532, #551)
 AI setop 32 0     (not required: never try to join, so no join failures without a gateway)
 ```
 
-The reset (step 5) has just written 720, so a project that requires LoRaWAN writes
-nothing here. The Dev Deployment Test screen writes its own LoRaWAN switch the same way.
+The period is set on the website, 60 to 1440 minutes, and the app's project form has no
+control for it, so a project made in the app gets the column default, 240 (ww-backend
+#407). Every 4 hours is the period ww-hardware PR #81's firmware is designed for: it sends
+at most one detection and one health event per period. A missing or out-of-range value
+deploys as 240 ([`src/utils/projectLorawanPing.ts`](../../src/utils/projectLorawanPing.ts)).
+The reset (step 5) has just written 720, the factory default, and a reset still does.
+`deploymentPingMinutes`
+(`useDeploymentConfiguration.ts`) decides the value, and the deployment record carries the
+same one as `lorawan_ping_minutes`: the camera no longer sends its ping period, and the
+server judges silence from it (ww-backend #372). Firmware without the flash mode (OP 34)
+gets nothing written and records nothing. The Dev Deployment Test screen writes its own
+LoRaWAN switch the same way, at the selected project's period.
 Firmware without the flash mode (OP 34) is left alone: before ae_review OP 32 was
 `CAM_RESOLUTION`, the hi-res switch, and the reset skips it there too.
+
+The last step of a deployment that requires LoRaWAN, in both flows, is a `ping`
+(`requestLorawanCheckIn` in `lorawanPing.ts`), so the camera's first check-in lands on the
+new deployment. Without it a camera that had already joined, through the LoRaWAN Signal
+test's one-off join or an earlier deployment, would only restart its check-in timer when
+OP 32 changed (`handleLorawanConfigChange` in ww-hardware `stateMachine.c`), and send its
+first check-in a whole period later. A camera that has not joined answers `LoRaWAN is off`
+or `Not joined yet.` and sends its first check-in itself straight after it joins. Only the
+reply is awaited, and it never fails the deployment (Victor, 27 November 2026).
 
 ---
 
 ## Part 3: Ending a Deployment
 
-**Screen:** `StopMonitoringScreen.tsx` (`EndStartMonitoringDetailsStep`)
-**Entry:** Maps → tap deployed device → "Stop Monitoring", or Devices list, or Deployment details
+**Screen:** `StopMonitoringScreen.tsx` (`StopMonitoringDetailsStep`)
+**Entry:** the scanner, which routes a camera with an open deployment on this phone here ([Part 1](#flow)).
+The Monitoring Summary, opened from a map marker or a project's devices, shows the camera's last
+LoRaWAN check-in (`RemoteCheckInCard`, states in
+[`cameraHealth.ts`](../../src/utils/cameraHealth.ts), #546), and its Connect opens the scanner already searching (#575).
 
 ### Flow
 
 ```mermaid
 flowchart TD
-    A["Device Discovery & BLE Connect"] --> B{"Active deployment?"}
-    B -- No --> C["Alert: 'Not part of an active deployment'"]
-    B -- Yes --> D["EndStartMonitoringDetailsStep Screen"]
+    A["Scanner connects (Part 1)"] --> B{"Active deployment on this phone?"}
+    B -- No --> C["Start Monitoring (Part 2)"]
+    B -- Yes --> D["StopMonitoringDetailsStep Screen"]
     
     D --> E["BLE Initialization (shared hook)"]
     E --> F["Show Deployment Info + Retrieval Notes"]
     F --> G{"Tap 'Stop Monitoring'"}
     G --> H{"Device connected?"}
     H -- No --> I["Offer 'Force End (DB Only)'"]
-    H -- Yes --> J["Clear Deployment ID"]
+    H -- Yes --> J0["Final LoRaWAN check-in"]
+    J0 --> J["Clear Deployment ID"]
     J --> K["Clear GPS"]
     K --> L["Update DB Record"]
-    L --> M["Quiesce Device"]
+    L --> L2["Turn LoRaWAN off"]
+    L2 --> M["Quiesce Device"]
     M --> N["Disconnect"]
     N --> O["Navigate to Home"]
     
@@ -393,22 +430,51 @@ start, and the Dev Deployment Test's End deployment, ask the same.
 
 ### End Deployment Sequence
 
-A single [bulk fetch](./04-ENGINEER-CONSOLE.md#op-bulk-fetch-optimization-ai-getop--1) is performed before Step 1, and the cached result is shared with both Step 1 and Step 4.
+`endDeploymentSequence` in `useMonitoringActions.ts`, for Stop Monitoring here and on the live
+monitor after a start, and for the Dev Deployment Test's End deployment, which skips step 8.
+A single [bulk fetch](./04-ENGINEER-CONSOLE.md#op-bulk-fetch-optimization-ai-getop--1) in step 2
+is cached, and steps 6 and 7 read it.
 
 | Step | Progress | Action | BLE Command |
 |------|----------|--------|-------------|
-| 0 | - | **Bulk Fetch OP Parameters** | `AI getop -1` → cached for steps below |
-| 1 | 0.2 | Clear Deployment ID | Conditional `AI setop 20-27` (retry 3×, 1s delay, skips unchanged) |
-| 2 | - | Clear GPS | `setgps 0 0 0` (non-blocking) |
-| 3 | 0.3 | Update Database | `DeploymentService.endDeployment()` |
-| 4 | 0.6 | Quiesce Device | Conditional `AI setop` (optimised, uses cached ops) |
-| 5 | 0.8 | Disconnect | `dis` |
+| 1 | 0.1 | Final LoRaWAN check-in | `ping`, then wait for `Uplink message acknowledged.`, [below](#the-final-lorawan-check-in) |
+| 2 | - | **Bulk Fetch OP Parameters** | `AI getop -1` → cached for steps below |
+| 3 | 0.2 | Clear Deployment ID | `AI setdid` with the all-zero id (`setdid(null)`); a failure is a warning |
+| 4 | - | Clear GPS | `AI setgps` with `formatGPSString(0, 0, 0)`, see A under [Device Configuration](#device-configuration-usedeploymentconfiguration) (non-blocking) |
+| 5 | 0.3 | Update Database | `DeploymentService.endDeployment()` |
+| 6 | 0.6 | Turn LoRaWAN off | `AI setop 32 0`, only where the cached op 32 is above 0 |
+| 7 | 0.6 | Quiesce Device | `quiesceDevice` with `isEndDeployment: true`: `AI setop 11 0` and `AI setop 7 0` where the cached ops differ |
+| 8 | 0.8 | Disconnect | `dis` |
 
 > [!IMPORTANT]
-> **Optimised quiesce** (`optimized=true`) only disables the camera. Skips re-enabling, interval clearing, and stabilisation delays.
+> **The end's quiesce** (`isEndDeployment: true`) stops the motion and timelapse triggers and
+> leaves op10 alone: it skips the camera enable `quiesceDevice` otherwise ends with.
 
 > [!NOTE]
-> **The camera's steps are best effort and capped** (#293), through `createEndDeploymentSession` in `src/ble/session/endDeploymentSession.ts`. The bulk fetch is a probe: one attempt, no retry. The first step the Himax does not answer gives up on the camera, and every later `AI` step is skipped without being sent. All of them together get 20 s. `dis` is exempt, because the nRF answers it itself. When the camera is given up on, the dialog says "Camera not answering" at once and ends on "Ended. The camera did not answer, so it keeps taking pictures", held for 6 s instead of 1.5 s: the record is ended, but the camera keeps this deployment's settings and goes on capturing. Before this, a camera asleep in its motion loop cost each step its full timeout and retries, about 40 s under a "Disconnecting" spinner (bench, 5 September 2026).
+> **The camera's steps are best effort and capped** (#293), through `createEndDeploymentSession` in `src/ble/session/endDeploymentSession.ts`. The bulk fetch is a probe: one attempt, no retry. The first step the Himax does not answer gives up on the camera, and every later `AI` step is skipped without being sent. All of them together get 20 s, counted from the bulk fetch. `ping` and `dis` are exempt, because the nRF answers them itself. When the camera is given up on, the dialog says "Camera not answering" at once and ends on "Ended. The camera did not answer, so it keeps taking pictures", held for 6 s instead of 1.5 s: the record is ended, but the camera keeps this deployment's settings and goes on capturing. Before this, a camera asleep in its motion loop cost each step its full timeout and retries, about 40 s under a "Disconnecting" spinner (bench, 5 September 2026).
+
+### The final LoRaWAN check-in
+
+A deployment with LoRaWAN on ends with a final check-in, then LoRaWAN off (#557), so the
+website learns of the collection at once instead of at the phone's next sync, and the camera
+stops checking in once it is in someone's bag. `sendFinalLorawanCheckIn` in `lorawanPing.ts`:
+
+- **The `ping` decides.** The nRF answers `LoRaWAN is off` while op 32 is 0: nothing is sent,
+  and the log says nothing about LoRaWAN.
+- **The record ends after the acknowledgement**, so the check-in has arrived before the end can
+  reach the server, and ww-backend links it (#406). The server links a message to the deployment
+  open when it arrives, so one that arrives after `deployment_end`, but before the phone's sync
+  takes the end there, is linked too.
+  `Busy` means the camera is already sending, and that message's acknowledgement does as well.
+- **One retry, then it carries on.** A first `NOT acknowledged` waits for the camera's own
+  retry, about 5 s later; the stop then turns LoRaWAN off, which ends any further retries
+  (#560).
+- **No acknowledgement ends it anyway.** `NOT acknowledged` twice, 30 s of silence, `Not joined yet.`
+  or no answer: the log says "LoRaWAN: the final check-in did not get through", with the
+  reason, the end carries on and turns LoRaWAN off, and the website learns of the end at the
+  next sync.
+- **Each final check-in is one of the camera's 10 downlinks a day** on The Things Network.
+  Starting a deployment writes op 32 again ([step F](#device-configuration-usedeploymentconfiguration)).
 
 ### Force End (Disconnected Device)
 
@@ -445,7 +511,7 @@ If the device is not connected, the user can "Force End (Database Only)":
 | "This project's AI model "..." is not a TFLite model" | The model's file in storage is something else, such as a ZIP archive (the dev backend's model `d0000000-...-0000000000a1` on 8 October 2026). Loading it would halt the camera (Seeed #241) | Replace the model's file with the TFLite model itself. Nothing was written to the camera, and downloading again brings the same file. |
 | "The camera did not confirm it loaded this project's AI model" | `loadmodel` went unanswered. The usual cause is a model file the Himax could not parse, which halts it: it answers commands but never captures or sleeps (Seeed #241) | Power cycle the camera (unplug it or remove the battery), reconnect and start again. No deployment was created. |
 | "This project's AI model ... is not on this phone" | The model did not come down with the reference data: phone offline, or the model is not `validated` or `deployed` | Get the phone online and start again, which syncs first. If it persists, check the model's status on the website. |
-| "This camera's BLE firmware is ..., and sending files to it needs ... or later" | The model has to be sent to the card and the camera's BLE firmware predates the relay FIFO the transfer needs ([the floor](../resources/File-Transfer-Protocol.md#the-ble-firmware-floor)) | Update the BLE firmware, then start again. Nothing was written to the camera. |
+| "The camera's software is too old for this model. Update software, then start monitoring." | The model has to be sent to the card and the camera's BLE firmware predates the relay FIFO the transfer needs ([the floor](../resources/File-Transfer-Protocol.md#the-ble-firmware-floor)). The Engineer Console's file tools say it in full: "This camera's BLE firmware is ..., and sending files to it needs ... or later" | Update software, then start again. Nothing was written to the camera. |
 | "This project's AI model "..." could not be downloaded" | The model is not on the camera or its card, and the phone could not download its files. Offline, it was assigned after the phone's last sync or the pre-download had not finished; online, the download itself failed | Check the connection, wait for the sync (the Start Monitoring screen then says "Model ready on this phone"), and start again. Nothing was written to the camera. |
 | "Cannot Start Monitoring": "You are a viewer in ..." or "You are not a member of ..." | This account may not deploy into the project: a viewer, or an organisation manager with no role in it (#450). The server would refuse the deployment | A project admin makes you a member, or pick a project you are a member of. Nothing was written to the camera. |
 | "Cannot Start Monitoring": "Your roles have not reached this phone yet ..." | No role of this account is on the phone, so it cannot tell | Connect so the app syncs, then start again. |
@@ -455,10 +521,11 @@ If the device is not connected, the user can "Force End (Database Only)":
 
 | Issue | Cause | Fix |
 |-------|-------|-----|
-| "No Active Deployment" | Device not deployed or already ended | Verify correct device; check deployment list |
-| "Failed to Clear Deployment ID" | BLE write failure after 3 retries | Use "Force End"; manually reset via [Engineer Console](./04-ENGINEER-CONSOLE.md) |
+| "Warning: Config clear partially failed" in the log | The camera did not confirm `setdid`; the end carried on | Clear it with the reset in the [Engineer Console](./04-ENGINEER-CONSOLE.md) |
 | "Connection Lost" before end | Device out of range or battery dead | Use "Force End (Database Only)" |
 | "Cannot End This Deployment" | This account [may not end it](./03-DATA-AND-SYNC.md#key-tables) (#450): a viewer, a member ending someone else's, or its creator made a viewer since. The server would refuse the end | The person named, or a project admin, ends it. The camera was not touched. |
+| "LoRaWAN: the final check-in did not get through" | No gateway in range where the camera was collected, or the camera not on the network | Nothing to do: the deployment ended and LoRaWAN is off. The website shows the end after the phone's next sync |
+| "Warning: LoRaWAN not turned off" | The camera did not confirm `AI setop 32 0` | The camera keeps checking in. Send `AI setop 32 0` from the [Engineer Console](./04-ENGINEER-CONSOLE.md) |
 | "Camera not answering" | The Himax did not answer the probe, usually asleep in its motion loop; the record is ended but the camera keeps capturing | Wake the camera with its button, reconnect, and clear it from the [Engineer Console](./04-ENGINEER-CONSOLE.md) |
 
 ---

@@ -8,7 +8,6 @@ import UserRole from '../database/models/UserRole'
 import Device from '../database/models/Device'
 import Project from '../database/models/Project'
 import NetInfo from '@react-native-community/netinfo'
-import type { RootState } from '../redux'
 import { generateUUID } from '../utils/uuid'
 import type Deployment from '../database/models/Deployment'
 import { log, logError, logWarn } from '../utils/logger'
@@ -16,6 +15,7 @@ import { logCloudFailure } from '../utils/networkErrors'
 import { DEFAULT_FLASH_LED, DEFAULT_FLASH_MODE } from '../utils/projectFlash'
 import { DEFAULT_PHOTO_INTERVAL_MS, DEFAULT_PHOTOS_PER_TRIGGER } from '../utils/projectBurst'
 import { DEFAULT_DETECTION_THRESHOLD_PCT } from '../utils/projectDetectionThreshold'
+import { DEFAULT_LORAWAN_PING_MINUTES } from '../utils/projectLorawanPing'
 import { GONE_FROM_SERVER, isGoneFromServer } from './goneFromServer'
 import { DeviceRow, fetchDeviceRowByBluetoothId, prepareDeviceRow, serverShowsDevice } from './serverDevices'
 
@@ -112,8 +112,8 @@ const isBluetoothIdTaken = (error: { code?: string, message?: string, details?: 
     error.code === '23505' && /bluetooth_id/.test(`${error.message ?? ''} ${error.details ?? ''}`)
 
 /**
- * In error_message, for the Settings line, when the server has the camera under
- * an id this account cannot read. Every signed-in account but the demo one reads
+ * In error_message, for the log (Settings words it plainly, refusedChanges.ts),
+ * when the server has the camera under an id this account cannot read. Every signed-in account but the demo one reads
  * every live camera since ww-backend #346, so that is a row deleted on the
  * server, which keeps its Bluetooth id (#501).
  */
@@ -261,38 +261,13 @@ class SupabaseSyncService {
             return
         }
 
-        // Check network state - don't sync if offline
-        // Try Redux first (maintained by OfflineService), but fallback to NetInfo if offline
-        // This handles the race condition where Redux hasn't initialized yet
+        // Don't sync offline. A connection NetInfo cannot vouch for yet (null) counts as
+        // offline here
         let isOnline = false
         try {
-            // Use injected store if available, otherwise check NetInfo directly
-            if (this.store) {
-                const state: RootState = this.store.getState()
-                isOnline = state.network.isOnline
-
-                // If Redux says offline, double-check with NetInfo
-                if (!isOnline) {
-                    const netState = await NetInfo.fetch()
-                    if (netState.isConnected === true) {
-                        // log(`🌐 Network check: Redux says OFFLINE but NetInfo says ONLINE - using NetInfo`)
-                        isOnline = true
-                    } else {
-                        // log(`🌐 Network check (Redux): OFFLINE`)
-                    }
-                } else {
-                    // log(`🌐 Network check (Redux): ONLINE`)
-                }
-            } else {
-                // Fallback if store not yet injected
-                const netState = await NetInfo.fetch()
-                isOnline = netState.isConnected === true
-                log(`🌐 Network check (No Store): ${isOnline ? 'ONLINE' : 'OFFLINE'}`)
-            }
+            isOnline = (await NetInfo.fetch()).isConnected === true
         } catch (e) {
             logError('⚠️ Error checking network state:', e)
-            const netState = await NetInfo.fetch()
-            isOnline = netState.isConnected === true
         }
 
         if (!isOnline) {
@@ -766,7 +741,6 @@ class SupabaseSyncService {
                                                         id: localDevice.id,
                                                         bluetooth_id: localDevice.bluetoothId,
                                                         name: localDevice.name,
-                                                        organisation_id: localDevice.organisationId || null,
                                                         device_eui: localDevice.deviceEui || null,
                                                         modified_by: currentUserId
                                                     })
@@ -1017,7 +991,7 @@ class SupabaseSyncService {
      * When the server shows no such row, the camera's row was deleted there
      * and still holds the Bluetooth id: every other camera is readable since
      * ww-backend #346 (#501). The CREATE is refused for good with a reason
-     * Settings shows as it is, and its deployments keep failing 23503 while the
+     * Settings words plainly, and its deployments keep failing 23503 while the
      * deleted row holds the id. A lookup that fails leaves the CREATE failed, so
      * the next sync asks again.
      */
@@ -1859,7 +1833,10 @@ class SupabaseSyncService {
                         // reached the phone, so its deployments zeroed GPS regardless
                         rec.recordGpsInImages = row.record_gps_in_images ?? false
                         rec.lorawanRequired = row.lorawan_required ?? false
+                        // The check-in period, written as op32 (#551)
+                        rec.lorawanPingMinutes = row.lorawan_ping_minutes ?? DEFAULT_LORAWAN_PING_MINUTES
                         rec.isArchived = row.is_archived ?? false
+                        rec.gbifDatasetKey = row.gbif_dataset_key ?? null
                         rec.createdBy = row.created_by || ''
                         rec.modifiedBy = row.modified_by || '';
                         // Use _raw to bypass @readonly check
@@ -1893,7 +1870,10 @@ class SupabaseSyncService {
                         // reached the phone, so its deployments zeroed GPS regardless
                         rec.recordGpsInImages = row.record_gps_in_images ?? false
                         rec.lorawanRequired = row.lorawan_required ?? false
+                        // The check-in period, written as op32 (#551)
+                        rec.lorawanPingMinutes = row.lorawan_ping_minutes ?? DEFAULT_LORAWAN_PING_MINUTES
                         rec.isArchived = row.is_archived ?? false
+                        rec.gbifDatasetKey = row.gbif_dataset_key ?? null
                         rec.createdBy = row.created_by || ''
                         rec.modifiedBy = row.modified_by || '';
                         // Use _raw to bypass @readonly check
@@ -2091,6 +2071,7 @@ class SupabaseSyncService {
                         rec.sdCardAvailableKbAtStart = row.sd_card_available_kb_at_start ?? rec.sdCardAvailableKbAtStart
                         rec.lorawanRssiAtStart = row.lorawan_rssi_at_start ?? rec.lorawanRssiAtStart
                         rec.lorawanSnrAtStart = row.lorawan_snr_at_start ?? rec.lorawanSnrAtStart
+                        rec.lorawanPingMinutes = row.lorawan_ping_minutes ?? rec.lorawanPingMinutes
 
                         rec.name = row.name ?? ''
                         rec.setupBy = row.setup_by || ''
@@ -2148,6 +2129,7 @@ class SupabaseSyncService {
                         rec.sdCardAvailableKbAtStart = row.sd_card_available_kb_at_start ?? undefined
                         rec.lorawanRssiAtStart = row.lorawan_rssi_at_start ?? undefined
                         rec.lorawanSnrAtStart = row.lorawan_snr_at_start ?? undefined
+                        rec.lorawanPingMinutes = row.lorawan_ping_minutes ?? undefined
 
                         rec.name = row.name ?? ''
                         rec.setupBy = row.setup_by || ''
