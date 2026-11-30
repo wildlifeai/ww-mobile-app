@@ -57,6 +57,15 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
     appeui: { wire: 'get appeui', accepts: 'AppEui 0000000000000000' },
     appkey: { wire: 'get appkey', accepts: 'AppKey 00000000000000000000000000000000' },
     selftest: { wire: 'selftest', accepts: 'Error bits = 0x0000' },
+    // processSelfTestAck() and ble_commands_process() in ww-hardware
+    // ble_commands.c (dev 88d0d31b, BLE 0.30.64, #589); `Unrecognised` from
+    // 0.30.63 and older, which the app counts as done
+    selftestAck: {
+        args: [0x1000],
+        wire: 'selftest ack 1000',
+        accepts: ['Error bits = 0x0000', 'Error bits = 0x0a00', 'Unrecognised'],
+        rejects: "selftest ack: expected hex bits, e.g. 'selftest ack 1000'",
+    },
     // Charles's bench lines, ww-hardware Fault_Handling.md "The `fault` command" (PR #73)
     fault: {
         wire: 'fault',

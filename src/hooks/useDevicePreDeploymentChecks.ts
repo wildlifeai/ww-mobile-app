@@ -141,6 +141,8 @@ export const useDevicePreDeploymentChecks = () => {
                     logWarn('[Pre-Deployment] Post-wake health check failed:', e)
                 }
             }
+            // Start Monitoring acknowledges it once shown, when it carries bit 12 (#589)
+            payload.selfTestBits = bits
 
             // Only a provisional reading (bit 15): the camera answered before it
             // mounted its card, and the final reading never came, as with an

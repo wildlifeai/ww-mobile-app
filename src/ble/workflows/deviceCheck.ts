@@ -213,6 +213,16 @@ export const describeSelfTest = (reading: number, running: CameraVariant): Check
     }
 }
 
+/**
+ * What the screen needs once the check is over, for `selftest ack` (#589): the
+ * self-test the first step judged, null when it read none, and the BLE
+ * firmware version from the second.
+ */
+export interface DeviceCheckReport {
+    selfTestBits: number | null
+    bleVersion: string | null
+}
+
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -252,9 +262,10 @@ class StepFailure extends Error {}
 
 /**
  * Run the check. Resolves when every step has a result (or the operator
- * stopped it) and the device has been put back as it was.
+ * stopped it) and the device has been put back as it was, with the first
+ * step's self-test for the screen to acknowledge once it is shown (#589).
  */
-export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<void> => {
+export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheckReport> => {
     const { session, deviceId } = deps
     const pause = deps.pause ?? delay
 
@@ -290,6 +301,7 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<void> => {
 
     let startCamera: CameraVariant = 'unknown'
     let currentCamera: CameraVariant = 'unknown'
+    const report: DeviceCheckReport = { selfTestBits: null, bleVersion: null }
     let photoBytes = new Map<string, number>()
     const photos: Partial<Record<CheckPhoto, string>> = {}
 
@@ -470,11 +482,13 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<void> => {
             const boot = restarted ? await selfTestCache.waitForFresh(deviceId, since, BOOT_SELFTEST_WAIT_MS) : null
             if (boot) {
                 cameraFault = hasCameraFault(boot.bits)
+                report.selfTestBits = boot.bits
                 return describeSelfTest(boot.bits, startCamera)
             }
             // No restart seen: the last wake's reading is the best there is.
             const bits = parseSelfTestBits(await session.execute(() => commandRegistry.selftest())) ?? 0
             cameraFault = hasCameraFault(bits)
+            report.selfTestBits = bits
             const reading = describeSelfTest(bits, startCamera)
             return reading.status === 'pass'
                 ? { status: 'warn', summary: `${reading.summary} The camera did not restart, so a camera unplugged since power-up may not show.` }
@@ -483,6 +497,7 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<void> => {
 
         await step('identity', async () => {
             const ble = await session.execute(() => commandRegistry.version())
+            report.bleVersion = ble
             const ai = await session.execute(() => commandRegistry.aiver())
             const slots = await session.execute(() => commandRegistry.slots())
             if (startCamera === 'unknown') {
@@ -794,4 +809,5 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<void> => {
             await keepAwake.release(session, deviceId).catch((e) => logWarn('[DeviceCheck] could not restore op8:', e))
         }
     }
+    return report
 }

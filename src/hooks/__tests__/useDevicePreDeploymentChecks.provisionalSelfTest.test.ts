@@ -145,4 +145,19 @@ describe('Start Monitoring checks with a provisional self-test (#521)', () => {
         expect(payload.aiProcessorFailed).toBe(true)
         expect(payload.initErrors.deviceHealth).toContain('Main Camera Error (Bit 8)')
     })
+
+    // #589: Start Monitoring acknowledges bit 12 with the reading it showed
+    it('hands Start Monitoring the reading its warnings came from', async () => {
+        mockAiInfo = () => {
+            wake()
+            line('Error bits = 0x8000')
+            setTimeout(() => line('Error bits = 0x1000'), 100)
+            return { total: 100, free: 50 }
+        }
+
+        const payload = await run()
+
+        expect(payload.selfTestBits).toBe(0x1000)
+        expect(payload.initErrors.deviceHealth).toEqual(['Settings file damaged (Bit 12): the photo counters restarted'])
+    })
 })

@@ -237,6 +237,15 @@ export function parseBleFirmwareVersion(reply: string | null | undefined): BleFi
 }
 
 /**
+ * Below zero when `a` is older than `b`, zero when they are the same build
+ * number, above zero when `a` is newer. Every BLE firmware gate compares with
+ * this: the transfer floor (bleFirmwareFloor.ts) and `selftest ack` (#589).
+ */
+export function compareBleFirmwareVersions(a: BleFirmwareVersion, b: BleFirmwareVersion): number {
+  return (a.major - b.major) || (a.minor - b.minor) || (a.patch - b.patch);
+}
+
+/**
  * HX6538 firmware update error codes returned by xip_update_firmware_from_sd()
  * in the Seeed repo's ww500_md/xip_manager.c, one per step: -1 before flash is
  * touched, then erase, write, verify and the slot selector. A failed SD read
@@ -409,6 +418,20 @@ export const commandRegistry = {
     () => 'selftest',
     /^Error bits = 0x[0-9a-fA-F]+/i,
     (match) => match[0]
+  ),
+  // Answered by the BLE processor itself, from BLE 0.30.64 (ww-hardware #92).
+  // It keeps self-test bit 12 set until it has been reported, and this tells
+  // it the app has shown the reading: the bits it keeps that `bits` names are
+  // cleared, any others are ignored, and the reply is the value after the
+  // clear, in the `selftest` reply's form (lowercase hex). Older firmware
+  // answers `Unrecognised`, read as null: it keeps nothing to clear (#589).
+  selftestAck: createSingleLineCommand<number | null>(
+    'selftestAck',
+    // eslint-disable-next-line no-bitwise
+    (bits: number) => `selftest ack ${(bits & 0xffff).toString(16).toUpperCase().padStart(4, '0')}`,
+    /^(?:Error bits = 0x([0-9a-fA-F]+)|Unrecogni[sz]ed)/i,
+    (match) => match[1] === undefined ? null : parseInt(match[1], 16),
+    { timeoutMs: 3000, retryPolicy: { maxRetries: 0 }, failureRegex: /^selftest ack:/i }
   ),
   // Answered by the BLE processor itself, without waking the AI processor.
   // Sent only when self-test bit 5 is set: older firmware has neither, so its
