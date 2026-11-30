@@ -101,7 +101,7 @@ const settle = async () => {
 
 const mount = async () => {
 	const navigation = { addListener: jest.fn(() => jest.fn()), navigate: jest.fn(), goBack: jest.fn(), canGoBack: jest.fn(() => true) }
-	const hook = renderHook(() => useStartDeployment({
+	const hook = await renderHook(() => useStartDeployment({
 		deviceId: 'device-1', bleDeviceId: 'ble-1', projectId: 'project-1', navigation,
 	}))
 	await settle()
@@ -132,7 +132,7 @@ describe('Start Monitoring when the camera drops the link during setup (#571)', 
 		const { result, rerender, navigation } = await mount()
 
 		setConnected(false)
-		rerender({})
+		await rerender({})
 		await settle()
 
 		expect(result.current.connectionLost).toBe(true)
@@ -142,13 +142,13 @@ describe('Start Monitoring when the camera drops the link during setup (#571)', 
 
 	it('keeps what was entered across the drop', async () => {
 		const { result, rerender } = await mount()
-		act(() => {
+		await act(() => {
 			result.current.handleNotesChange('Bait: peanut butter')
 			result.current.handleCameraHeightChange('50')
 		})
 
 		setConnected(false)
-		rerender({})
+		await rerender({})
 		await settle()
 
 		expect(result.current.formState.notes).toBe('Bait: peanut butter')
@@ -158,7 +158,7 @@ describe('Start Monitoring when the camera drops the link during setup (#571)', 
 	it('reconnects to the same camera, and says when it did not answer', async () => {
 		const { result, rerender } = await mount()
 		setConnected(false)
-		rerender({})
+		await rerender({})
 		await settle()
 		mockConnectDevice.mockResolvedValueOnce({ id: 'ble-1', connected: false })
 
@@ -171,7 +171,7 @@ describe('Start Monitoring when the camera drops the link during setup (#571)', 
 		mockConnectDevice.mockResolvedValueOnce({ id: 'ble-1', connected: true })
 		await act(async () => { await result.current.handleReconnect() })
 		setConnected(true)
-		rerender({})
+		await rerender({})
 		await settle()
 
 		expect(result.current.reconnectFailed).toBe(false)
@@ -181,7 +181,7 @@ describe('Start Monitoring when the camera drops the link during setup (#571)', 
 	it('refuses Start while disconnected and points at Reconnect', async () => {
 		const { result, rerender } = await mount()
 		setConnected(false)
-		rerender({})
+		await rerender({})
 		await settle()
 
 		await act(async () => { await result.current.handleStartDeployment() })

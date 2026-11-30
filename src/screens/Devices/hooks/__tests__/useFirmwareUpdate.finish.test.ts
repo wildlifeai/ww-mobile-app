@@ -152,7 +152,7 @@ describe('useFirmwareUpdate finishing an update that stopped between its images'
     }
 
     const open = async () => {
-        const hook = renderHook(() => useFirmwareUpdate({ target: 'himax', device }))
+        const hook = await renderHook(() => useFirmwareUpdate({ target: 'himax', device }))
         await act(async () => { await settle() })
         expect(hook.result.current.isPreflightDone).toBe(true)
         return hook

@@ -35,7 +35,7 @@ const store = setMobileDataDownloadsAllowed as jest.Mock
 
 /** Renders, then lets the stored setting arrive. */
 async function renderSettings() {
-	render(<Settings />)
+	await render(<Settings />)
 	await act(async () => {})
 }
 
@@ -68,11 +68,11 @@ describe("Settings, downloads on mobile data", () => {
 	it("stores the choice from the switch or a tap on the row", async () => {
 		await renderSettings()
 
-		fireEvent.press(screen.getByTestId("switch"))
+		await fireEvent.press(screen.getByTestId("switch"))
 		expect(store).toHaveBeenLastCalledWith(false)
 		expect(screen.getByText("off")).toBeTruthy()
 
-		fireEvent.press(screen.getByTestId("mobile-data-downloads"))
+		await fireEvent.press(screen.getByTestId("mobile-data-downloads"))
 		expect(store).toHaveBeenLastCalledWith(true)
 		expect(screen.getByText("on")).toBeTruthy()
 	})

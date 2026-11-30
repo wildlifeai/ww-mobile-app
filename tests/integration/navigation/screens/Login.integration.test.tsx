@@ -73,8 +73,8 @@ describe("Login Screen Integration Tests", () => {
 		;(SecureStore.deleteItemAsync as jest.Mock).mockResolvedValue(undefined)
 	})
 
-	test("should render login form correctly", () => {
-		renderWithProviders(<Login />, { store })
+	test("should render login form correctly", async () => {
+		await renderWithProviders(<Login />, { store })
 
 		expect(screen.getByText("Email", { exact: false })).toBeTruthy()
 		expect(screen.getAllByText("Password", { exact: false })[0]).toBeTruthy()
@@ -89,7 +89,7 @@ describe("Login Screen Integration Tests", () => {
 			.mockResolvedValueOnce("saved@example.com")
 			.mockResolvedValueOnce("true")
 
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		await waitFor(() => {
 			const emailInput = screen.getByDisplayValue("saved@example.com")
@@ -105,7 +105,7 @@ describe("Login Screen Integration Tests", () => {
 			.mockResolvedValueOnce("saved@example.com")
 			.mockResolvedValueOnce("false")
 
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		await waitFor(() => {
 			// Email field should be empty
@@ -114,7 +114,7 @@ describe("Login Screen Integration Tests", () => {
 	})
 
 	test("should validate email field correctly", async () => {
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		// Verify testIDs are available
 		expect(screen.getByTestId("email-input")).toBeTruthy()
@@ -124,25 +124,25 @@ describe("Login Screen Integration Tests", () => {
 		const loginButton = screen.getByTestId("login-button")
 
 		// Test empty email validation workflow
-		fireEvent.press(loginButton)
+		await fireEvent.press(loginButton)
 		await waitFor(() => {
 			expect(screen.getByText("Email is required")).toBeTruthy()
 		})
 	})
 
 	test("should validate password field correctly", async () => {
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		const emailInput = screen.getByTestId("email-input")
 		const passwordInput = screen.getByTestId("password-input")
 		const loginButton = screen.getByTestId("login-button")
 
 		// Fill valid email to focus on password validation
-		fireEvent.changeText(emailInput, validLoginCredentials.identifier)
+		await fireEvent.changeText(emailInput, validLoginCredentials.identifier)
 
 		// Test password too short workflow
-		fireEvent.changeText(passwordInput, "123")
-		fireEvent.press(loginButton)
+		await fireEvent.changeText(passwordInput, "123")
+		await fireEvent.press(loginButton)
 		await waitFor(() => {
 			expect(
 				screen.getByText("Password must be at least 6 characters"),
@@ -153,18 +153,18 @@ describe("Login Screen Integration Tests", () => {
 	test("should handle successful login flow", async () => {
 		mockAuthSuccess()
 
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		const emailInput = screen.getByTestId("email-input")
 		const passwordInput = screen.getByTestId("password-input")
 		const loginButton = screen.getByTestId("login-button")
 
 		// Fill form
-		fireEvent.changeText(emailInput, validLoginCredentials.identifier)
-		fireEvent.changeText(passwordInput, validLoginCredentials.password)
+		await fireEvent.changeText(emailInput, validLoginCredentials.identifier)
+		await fireEvent.changeText(passwordInput, validLoginCredentials.password)
 
 		// Submit form
-		fireEvent.press(loginButton)
+		await fireEvent.press(loginButton)
 
 		// Wait for successful login - user should be stored in Redux
 		await waitFor(() => {
@@ -178,18 +178,18 @@ describe("Login Screen Integration Tests", () => {
 	})
 
 	test("should handle login failure workflow", async () => {
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		const emailInput = screen.getByTestId("email-input")
 		const passwordInput = screen.getByTestId("password-input")
 		const loginButton = screen.getByTestId("login-button")
 
 		// Fill form with invalid credentials
-		fireEvent.changeText(emailInput, invalidLoginCredentials.identifier)
-		fireEvent.changeText(passwordInput, invalidLoginCredentials.password)
+		await fireEvent.changeText(emailInput, invalidLoginCredentials.identifier)
+		await fireEvent.changeText(passwordInput, invalidLoginCredentials.password)
 
 		// Submit form - this should not crash the app
-		fireEvent.press(loginButton)
+		await fireEvent.press(loginButton)
 
 		// Verify form is still interactive after failed login attempt
 		await waitFor(() => {
@@ -201,7 +201,7 @@ describe("Login Screen Integration Tests", () => {
 	test("should handle remember me functionality", async () => {
 		mockAuthSuccess()
 
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		const emailInput = screen.getByTestId("email-input")
 		const passwordInput = screen.getByTestId("password-input")
@@ -209,14 +209,14 @@ describe("Login Screen Integration Tests", () => {
 		const loginButton = screen.getByTestId("login-button")
 
 		// Fill form
-		fireEvent.changeText(emailInput, validLoginCredentials.identifier)
-		fireEvent.changeText(passwordInput, validLoginCredentials.password)
+		await fireEvent.changeText(emailInput, validLoginCredentials.identifier)
+		await fireEvent.changeText(passwordInput, validLoginCredentials.password)
 
 		// Check remember me
-		fireEvent.press(rememberMeCheckbox)
+		await fireEvent.press(rememberMeCheckbox)
 
 		// Submit form
-		fireEvent.press(loginButton)
+		await fireEvent.press(loginButton)
 
 		await waitFor(() => {
 			expect(SecureStore.setItemAsync).toHaveBeenCalledWith(
@@ -233,18 +233,18 @@ describe("Login Screen Integration Tests", () => {
 	test("should clear saved credentials when remember me is unchecked", async () => {
 		mockAuthSuccess()
 
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		const emailInput = screen.getByTestId("email-input")
 		const passwordInput = screen.getByTestId("password-input")
 		const loginButton = screen.getByTestId("login-button")
 
 		// Fill form without checking remember me
-		fireEvent.changeText(emailInput, validLoginCredentials.identifier)
-		fireEvent.changeText(passwordInput, validLoginCredentials.password)
+		await fireEvent.changeText(emailInput, validLoginCredentials.identifier)
+		await fireEvent.changeText(passwordInput, validLoginCredentials.password)
 
 		// Submit form
-		fireEvent.press(loginButton)
+		await fireEvent.press(loginButton)
 
 		await waitFor(() => {
 			expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(
@@ -254,21 +254,21 @@ describe("Login Screen Integration Tests", () => {
 		})
 	})
 
-	test("should navigate to forgot password screen", () => {
-		renderWithProviders(<Login />)
+	test("should navigate to forgot password screen", async () => {
+		await renderWithProviders(<Login />)
 
 		const forgotPasswordButton = screen.getByTestId("forgot-password-button")
-		fireEvent.press(forgotPasswordButton)
+		await fireEvent.press(forgotPasswordButton)
 
 		// Check navigation was called (mocked in test utils)
 		expect(mockNavigate).toHaveBeenCalledWith("ForgotPassword")
 	})
 
-	test("should navigate to register screen", () => {
-		renderWithProviders(<Login />)
+	test("should navigate to register screen", async () => {
+		await renderWithProviders(<Login />)
 
 		const registerButton = screen.getByTestId("register-button")
-		fireEvent.press(registerButton)
+		await fireEvent.press(registerButton)
 
 		// Check navigation was called
 		expect(mockNavigate).toHaveBeenCalledWith("Register")
@@ -278,21 +278,25 @@ describe("Login Screen Integration Tests", () => {
 		// Mock a delayed auth response that never finishes during this test
 		mockSupabaseClient.auth.signInWithPassword.mockReturnValue(new Promise(() => {}))
 
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		const emailInput = screen.getByTestId("email-input")
 		const passwordInput = screen.getByTestId("password-input")
 		const loginButton = screen.getByTestId("login-button")
 
 		// Fill form
-		fireEvent.changeText(emailInput, validLoginCredentials.identifier)
-		fireEvent.changeText(passwordInput, validLoginCredentials.password)
+		await fireEvent.changeText(emailInput, validLoginCredentials.identifier)
+		await fireEvent.changeText(passwordInput, validLoginCredentials.password)
 
-		// Submit form
-		fireEvent.press(loginButton)
+		// Submit form. The sign-in never answers, and since RNTL 14 an awaited press
+		// waits for the handler's own promise, so it would hang. The act ends once
+		// the press has been handled and its render flushed.
+		await act(async () => {
+			fireEvent.press(loginButton)
+		})
 
 		// Advance timers and wait for state updates
-		act(() => {
+		await act(() => {
 			jest.advanceTimersByTime(100)
 		})
 
@@ -306,7 +310,7 @@ describe("Login Screen Integration Tests", () => {
 		const logErrorSpy = jest.spyOn(logger, "logError").mockImplementation()
 		;(SecureStore.getItemAsync as jest.Mock).mockRejectedValue(new Error("Storage error"))
 
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		await waitFor(() => {
 			expect(logErrorSpy).toHaveBeenCalledWith(
@@ -321,8 +325,8 @@ describe("Login Screen Integration Tests", () => {
 		logErrorSpy.mockRestore()
 	})
 
-	test("should toggle remember me checkbox on label press", () => {
-		renderWithProviders(<Login />, { store })
+	test("should toggle remember me checkbox on label press", async () => {
+		await renderWithProviders(<Login />, { store })
 
 		const rememberMeLabel = screen.getByText("Remember me")
 		const checkbox = screen.getByRole("checkbox")
@@ -331,29 +335,29 @@ describe("Login Screen Integration Tests", () => {
 		expect(checkbox.props.accessibilityState.checked).toBe(false)
 
 		// Press label
-		fireEvent.press(rememberMeLabel)
+		await fireEvent.press(rememberMeLabel)
 
 		// Should be checked
 		expect(checkbox.props.accessibilityState.checked).toBe(true)
 
 		// Press label again
-		fireEvent.press(rememberMeLabel)
+		await fireEvent.press(rememberMeLabel)
 
 		// Should be unchecked
 		expect(checkbox.props.accessibilityState.checked).toBe(false)
 	})
 
 	test("should handle error states gracefully", async () => {
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		const emailInput = screen.getByTestId("email-input")
 		const passwordInput = screen.getByTestId("password-input")
 		const loginButton = screen.getByTestId("login-button")
 
 		// Fill and submit form - test app stability with any response
-		fireEvent.changeText(emailInput, validLoginCredentials.identifier)
-		fireEvent.changeText(passwordInput, validLoginCredentials.password)
-		fireEvent.press(loginButton)
+		await fireEvent.changeText(emailInput, validLoginCredentials.identifier)
+		await fireEvent.changeText(passwordInput, validLoginCredentials.password)
+		await fireEvent.press(loginButton)
 
 		// Verify app remains stable and interactive
 		await waitFor(() => {
@@ -363,8 +367,8 @@ describe("Login Screen Integration Tests", () => {
 		})
 	})
 
-	test("should handle keyboard and focus interactions", () => {
-		renderWithProviders(<Login />, { store })
+	test("should handle keyboard and focus interactions", async () => {
+		await renderWithProviders(<Login />, { store })
 
 		const emailInput = screen.getByTestId("email-input")
 		const passwordInput = screen.getByTestId("password-input")

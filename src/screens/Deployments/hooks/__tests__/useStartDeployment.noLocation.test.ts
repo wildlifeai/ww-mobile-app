@@ -120,7 +120,7 @@ const settle = async () => {
 
 const mount = async (initPayload?: any) => {
 	const navigation = { addListener: jest.fn(() => jest.fn()), navigate: jest.fn(), canGoBack: jest.fn(() => false) }
-	const hook = renderHook(() => useStartDeployment({
+	const hook = await renderHook(() => useStartDeployment({
 		deviceId: 'device-1', bleDeviceId: 'ble-1', projectId: 'project-1', navigation, initPayload,
 	}))
 	await settle()

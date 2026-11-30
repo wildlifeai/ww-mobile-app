@@ -48,7 +48,7 @@ describe('useFirmwareStatus with one camera\'s build in the catalogue', () => {
             (variant === 'HM0360' ? NIGHT_1056 : null))
 
         const device = { id: 'AA:BB', connected: true } as any
-        const { result } = renderHook(() => useFirmwareStatus({ device, initialBleVersion: '00.30.57', initialHimaxVersion: RUNNING }))
+        const { result } = await renderHook(() => useFirmwareStatus({ device, initialBleVersion: '00.30.57', initialHimaxVersion: RUNNING }))
         await act(async () => { await settle() })
 
         expect(result.current.statuses.himax).toEqual(expect.objectContaining({
@@ -115,7 +115,7 @@ describe('useFirmwareStatus with an unfinished update on this phone', () => {
         await AsyncStorage.setItem(KEY, JSON.stringify(record(1, 1)))
         const sent = camera(RUNNING, "Active slot 0 running 'RP3 (day/colour)'. Slot A: 'RP3 (day/colour)', Slot B: 'HM0360 (night/IR)'. Auto-switch: off")
 
-        const { result } = renderHook(() => useFirmwareStatus({ device }))
+        const { result } = await renderHook(() => useFirmwareStatus({ device }))
         await act(async () => { await settle() })
 
         expect(sent).toEqual(['ver', 'AI ver', 'AI slots'])
@@ -128,7 +128,7 @@ describe('useFirmwareStatus with an unfinished update on this phone', () => {
     it('says the same on the check that sends nothing, from the record alone (#268)', async () => {
         await AsyncStorage.setItem(KEY, JSON.stringify(record(1, 1)))
 
-        const { result } = renderHook(() => useFirmwareStatus({ device, initialBleVersion: '00.30.57', initialHimaxVersion: RUNNING }))
+        const { result } = await renderHook(() => useFirmwareStatus({ device, initialBleVersion: '00.30.57', initialHimaxVersion: RUNNING }))
         await act(async () => { await settle() })
 
         expect(createBleSession).not.toHaveBeenCalled()
@@ -140,7 +140,7 @@ describe('useFirmwareStatus with an unfinished update on this phone', () => {
         await AsyncStorage.setItem(KEY, JSON.stringify(record(2, 2)))
         camera(NIGHT_1009.version, "Active slot 1 running 'HM0360 (night/IR)'. Slot A: 'RP3 (day/colour)', Slot B: 'HM0360 (night/IR)'. Auto-switch: off")
 
-        const { result } = renderHook(() => useFirmwareStatus({ device }))
+        const { result } = await renderHook(() => useFirmwareStatus({ device }))
         await act(async () => { await settle() })
 
         expect(result.current.statuses.himax).toEqual(expect.objectContaining({ isOutdated: false, unfinished: null }))
@@ -179,7 +179,7 @@ describe('useFirmwareStatus with an unfinished update on this phone', () => {
             await AsyncStorage.setItem(KEY, JSON.stringify(record(1, 1)))
             silentAi()
 
-            const { result } = renderHook(() => useFirmwareStatus({ device }))
+            const { result } = await renderHook(() => useFirmwareStatus({ device }))
             await runOut()
 
             expect(result.current.errorMsg).toMatch(/timed out/)
@@ -201,7 +201,7 @@ describe('useFirmwareStatus with an unfinished update on this phone', () => {
         it('keeps the last verdict when this phone has no record', async () => {
             silentAi()
 
-            const { result } = renderHook(() => useFirmwareStatus({ device }))
+            const { result } = await renderHook(() => useFirmwareStatus({ device }))
             await runOut()
 
             expect(result.current.errorMsg).toMatch(/timed out/)

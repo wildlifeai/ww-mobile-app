@@ -89,7 +89,7 @@ describe("ProjectMembersScreen offline", () => {
 	it("lists the current user from local data, with no alert", async () => {
 		;(getProjectMembers as jest.Mock).mockResolvedValue([me])
 
-		renderWithProviders(<ProjectMembersScreen />, { preloadedState: signedInOffline })
+		await renderWithProviders(<ProjectMembersScreen />, { preloadedState: signedInOffline })
 
 		// The session email, plain: the row adds "(You)" (#362)
 		expect(await screen.findByText("victor@ww.org")).toBeTruthy()
@@ -101,7 +101,7 @@ describe("ProjectMembersScreen offline", () => {
 	it("does not alert even when the load fails", async () => {
 		;(getProjectMembers as jest.Mock).mockRejectedValue(new Error("Network request failed"))
 
-		renderWithProviders(<ProjectMembersScreen />, { preloadedState: signedInOffline })
+		await renderWithProviders(<ProjectMembersScreen />, { preloadedState: signedInOffline })
 
 		await waitFor(() => expect(getProjectMembers).toHaveBeenCalled())
 		await new Promise((resolve) => setTimeout(resolve, 0))
@@ -112,7 +112,7 @@ describe("ProjectMembersScreen offline", () => {
 		__setNetworkState({ isConnected: true })
 		;(getProjectMembers as jest.Mock).mockRejectedValue(new Error("boom"))
 
-		renderWithProviders(<ProjectMembersScreen />, { preloadedState: signedInOffline })
+		await renderWithProviders(<ProjectMembersScreen />, { preloadedState: signedInOffline })
 
 		await waitFor(() => expect(alert).toHaveBeenCalledWith("Error", "Failed to load project members"))
 	})
@@ -131,9 +131,9 @@ describe("ProjectMembersScreen after a member change (#335)", () => {
 			.mockResolvedValueOnce([me, tama])
 			.mockResolvedValue([me])
 
-		renderWithProviders(<ProjectMembersScreen />, { preloadedState: signedInOffline })
-		fireEvent.press(await screen.findByText("Tama Te Rangi"))
-		fireEvent.press(await screen.findByText("Remove Tama Te Rangi?"))
+		await renderWithProviders(<ProjectMembersScreen />, { preloadedState: signedInOffline })
+		await fireEvent.press(await screen.findByText("Tama Te Rangi"))
+		await fireEvent.press(await screen.findByText("Remove Tama Te Rangi?"))
 
 		// The reload goes through the whole screen; under a full parallel run it
 		// can take longer than waitFor's 1 s default
@@ -172,8 +172,8 @@ describe("ProjectMembersScreen cancelling an invitation", () => {
 	}
 
 	it("asks first, then cancels it and fetches the list again", async () => {
-		renderWithProviders(<ProjectMembersScreen />, { preloadedState: signedInOffline })
-		fireEvent.press(await screen.findByText("Cancel bench356@ww.org"))
+		await renderWithProviders(<ProjectMembersScreen />, { preloadedState: signedInOffline })
+		await fireEvent.press(await screen.findByText("Cancel bench356@ww.org"))
 		await confirm()
 
 		expect(InvitationService.cancelInvitation).toHaveBeenCalledWith("invitation-1")
@@ -183,18 +183,18 @@ describe("ProjectMembersScreen cancelling an invitation", () => {
 	it("says why when the server refuses", async () => {
 		;(InvitationService.cancelInvitation as jest.Mock).mockRejectedValue({ code: "P0002" })
 
-		renderWithProviders(<ProjectMembersScreen />, { preloadedState: signedInOffline })
-		fireEvent.press(await screen.findByText("Cancel bench356@ww.org"))
+		await renderWithProviders(<ProjectMembersScreen />, { preloadedState: signedInOffline })
+		await fireEvent.press(await screen.findByText("Cancel bench356@ww.org"))
 		await confirm()
 
 		expect(alert).toHaveBeenCalledWith("Invitation not cancelled", expect.stringContaining("already been accepted"))
 	})
 
 	it("says it needs a connection when offline, without asking or calling the server", async () => {
-		renderWithProviders(<ProjectMembersScreen />, { preloadedState: signedInOffline })
+		await renderWithProviders(<ProjectMembersScreen />, { preloadedState: signedInOffline })
 		const button = await screen.findByText("Cancel bench356@ww.org")
 		__setNetworkState({ isConnected: false })
-		fireEvent.press(button)
+		await fireEvent.press(button)
 
 		await waitFor(() => expect(alert).toHaveBeenCalledWith("No connection", expect.stringContaining("needs a connection")))
 		expect(alert).not.toHaveBeenCalledWith("Cancel invitation?", expect.anything(), expect.anything())

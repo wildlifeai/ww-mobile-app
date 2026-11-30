@@ -62,7 +62,7 @@ jest.mock('../../../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(
 
 describe('the scanner and an open deployment on this phone (#448)', () => {
 	it('still routes the camera to End Deployment, without asking the server', async () => {
-		const { result } = renderHook(() => useDeviceDiscovery())
+		const { result } = await renderHook(() => useDeviceDiscovery())
 
 		await act(async () => {
 			await result.current.handleDeviceSelect({ id: 'ble-1', name: 'WILD-TEST' } as any)

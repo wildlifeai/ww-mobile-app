@@ -92,7 +92,7 @@ describe('useFirmwareUpdate passImage', () => {
     })
 
     it('names the image each pass of a pair update sends, the one the transfer is given', async () => {
-        const { result } = renderHook(() => useFirmwareUpdate({ target: 'himax', device }))
+        const { result } = await renderHook(() => useFirmwareUpdate({ target: 'himax', device }))
         await act(async () => { await settle() })
         expect(result.current.isPreflightDone).toBe(true)
 
@@ -141,7 +141,7 @@ describe('useFirmwareUpdate passImage', () => {
         })
         const transfers = (runFileTransferPipeline as jest.Mock).mock.calls.length
 
-        const { result } = renderHook(() => useFirmwareUpdate({ target: 'himax', device }))
+        const { result } = await renderHook(() => useFirmwareUpdate({ target: 'himax', device }))
         await act(async () => { await settle() })
 
         let update: Promise<boolean> = Promise.resolve(false)

@@ -14,8 +14,8 @@ const region = { latitude: -36.85, longitude: 174.76, latitudeDelta: 0.05, longi
  * cannot be fetched.
  */
 describe('BasicMapView', () => {
-    it('draws no loading overlay, so markers show without tiles', () => {
-        const { getByTestId } = render(<BasicMapView region={region} />)
+    it('draws no loading overlay, so markers show without tiles', async () => {
+        const { getByTestId } = await render(<BasicMapView region={region} />)
 
         expect(getByTestId('mock-map-view').props.loadingEnabled).toBe(false)
     })

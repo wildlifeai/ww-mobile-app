@@ -38,12 +38,12 @@ describe('useDeploymentConfiguration configureFlash', () => {
         Array.from({ length }, (_, index) =>
             index === OP_PARAMETER.MD_FLASH_LED ? '2' : index === OP_PARAMETER.MD_FLASH_BRIGHTNESS_PERCENT ? '50' : '0')
 
-    const configureFlash = () => renderHook(() => useDeploymentConfiguration()).result.current.configureFlash
+    const configureFlash = async () => (await renderHook(() => useDeploymentConfiguration())).result.current.configureFlash
 
     it('writes the LED and the mode a light-sensor project asks for', async () => {
         const session = makeSession()
 
-        await configureFlash()(session, { flash_mode: 'light_sensor', flash_led: 'ir' }, opsAfterReset())
+        await (await configureFlash())(session, { flash_mode: 'light_sensor', flash_led: 'ir' }, opsAfterReset())
 
         expect(session.lines).toContain(`AI setop ${OP_PARAMETER.FLASH_LED} 2`)
         expect(session.lines).toContain(`AI setop ${OP_PARAMETER.FLASH_MODE} 1`)
@@ -52,7 +52,7 @@ describe('useDeploymentConfiguration configureFlash', () => {
     it('writes the time-of-day window as UTC minutes', async () => {
         const session = makeSession()
 
-        await configureFlash()(session, {
+        await (await configureFlash())(session, {
             flash_mode: 'time_of_day',
             flash_led: 'white',
             flash_window_start_minutes_utc: 1080,
@@ -71,7 +71,7 @@ describe('useDeploymentConfiguration configureFlash', () => {
         ops[OP_PARAMETER.FLASH_LED] = '2'
         ops[OP_PARAMETER.FLASH_MODE] = '1'
 
-        await configureFlash()(session, { flash_mode: 'light_sensor', flash_led: 'ir' }, ops)
+        await (await configureFlash())(session, { flash_mode: 'light_sensor', flash_led: 'ir' }, ops)
 
         expect(session.lines).toHaveLength(0)
     })
@@ -82,7 +82,7 @@ describe('useDeploymentConfiguration configureFlash', () => {
         ops[OP_PARAMETER.FLASH_LED] = '2'
         ops[OP_PARAMETER.FLASH_MODE] = '1'
 
-        await configureFlash()(session, { flash_mode: 'off', flash_led: 'ir' }, ops)
+        await (await configureFlash())(session, { flash_mode: 'off', flash_led: 'ir' }, ops)
 
         expect(session.lines).toContain(`AI setop ${OP_PARAMETER.FLASH_LED} 0`)
         expect(session.lines).toContain(`AI setop ${OP_PARAMETER.FLASH_MODE} 0`)
@@ -91,7 +91,7 @@ describe('useDeploymentConfiguration configureFlash', () => {
     it('writes op13 only on firmware with no flash mode', async () => {
         const session = makeSession()
 
-        await configureFlash()(session, { flash_mode: 'always_on', flash_led: 'ir' }, opsAfterReset(32))
+        await (await configureFlash())(session, { flash_mode: 'always_on', flash_led: 'ir' }, opsAfterReset(32))
 
         expect(session.lines).toEqual([`AI setop ${OP_PARAMETER.FLASH_LED} 2`])
     })
@@ -120,8 +120,8 @@ describe('useDeploymentConfiguration configureCaptureMethod sensitivity', () => 
     const opsAfterReset = (): string[] =>
         Array.from({ length: 37 }, (_, index) => (index === OP_PARAMETER.MD_SENSITIVITY ? '1' : '0'))
 
-    const configureCaptureMethod = () =>
-        renderHook(() => useDeploymentConfiguration()).result.current.configureCaptureMethod
+    const configureCaptureMethod = async () =>
+        (await renderHook(() => useDeploymentConfiguration())).result.current.configureCaptureMethod
 
     it.each([
         ['activity', 3],
@@ -129,7 +129,7 @@ describe('useDeploymentConfiguration configureCaptureMethod sensitivity', () => 
     ] as const)('writes the project sensitivity for %s capture', async (captureMethod, level) => {
         const session = makeRecordingSession()
 
-        await configureCaptureMethod()(session, { deploymentId: 'd', captureMethod, mdSensitivity: level }, opsAfterReset())
+        await (await configureCaptureMethod())(session, { deploymentId: 'd', captureMethod, mdSensitivity: level }, opsAfterReset())
 
         expect(session.lines).toContain(`AI setop ${OP_PARAMETER.MD_SENSITIVITY} ${level}`)
     })
@@ -137,7 +137,7 @@ describe('useDeploymentConfiguration configureCaptureMethod sensitivity', () => 
     it('defaults to medium when the project has no sensitivity', async () => {
         const session = makeRecordingSession()
 
-        await configureCaptureMethod()(session, { deploymentId: 'd', captureMethod: 'activity' }, opsAfterReset())
+        await (await configureCaptureMethod())(session, { deploymentId: 'd', captureMethod: 'activity' }, opsAfterReset())
 
         expect(session.lines).toContain(`AI setop ${OP_PARAMETER.MD_SENSITIVITY} 2`)
     })
@@ -149,7 +149,7 @@ describe('useDeploymentConfiguration configureCaptureMethod sensitivity', () => 
         const ops = opsAfterReset()
         ops[OP_PARAMETER.MD_INTERVAL] = '1000'
 
-        await configureCaptureMethod()(session, { deploymentId: 'd', captureMethod: 'timelapse', mdSensitivity: 3 }, ops)
+        await (await configureCaptureMethod())(session, { deploymentId: 'd', captureMethod: 'timelapse', mdSensitivity: 3 }, ops)
 
         expect(session.lines).toContain(`AI setop ${OP_PARAMETER.MD_INTERVAL} 0`)
         expect(session.lines.filter(line => line.startsWith(`AI setop ${OP_PARAMETER.MD_SENSITIVITY} `))).toEqual([])
@@ -172,7 +172,7 @@ describe('useDeploymentConfiguration configure and the motion test op11 hold', (
         let linesAtForget = -1
         jest.spyOn(mdIntervalHold, 'forget').mockImplementation(async () => { linesAtForget = session.lines.length })
 
-        const configure = renderHook(() => useDeploymentConfiguration()).result.current.configure
+        const configure = (await renderHook(() => useDeploymentConfiguration())).result.current.configure
         await configure({ id: 'dev-1', connected: true } as any, { deploymentId: 'd', captureMethod: 'activity' }, opsAfterReset())
 
         expect(mdIntervalHold.forget).toHaveBeenCalledWith('dev-1')
@@ -198,7 +198,7 @@ describe('useDeploymentConfiguration configure and the motion test flash holds',
         jest.spyOn(flashHold, 'forget').mockImplementation(async () => { linesAtForget.op34 = session.lines.length })
         jest.spyOn(flashLedHold, 'forget').mockImplementation(async () => { linesAtForget.op13 = session.lines.length })
 
-        const configure = renderHook(() => useDeploymentConfiguration()).result.current.configure
+        const configure = (await renderHook(() => useDeploymentConfiguration())).result.current.configure
         await configure({ id: 'dev-1', connected: true } as any, {
             deploymentId: 'd',
             captureMethod: 'activity',
@@ -220,15 +220,15 @@ describe('useDeploymentConfiguration configure and the motion test flash holds',
  * never cleared the previous position (#315).
  */
 describe('useDeploymentConfiguration setDeploymentId GPS', () => {
-    const setDeploymentId = () =>
-        renderHook(() => useDeploymentConfiguration()).result.current.setDeploymentId
+    const setDeploymentId = async () =>
+        (await renderHook(() => useDeploymentConfiguration())).result.current.setDeploymentId
 
     const gpsLine = (lines: string[]) => lines.find(line => line.startsWith('AI setgps '))
 
     it('sends a real position in the six-field format', async () => {
         const session = makeRecordingSession()
 
-        await setDeploymentId()(session, 'd', { latitude: -45.5, longitude: 167.75, altitude: 320.5 }, true, ['0'])
+        await (await setDeploymentId())(session, 'd', { latitude: -45.5, longitude: 167.75, altitude: 320.5 }, true, ['0'])
 
         expect(gpsLine(session.lines)).toBe(`AI setgps 45°30'0.00"_S_167°45'0.00"_E_320.50_Above`)
     })
@@ -236,7 +236,7 @@ describe('useDeploymentConfiguration setDeploymentId GPS', () => {
     it('zeroes the position in the same format when GPS is not recorded', async () => {
         const session = makeRecordingSession()
 
-        await setDeploymentId()(session, 'd', { latitude: -45.5, longitude: 167.75, altitude: 320.5 }, false, ['0'])
+        await (await setDeploymentId())(session, 'd', { latitude: -45.5, longitude: 167.75, altitude: 320.5 }, false, ['0'])
 
         expect(gpsLine(session.lines)).toBe(`AI setgps 0°0'0.00"_N_0°0'0.00"_E_0.00_Above`)
     })
@@ -258,7 +258,7 @@ describe('useDeploymentConfiguration burst', () => {
                     : index === OP_PARAMETER.INTERVAL_BEFORE_DPD ? op8
                         : '0')
 
-    const hook = () => renderHook(() => useDeploymentConfiguration()).result.current
+    const hook = async () => (await renderHook(() => useDeploymentConfiguration())).result.current
 
     const BURST_OPS: number[] = [OP_PARAMETER.NUM_PICTURES, OP_PARAMETER.PICTURE_INTERVAL, OP_PARAMETER.INTERVAL_BEFORE_DPD]
     const burstLines = (lines: string[]) => lines.filter(line => BURST_OPS.some(index => line.startsWith(`AI setop ${index} `)))
@@ -267,7 +267,7 @@ describe('useDeploymentConfiguration burst', () => {
     it('3 x 1000 ms: op5 3, op6 1000 and op8 2000', async () => {
         const session = makeRecordingSession()
 
-        await hook().configureBurst(session, { photos_per_trigger: 3, photo_interval_milliseconds: 1000 }, opsAfterReset())
+        await (await hook()).configureBurst(session, { photos_per_trigger: 3, photo_interval_milliseconds: 1000 }, opsAfterReset())
 
         expect(session.lines).toEqual([
             `AI setop ${OP_PARAMETER.NUM_PICTURES} 3`,
@@ -279,25 +279,25 @@ describe('useDeploymentConfiguration burst', () => {
     it('3 x 2000 ms: op8 3000', async () => {
         const session = makeRecordingSession()
 
-        await hook().configureBurst(session, { photos_per_trigger: 3, photo_interval_milliseconds: 2000 }, opsAfterReset())
+        await (await hook()).configureBurst(session, { photos_per_trigger: 3, photo_interval_milliseconds: 2000 }, opsAfterReset())
 
         expect(op8Lines(session.lines)).toEqual([`AI setop ${OP_PARAMETER.INTERVAL_BEFORE_DPD} 3000`])
     })
 
     it('1 photo: op8 stays at 1000, written only when the device holds something else', async () => {
         const settled = makeRecordingSession()
-        await hook().configureBurst(settled, { photos_per_trigger: 1, photo_interval_milliseconds: 2000 }, opsAfterReset())
+        await (await hook()).configureBurst(settled, { photos_per_trigger: 1, photo_interval_milliseconds: 2000 }, opsAfterReset())
         expect(op8Lines(settled.lines)).toEqual([])
 
         const raised = makeRecordingSession()
-        await hook().configureBurst(raised, { photos_per_trigger: 1, photo_interval_milliseconds: 2000 }, opsAfterReset('1', '3000'))
+        await (await hook()).configureBurst(raised, { photos_per_trigger: 1, photo_interval_milliseconds: 2000 }, opsAfterReset('1', '3000'))
         expect(op8Lines(raised.lines)).toEqual([`AI setop ${OP_PARAMETER.INTERVAL_BEFORE_DPD} 1000`])
     })
 
     it('doubles op5 when the raw BMP is recorded, and writes op6 unchanged', async () => {
         const session = makeRecordingSession()
 
-        await hook().configureBurst(session, { photos_per_trigger: 3, photo_interval_milliseconds: 1000 }, opsAfterReset(), true)
+        await (await hook()).configureBurst(session, { photos_per_trigger: 3, photo_interval_milliseconds: 1000 }, opsAfterReset(), true)
 
         expect(session.lines).toEqual([
             `AI setop ${OP_PARAMETER.NUM_PICTURES} 6`,
@@ -309,7 +309,7 @@ describe('useDeploymentConfiguration burst', () => {
     it('writes the column defaults for a project with no values', async () => {
         const session = makeRecordingSession()
 
-        await hook().configureBurst(session, {}, opsAfterReset())
+        await (await hook()).configureBurst(session, {}, opsAfterReset())
 
         expect(session.lines).toEqual([
             `AI setop ${OP_PARAMETER.NUM_PICTURES} 3`,
@@ -322,7 +322,7 @@ describe('useDeploymentConfiguration burst', () => {
         const session = makeRecordingSession()
 
         // op5 survived the reset at 3; op6 is always 500 after it
-        await hook().configureBurst(session, { photos_per_trigger: 3, photo_interval_milliseconds: 1000 }, opsAfterReset('3', '2000'))
+        await (await hook()).configureBurst(session, { photos_per_trigger: 3, photo_interval_milliseconds: 1000 }, opsAfterReset('3', '2000'))
 
         expect(session.lines).toEqual([`AI setop ${OP_PARAMETER.PICTURE_INTERVAL} 1000`])
     })
@@ -331,7 +331,7 @@ describe('useDeploymentConfiguration burst', () => {
         const session = makeRecordingSession()
         ;(createBleSession as jest.Mock).mockReturnValue(session)
 
-        await hook().configure({ id: 'dev' } as any, {
+        await (await hook()).configure({ id: 'dev' } as any, {
             deploymentId: 'd',
             captureMethod: 'timelapse',
             timelapseInterval: 300,
@@ -355,7 +355,7 @@ describe('useDeploymentConfiguration burst', () => {
         ;(createBleSession as jest.Mock).mockReturnValue(session)
         const ops = opsAfterReset('3', '2000')
 
-        await hook().configure({ id: 'dev' } as any, {
+        await (await hook()).configure({ id: 'dev' } as any, {
             deploymentId: 'd',
             captureMethod: 'activity',
             burst: { photos_per_trigger: 3, photo_interval_milliseconds: 1000 },
@@ -373,7 +373,7 @@ describe('useDeploymentConfiguration burst', () => {
         const session = makeRecordingSession()
         ;(createBleSession as jest.Mock).mockReturnValue(session)
 
-        await hook().configure({ id: 'dev' } as any, {
+        await (await hook()).configure({ id: 'dev' } as any, {
             deploymentId: 'd',
             captureMethod: 'activity',
         }, opsAfterReset())
@@ -406,7 +406,7 @@ describe('useDeploymentConfiguration burst', () => {
         const deployBurst = async () => {
             const deployment = makeRecordingSession()
             ;(createBleSession as jest.Mock).mockReturnValue(deployment)
-            await hook().configure({ id: 'dev' } as any, {
+            await (await hook()).configure({ id: 'dev' } as any, {
                 deploymentId: 'd',
                 captureMethod: 'activity',
                 burst: { photos_per_trigger: 3, photo_interval_milliseconds: 2000 },
@@ -458,33 +458,33 @@ describe('useDeploymentConfiguration detection threshold', () => {
     const opsAfterReset = (op16 = '60'): string[] =>
         Array.from({ length: 37 }, (_, index) => (index === OP_PARAMETER.MODEL_THRESHOLD ? op16 : '0'))
 
-    const hook = () => renderHook(() => useDeploymentConfiguration()).result.current
+    const hook = async () => (await renderHook(() => useDeploymentConfiguration())).result.current
 
     const op16Lines = (lines: string[]) => lines.filter(line => line.startsWith(`AI setop ${OP_PARAMETER.MODEL_THRESHOLD} `))
 
     it('writes op16 from the project percent', async () => {
         const session = makeRecordingSession()
 
-        await hook().configureDetectionThreshold(session, { detection_threshold_pct: 80 }, opsAfterReset())
+        await (await hook()).configureDetectionThreshold(session, { detection_threshold_pct: 80 }, opsAfterReset())
 
         expect(session.lines).toEqual([`AI setop ${OP_PARAMETER.MODEL_THRESHOLD} 80`])
     })
 
     it('writes both ends of the range', async () => {
         const low = makeRecordingSession()
-        await hook().configureDetectionThreshold(low, { detection_threshold_pct: 50 }, opsAfterReset())
+        await (await hook()).configureDetectionThreshold(low, { detection_threshold_pct: 50 }, opsAfterReset())
         expect(low.lines).toEqual([`AI setop ${OP_PARAMETER.MODEL_THRESHOLD} 50`])
 
         const high = makeRecordingSession()
-        await hook().configureDetectionThreshold(high, { detection_threshold_pct: 99 }, opsAfterReset())
+        await (await hook()).configureDetectionThreshold(high, { detection_threshold_pct: 99 }, opsAfterReset())
         expect(high.lines).toEqual([`AI setop ${OP_PARAMETER.MODEL_THRESHOLD} 99`])
     })
 
     it('writes the column default, 57, over the 60 the reset left', async () => {
         const session = makeRecordingSession()
 
-        await hook().configureDetectionThreshold(session, { detection_threshold_pct: 57 }, opsAfterReset())
-        await hook().configureDetectionThreshold(session, {}, opsAfterReset())
+        await (await hook()).configureDetectionThreshold(session, { detection_threshold_pct: 57 }, opsAfterReset())
+        await (await hook()).configureDetectionThreshold(session, {}, opsAfterReset())
 
         expect(session.lines).toEqual([
             `AI setop ${OP_PARAMETER.MODEL_THRESHOLD} 57`,
@@ -495,7 +495,7 @@ describe('useDeploymentConfiguration detection threshold', () => {
     it('writes nothing for a project at 60, which the reset has already left', async () => {
         const session = makeRecordingSession()
 
-        await hook().configureDetectionThreshold(session, { detection_threshold_pct: 60 }, opsAfterReset())
+        await (await hook()).configureDetectionThreshold(session, { detection_threshold_pct: 60 }, opsAfterReset())
 
         expect(session.lines).toEqual([])
     })
@@ -503,7 +503,7 @@ describe('useDeploymentConfiguration detection threshold', () => {
     it('skips a value the device already holds', async () => {
         const session = makeRecordingSession()
 
-        await hook().configureDetectionThreshold(session, { detection_threshold_pct: 80 }, opsAfterReset('80'))
+        await (await hook()).configureDetectionThreshold(session, { detection_threshold_pct: 80 }, opsAfterReset('80'))
 
         expect(session.lines).toEqual([])
     })
@@ -512,7 +512,7 @@ describe('useDeploymentConfiguration detection threshold', () => {
         // A table where op16 is not 57, as a caller without a reset could pass
         const session = makeRecordingSession()
 
-        await hook().configureDetectionThreshold(session, { detection_threshold_pct: null }, opsAfterReset('64'))
+        await (await hook()).configureDetectionThreshold(session, { detection_threshold_pct: null }, opsAfterReset('64'))
 
         expect(session.lines).toEqual([`AI setop ${OP_PARAMETER.MODEL_THRESHOLD} 57`])
     })
@@ -522,7 +522,7 @@ describe('useDeploymentConfiguration detection threshold', () => {
         ;(createBleSession as jest.Mock).mockReturnValue(session)
         const ops = opsAfterReset()
 
-        await hook().configure({ id: 'dev' } as any, {
+        await (await hook()).configure({ id: 'dev' } as any, {
             deploymentId: 'd',
             captureMethod: 'activity',
             detectionThreshold: { detection_threshold_pct: 90 },
@@ -537,7 +537,7 @@ describe('useDeploymentConfiguration detection threshold', () => {
         const session = makeRecordingSession()
         ;(createBleSession as jest.Mock).mockReturnValue(session)
 
-        await hook().configure({ id: 'dev' } as any, {
+        await (await hook()).configure({ id: 'dev' } as any, {
             deploymentId: 'd',
             captureMethod: 'activity',
             detectionThreshold: { detection_threshold_pct: 90 },
@@ -550,7 +550,7 @@ describe('useDeploymentConfiguration detection threshold', () => {
         const session = makeRecordingSession()
         ;(createBleSession as jest.Mock).mockReturnValue(session)
 
-        await hook().configure({ id: 'dev' } as any, {
+        await (await hook()).configure({ id: 'dev' } as any, {
             deploymentId: 'd',
             captureMethod: 'activity',
         }, opsAfterReset('64'))
@@ -579,37 +579,37 @@ describe('useDeploymentConfiguration configureLorawan', () => {
     }
     const ops = (length: number, op32: string) =>
         Array.from({ length }, (_, index) => (index === OP_PARAMETER.LORAWAN_PING_MINUTES ? op32 : '0'))
-    const configureLorawan = () => renderHook(() => useDeploymentConfiguration()).result.current.configureLorawan
+    const configureLorawan = async () => (await renderHook(() => useDeploymentConfiguration())).result.current.configureLorawan
 
     it('turns LoRaWAN off for a project that does not require it', async () => {
         const session = makeSession()
-        await configureLorawan()(session, false, 240, ops(37, '720'))
+        await (await configureLorawan())(session, false, 240, ops(37, '720'))
         expect(session.lines).toEqual(['AI setop 32 0'])
     })
 
     it('turns it on, pinging every 4 hours, for a project that requires it', async () => {
         const session = makeSession()
-        await configureLorawan()(session, true, 240, ops(37, '720'))
+        await (await configureLorawan())(session, true, 240, ops(37, '720'))
         expect(session.lines).toEqual(['AI setop 32 240'])
     })
 
     // #551: the period is the project's, set on the website
     it("pings at the project's own check-in period", async () => {
         const session = makeSession()
-        await configureLorawan()(session, true, 360, ops(37, '240'))
+        await (await configureLorawan())(session, true, 360, ops(37, '240'))
         expect(session.lines).toEqual(['AI setop 32 360'])
     })
 
     it('writes nothing when the device already holds it', async () => {
         const session = makeSession()
-        await configureLorawan()(session, true, 240, ops(37, '240'))
+        await (await configureLorawan())(session, true, 240, ops(37, '240'))
         expect(session.lines).toEqual([])
     })
 
     it('leaves op32 alone on firmware where it was the hi-res switch', async () => {
         // Before ae_review the table stopped at op33 and op32 was CAM_RESOLUTION
         const session = makeSession()
-        await configureLorawan()(session, false, 240, ops(34, '0'))
+        await (await configureLorawan())(session, false, 240, ops(34, '0'))
         expect(session.lines).toEqual([])
     })
 })

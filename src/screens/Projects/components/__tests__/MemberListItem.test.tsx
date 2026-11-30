@@ -19,8 +19,8 @@ jest.mock("react-native-paper", () => {
 	}
 })
 
-const row = (member: any, userId: string) =>
-	render(
+const row = async (member: any, userId: string) =>
+	await render(
 		<MemberListItem
 			member={member}
 			user={{ id: userId }}
@@ -44,16 +44,16 @@ const tama = { id: "user-tama", name: "Tama Jones", email: "tama@ww.org", role: 
  * plain name in the member and the row adds "(You)", once.
  */
 describe("MemberListItem name", () => {
-	it("marks the signed-in member once", () => {
-		row(tama, "user-tama")
+	it("marks the signed-in member once", async () => {
+		await row(tama, "user-tama")
 
 		expect(screen.getByText("Tama Jones (You)")).toBeTruthy()
 		expect(screen.queryByText(/\(You\) \(You\)/)).toBeNull()
 		expect(screen.getByText("TJ")).toBeTruthy()
 	})
 
-	it("shows anyone else by name alone", () => {
-		row(tama, "user-tui")
+	it("shows anyone else by name alone", async () => {
+		await row(tama, "user-tui")
 
 		expect(screen.getByText("Tama Jones")).toBeTruthy()
 		expect(screen.queryByText(/\(You\)/)).toBeNull()

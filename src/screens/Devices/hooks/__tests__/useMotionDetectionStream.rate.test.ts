@@ -89,7 +89,7 @@ describe('useMotionDetectionStream op11 hold', () => {
 
     /** Start a test and see it acknowledged, as the firmware does. */
     const startAcknowledged = async (camera: ReturnType<typeof makeCamera>, intervalMs = 1000) => {
-        const rendered = renderHook(() => useMotionDetectionStream({ device: camera.device }))
+        const rendered = await renderHook(() => useMotionDetectionStream({ device: camera.device }))
         await act(async () => {
             const started = rendered.result.current.startTest(1, intervalMs, 3)
             await settle()
@@ -137,7 +137,7 @@ describe('useMotionDetectionStream op11 hold', () => {
 
     it('ignores a capture a motion wake reports before the test\'s own capture starts', async () => {
         const camera = makeCamera('0')
-        const rendered = renderHook(() => useMotionDetectionStream({ device: camera.device }))
+        const rendered = await renderHook(() => useMotionDetectionStream({ device: camera.device }))
 
         await act(async () => {
             const started = rendered.result.current.startTest(1, 1000, 3)
@@ -183,7 +183,7 @@ describe('useMotionDetectionStream op11 hold', () => {
         const { unmount } = await startAcknowledged(camera)
 
         await act(async () => {
-            unmount()
+            await unmount()
             await settle()
         })
 
@@ -192,7 +192,7 @@ describe('useMotionDetectionStream op11 hold', () => {
 
     it('puts op11 back when the test is stopped during setup', async () => {
         const camera = makeCamera('0')
-        const { result } = renderHook(() => useMotionDetectionStream({ device: camera.device }))
+        const { result } = await renderHook(() => useMotionDetectionStream({ device: camera.device }))
 
         await act(async () => {
             const started = result.current.startTest(1, 1000, 3)
@@ -208,7 +208,7 @@ describe('useMotionDetectionStream op11 hold', () => {
 
     it('puts op11 back when the capture is never acknowledged', async () => {
         const camera = makeCamera('0')
-        const { result } = renderHook(() => useMotionDetectionStream({ device: camera.device }))
+        const { result } = await renderHook(() => useMotionDetectionStream({ device: camera.device }))
 
         await act(async () => {
             const started = result.current.startTest(1, 1000, 3)
@@ -227,7 +227,7 @@ describe('useMotionDetectionStream op11 hold', () => {
     it('puts op11 back when the setup fails after the hold', async () => {
         const camera = makeCamera('0')
         camera.session.waitForSleep.mockRejectedValueOnce(new Error('Session Reset'))
-        const { result } = renderHook(() => useMotionDetectionStream({ device: camera.device }))
+        const { result } = await renderHook(() => useMotionDetectionStream({ device: camera.device }))
 
         await act(async () => {
             await result.current.startTest(1, 1000, 3)
@@ -240,7 +240,7 @@ describe('useMotionDetectionStream op11 hold', () => {
 
     it('puts op11 back when the camera answers that it is not enabled', async () => {
         const camera = makeCamera('0')
-        const { result } = renderHook(() => useMotionDetectionStream({ device: camera.device }))
+        const { result } = await renderHook(() => useMotionDetectionStream({ device: camera.device }))
 
         await act(async () => {
             result.current.startTest(1, 1000, 3)
@@ -259,7 +259,7 @@ describe('useMotionDetectionStream op11 hold', () => {
         // The link drops mid-test and the operator leaves; nothing can be written.
         await act(async () => {
             dropLink(camera)
-            first.unmount()
+            await first.unmount()
             await settle()
         })
         expect(camera.op11()).toBe('1000')
@@ -272,7 +272,7 @@ describe('useMotionDetectionStream op11 hold', () => {
             emit(camera.device.id, 'Captured 3 images')
             await settle()
         })
-        second.unmount()
+        await second.unmount()
 
         expect(camera.op11()).toBe('0')
     })
@@ -299,7 +299,7 @@ describe('useMotionDetectionStream op11 hold', () => {
         const first = await startAcknowledged(camera)
         await act(async () => {
             dropLink(camera)
-            first.unmount()
+            await first.unmount()
             await settle()
         })
         mdIntervalHold.clear() // memory gone, storage kept

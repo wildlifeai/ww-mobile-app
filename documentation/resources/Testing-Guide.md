@@ -569,6 +569,7 @@ The seed users live in ww-backend. How to load them into a Supabase project is i
 
 - **Type Imports**: take anything from `database.types.ts` with `import type`. Babel removes a type-only import, so Jest never parses the generated backend schema. There is no central type index to import from (see the Codebase Guide).
 - **Async assertions**: Always use `waitFor` for UI changes after promises
+- **Await RNTL**: since `@testing-library/react-native` 14, `render`, `renderHook`, `fireEvent`, `act`, `rerender` and `unmount` return promises, so await each one, inside a helper too. The traps that follow from it are in the agent skill's [tooling reference](../../.agents/skills/references/tooling.md).
 - **TestIDs**: Use `testID` props for robust selection (Jest and Maestro)
 - **State reset**: Clear mocks and reset store in `beforeEach`
 - **Error handling**: Test both success and failure paths

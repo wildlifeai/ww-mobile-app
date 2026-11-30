@@ -36,8 +36,8 @@ const stream = (overrides: Record<string, unknown> = {}) => {
     return startTest
 }
 
-const renderAction = (activity_detection_sensitivity_id: number | null, capture_method_id = 1) =>
-    render(
+const renderAction = async (activity_detection_sensitivity_id: number | null, capture_method_id = 1) =>
+    await render(
         <MotionTestAction
             device={device}
             project={{ activity_detection_sensitivity_id, capture_method_id }}
@@ -48,9 +48,9 @@ const renderAction = (activity_detection_sensitivity_id: number | null, capture_
 const startWith = async (activity_detection_sensitivity_id: number | null) => {
     const startTest = stream()
     ;(ReferenceDataService.getActivitySensitivity as jest.Mock).mockResolvedValue(SENSITIVITIES)
-    renderAction(activity_detection_sensitivity_id)
+    await renderAction(activity_detection_sensitivity_id)
     // Opening the popup starts the test
-    fireEvent.press(screen.getByLabelText('Test Motion Detection'))
+    await fireEvent.press(screen.getByLabelText('Test Motion Detection'))
     await waitFor(() => expect(startTest).toHaveBeenCalled())
     return startTest.mock.calls[0] as unknown[]
 }
@@ -91,39 +91,39 @@ describe('MotionTestAction sensitivity', () => {
 describe('MotionTestAction row', () => {
     beforeEach(() => jest.clearAllMocks())
 
-    it('is not there for a time-lapse project', () => {
+    it('is not there for a time-lapse project', async () => {
         stream()
-        renderAction(42, 2)
+        await renderAction(42, 2)
         expect(screen.queryByLabelText('Test Motion Detection')).toBeNull()
     })
 
-    it('says whether a finished test saw motion', () => {
+    it('says whether a finished test saw motion', async () => {
         stream({ testFinished: true, frameHistory: [{ blockCount: 0 }, { blockCount: 3 }] })
-        renderAction(42)
+        await renderAction(42)
         expect(screen.getAllByText('Motion seen').length).toBeGreaterThan(0)
     })
 
     // With a wake threshold, only a frame that would have woken the camera counts (#500)
-    it('counts only frames that would have woken the camera', () => {
+    it('counts only frames that would have woken the camera', async () => {
         stream({ testFinished: true, frameHistory: [{ blockCount: 3, wouldWake: false }] })
-        renderAction(42)
+        await renderAction(42)
         expect(screen.getAllByText('No motion').length).toBeGreaterThan(0)
         expect(screen.queryByText('Motion seen')).toBeNull()
     })
 
     // Photo 1 is the reference, so 20 photos give 19 frames, and a full run
     // ended at 19 of 20 (#575)
-    it('counts the frames against photos minus one', () => {
+    it('counts the frames against photos minus one', async () => {
         stream({ isTesting: true, frameCount: 19 })
-        renderAction(42)
-        fireEvent.press(screen.getByLabelText('Test Motion Detection'))
+        await renderAction(42)
+        await fireEvent.press(screen.getByLabelText('Test Motion Detection'))
         expect(screen.getByText('Frame 19/19')).toBeTruthy()
     })
 
-    it('does not restart a finished test when reopened', () => {
+    it('does not restart a finished test when reopened', async () => {
         const startTest = stream({ testFinished: true, frameHistory: [] })
-        renderAction(42)
-        fireEvent.press(screen.getByLabelText('Test Motion Detection'))
+        await renderAction(42)
+        await fireEvent.press(screen.getByLabelText('Test Motion Detection'))
         expect(startTest).not.toHaveBeenCalled()
     })
 })

@@ -270,6 +270,13 @@ jest.mock("react-native-gesture-handler", () => ({
     BorderlessButton: "BorderlessButton",
     /* Other */
     FlatList: "FlatList",
+    // App's root. Missing here, the App render test only passed because the
+    // react-test-renderer call it used before RNTL 14 never flushed the render.
+    GestureHandlerRootView: ({ children, ...props }: any) => {
+        const React = require("react");
+        const { View } = require("react-native");
+        return React.createElement(View, props, children);
+    },
     gestureHandlerRootHOC: jest.fn(),
     Directions: {},
 }));
@@ -327,7 +334,26 @@ jest.mock("react-native-paper", () => ({
     Divider: "Divider",
     SegmentedButtons: "SegmentedButtons",
     Portal: Object.assign(({ children }: { children: any }) => children, { Host: "Portal.Host" }),
-    Dialog: Object.assign(({ children }: { children: any }) => children, { Title: "Dialog.Title", Content: "Dialog.Content", Actions: "Dialog.Actions", ScrollArea: "Dialog.ScrollArea" }),
+    // A host View carrying the Dialog's props, so a test can read `visible` with
+    // getByTestId("dialog"): RNTL 14 has no UNSAFE_getByType. The content renders
+    // whether or not it is visible, as before.
+    Dialog: Object.assign(({ children, ...props }: any) => {
+        const React = require("react");
+        const { View } = require("react-native");
+        return React.createElement(View, { testID: "dialog", ...props }, children);
+    }, {
+        // Paper's Dialog.Title draws its children in a Text. A bare host element
+        // holding a string fails RNTL 14's "Text strings must be rendered within
+        // a <Text> component" check, which React Native itself enforces.
+        Title: ({ children, ...props }: any) => {
+            const React = require("react");
+            const { Text } = require("react-native");
+            return React.createElement(Text, props, children);
+        },
+        Content: "Dialog.Content",
+        Actions: "Dialog.Actions",
+        ScrollArea: "Dialog.ScrollArea",
+    }),
     Card: Object.assign(({ children }: { children: any }) => children, { Title: "Card.Title", Content: ({ children }: { children: any }) => children, Actions: ({ children }: { children: any }) => children }),
     Paragraph: "Paragraph",
     Snackbar: "Snackbar",

@@ -30,19 +30,19 @@ describe('useBleHeartbeat', () => {
         jest.useRealTimers()
     })
 
-    it('pings with half the nRF window to spare', () => {
+    it('pings with half the nRF window to spare', async () => {
         expect(IDLE).toBeLessThanOrEqual(30_000)
-        const { unmount } = renderHook(() => useBleHeartbeat(device))
+        const { unmount } = await renderHook(() => useBleHeartbeat(device))
 
         jest.advanceTimersByTime(IDLE - 1)
         expect(pings()).toBe(0)
         jest.advanceTimersByTime(1)
         expect(pings()).toBe(1)
-        unmount()
+        await unmount()
     })
 
-    it('a line from the device restarts the countdown', () => {
-        const { unmount } = renderHook(() => useBleHeartbeat(device))
+    it('a line from the device restarts the countdown', async () => {
+        const { unmount } = await renderHook(() => useBleHeartbeat(device))
 
         jest.advanceTimersByTime(IDLE - 5_000)
         rx('HM0360 motion in 3 blocks:')
@@ -50,31 +50,31 @@ describe('useBleHeartbeat', () => {
         expect(pings()).toBe(0)
         jest.advanceTimersByTime(1)
         expect(pings()).toBe(1)
-        unmount()
+        await unmount()
     })
 
     // The device never hears the queue go busy or idle. Counting those let a
     // command that timed out after 30 s push the ping 30 s past the last
     // thing the nRF actually received.
-    it('the app\'s own queue events do not restart it', () => {
-        const { unmount } = renderHook(() => useBleHeartbeat(device))
+    it('the app\'s own queue events do not restart it', async () => {
+        const { unmount } = await renderHook(() => useBleHeartbeat(device))
 
         jest.advanceTimersByTime(IDLE - 5_000)
         bleEventBus.emitEvent({ type: 'QUEUE_STATE_CHANGED', isBusy: true, ts: Date.now() })
         bleEventBus.emitEvent({ type: 'QUEUE_STATE_CHANGED', isBusy: false, ts: Date.now() })
         jest.advanceTimersByTime(5_000)
         expect(pings()).toBe(1)
-        unmount()
+        await unmount()
     })
 
-    it('stops when the device disconnects', () => {
-        const { rerender, unmount } = renderHook(
+    it('stops when the device disconnects', async () => {
+        const { rerender, unmount } = await renderHook(
             ({ d }: { d: any }) => useBleHeartbeat(d),
             { initialProps: { d: device } },
         )
-        rerender({ d: { ...device, connected: false } })
+        await rerender({ d: { ...device, connected: false } })
         jest.advanceTimersByTime(IDLE * 3)
         expect(pings()).toBe(0)
-        unmount()
+        await unmount()
     })
 })

@@ -7,7 +7,7 @@ import { useCapturePreview } from '../../../../hooks/useCapturePreview'
 jest.mock('../../../../hooks/useCapturePreview', () => ({ useCapturePreview: jest.fn() }))
 jest.mock('../../../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(), logError: jest.fn() }))
 
-const view = (preview: Partial<ReturnType<typeof useCapturePreview>> = {}, connected = true) => {
+const view = async (preview: Partial<ReturnType<typeof useCapturePreview>> = {}, connected = true) => {
     const startCapture = jest.fn()
     ;(useCapturePreview as jest.Mock).mockReturnValue({
         startCapture,
@@ -16,7 +16,7 @@ const view = (preview: Partial<ReturnType<typeof useCapturePreview>> = {}, conne
         captureProgress: 0,
         ...preview,
     })
-    render(
+    await render(
         <CameraViewAction
             device={{ id: 'dev-1', name: 'WILD-DJZQ', connected } as any}
             onImageCaptured={jest.fn()}
@@ -30,40 +30,40 @@ const view = (preview: Partial<ReturnType<typeof useCapturePreview>> = {}, conne
 describe('CameraViewAction', () => {
     beforeEach(() => jest.clearAllMocks())
 
-    it('takes the picture as soon as the row is tapped', () => {
-        const startCapture = view()
-        fireEvent.press(screen.getByLabelText('Camera View'))
+    it('takes the picture as soon as the row is tapped', async () => {
+        const startCapture = await view()
+        await fireEvent.press(screen.getByLabelText('Camera View'))
         expect(startCapture).toHaveBeenCalledTimes(1)
     })
 
-    it('does not ask a disconnected camera for a picture, and says why', () => {
-        const startCapture = view({}, false)
-        fireEvent.press(screen.getByLabelText('Camera View'))
+    it('does not ask a disconnected camera for a picture, and says why', async () => {
+        const startCapture = await view({}, false)
+        await fireEvent.press(screen.getByLabelText('Camera View'))
         expect(startCapture).not.toHaveBeenCalled()
         expect(screen.getByText('Not connected to the camera.')).toBeTruthy()
     })
 
     // The popup renders in Paper's portal, outside the navigation container, so
     // nothing in it may call useNavigation (it crashed the app on 26 October 2026)
-    it('renders its popup without navigation', () => {
+    it('renders its popup without navigation', async () => {
         const nav = require('@react-navigation/native')
         const spy = jest.spyOn(nav, 'useNavigation')
-        view({}, false)
+        await view({}, false)
         expect(spy).not.toHaveBeenCalled()
         spy.mockRestore()
     })
 
-    it("says what is happening in one line, in the step list's words", () => {
-        view({ isCapturing: true })
+    it("says what is happening in one line, in the step list's words", async () => {
+        await view({ isCapturing: true })
         expect(screen.getByText('Taking the picture…')).toBeTruthy()
-        view({ isCapturing: true, captureProgress: 0.45 })
+        await view({ isCapturing: true, captureProgress: 0.45 })
         expect(screen.getByText('Transferring the picture…')).toBeTruthy()
         expect(screen.queryByText(/%/)).toBeNull()
     })
 
-    it('raises the same alert as Capture Picture when the capture fails', () => {
+    it('raises the same alert as Capture Picture when the capture fails', async () => {
         const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {})
-        view()
+        await view()
         const { onError } = (useCapturePreview as jest.Mock).mock.calls[0][0]
         onError(new Error('TIMEOUT'))
         expect(alert).toHaveBeenCalledWith('Capture failed', 'TIMEOUT')

@@ -51,7 +51,7 @@ const mockSession = (op33: string, refuse33 = false) => {
 }
 
 const start = async (threshold?: number) => {
-    const rendered = renderHook(() => useMotionDetectionStream({ device }))
+    const rendered = await renderHook(() => useMotionDetectionStream({ device }))
     await act(async () => { await rendered.result.current.startTest(2, 1000, 3, 0, 5, threshold) })
     return rendered.result
 }
@@ -78,8 +78,8 @@ describe('useMotionDetectionStream wake threshold', () => {
         const sent = mockSession('4')
         const result = await start()
 
-        act(() => { grid(3); grid(5); grid(4) })
-        act(() => emit('Captured 3 images. Last is IMG.JPG (File write 0ms avg.)'))
+        await act(() => { grid(3); grid(5); grid(4) })
+        await act(() => emit('Captured 3 images. Last is IMG.JPG (File write 0ms avg.)'))
 
         expect(result.current.wakeThreshold).toBe(4)
         expect(result.current.frameHistory.map(f => f.wouldWake)).toEqual([false, true, false])
@@ -90,8 +90,8 @@ describe('useMotionDetectionStream wake threshold', () => {
         const sent = mockSession('4')
         const result = await start(2)
 
-        act(() => { grid(3); grid(1) })
-        act(() => emit('Captured 3 images. Last is IMG.JPG (File write 0ms avg.)'))
+        await act(() => { grid(3); grid(1) })
+        await act(() => emit('Captured 3 images. Last is IMG.JPG (File write 0ms avg.)'))
 
         expect(sent).toContain('AI setop 33 2')
         expect(sent.indexOf('AI setop 33 2')).toBeLessThan(sent.indexOf('AI capture 3 1000'))
@@ -110,8 +110,8 @@ describe('useMotionDetectionStream wake threshold', () => {
         const sent = mockSession('0')
         const result = await start(2)
 
-        act(() => { grid(0); grid(3) })
-        act(() => emit('Captured 3 images. Last is IMG.JPG (File write 0ms avg.)'))
+        await act(() => { grid(0); grid(3) })
+        await act(() => emit('Captured 3 images. Last is IMG.JPG (File write 0ms avg.)'))
 
         expect(result.current.wakeThreshold).toBeNull()
         expect(result.current.frameHistory.map(f => f.wouldWake)).toEqual([null])

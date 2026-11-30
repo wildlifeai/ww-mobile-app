@@ -11,11 +11,11 @@ jest.mock('../../../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(
 
 const device = { id: 'dev-1', name: 'WILD-TEST', connected: true } as any
 
-const mount = () => {
+const mount = async () => {
     const writeRaw = jest.fn(async () => {})
     ;(useBle as jest.Mock).mockReturnValue({ writeRaw, disconnectDevice: jest.fn(), connectDevice: jest.fn() })
     const dispatch = jest.fn()
-    const { result } = renderHook(() => useEngineerConsoleActions({
+    const { result } = await renderHook(() => useEngineerConsoleActions({
         device,
         consoleState: { inputText: '' },
         dispatch,
@@ -29,7 +29,7 @@ describe('useEngineerConsoleActions.onRunHelpCommand', () => {
     beforeEach(() => jest.clearAllMocks())
 
     it('does not send setop without its index and value', async () => {
-        const { result, writeRaw, dispatch } = mount()
+        const { result, writeRaw, dispatch } = await mount()
 
         await act(async () => { await result.current.onRunHelpCommand(CommandNames.setop, ['11']) })
 
@@ -41,7 +41,7 @@ describe('useEngineerConsoleActions.onRunHelpCommand', () => {
     })
 
     it('sends the values it was given', async () => {
-        const { result, writeRaw } = mount()
+        const { result, writeRaw } = await mount()
 
         await act(async () => { await result.current.onRunHelpCommand(CommandNames.getop, ['17']) })
         await act(async () => { await result.current.onRunHelpCommand(CommandNames.setop, ['11', '1000']) })
@@ -51,7 +51,7 @@ describe('useEngineerConsoleActions.onRunHelpCommand', () => {
     })
 
     it('still sends a command that takes no values at once', async () => {
-        const { result, writeRaw } = mount()
+        const { result, writeRaw } = await mount()
 
         await act(async () => { await result.current.onRunHelpCommand(CommandNames.getop_all) })
 
@@ -59,7 +59,7 @@ describe('useEngineerConsoleActions.onRunHelpCommand', () => {
     })
 
     it('takes one photo with one capture and nothing else', async () => {
-        const { result, writeRaw } = mount()
+        const { result, writeRaw } = await mount()
 
         await act(async () => { await result.current.onRunHelpCommand(CommandNames.capture_one) })
 
@@ -77,7 +77,7 @@ describe('useEngineerConsoleActions format', () => {
     afterEach(() => bleEventBus.removeAllListeners('textLine'))
 
     it('sends the second format itself once the camera asks for it', async () => {
-        const { result, writeRaw } = mount()
+        const { result, writeRaw } = await mount()
         writeRaw.mockImplementationOnce(async () => {
             bleEventBus.emitEvent({ type: 'TEXT_LINE', line: ASK, ts: Date.now(), deviceId: device.id })
         })
@@ -91,7 +91,7 @@ describe('useEngineerConsoleActions format', () => {
 
     it('does not send the second format when the camera never asks', async () => {
         jest.useFakeTimers()
-        const { result, writeRaw, dispatch } = mount()
+        const { result, writeRaw, dispatch } = await mount()
 
         await act(async () => {
             const run = result.current.onRunHelpCommand(CommandNames.format)
@@ -122,16 +122,16 @@ describe('useEngineerConsoleActions system back', () => {
         }) as any)
     })
 
-    const mountWith = (focused: boolean) => {
+    const mountWith = async (focused: boolean) => {
         const disconnectDevice = jest.fn(async () => {})
         ;(useBle as jest.Mock).mockReturnValue({ writeRaw: jest.fn(), disconnectDevice, connectDevice: jest.fn() })
         const navigation = { navigate: jest.fn(), isFocused: jest.fn(() => focused) }
-        renderHook(() => useEngineerConsoleActions({ device, consoleState: { inputText: '' }, dispatch: jest.fn(), navigation }))
+        await renderHook(() => useEngineerConsoleActions({ device, consoleState: { inputText: '' }, dispatch: jest.fn(), navigation }))
         return { disconnectDevice, navigation }
     }
 
     it('leaves the back to the flow screen on top, and stays connected', async () => {
-        const { disconnectDevice, navigation } = mountWith(false)
+        const { disconnectDevice, navigation } = await mountWith(false)
 
         let handled: boolean | null | undefined
         await act(async () => { handled = onBack?.() })
@@ -142,7 +142,7 @@ describe('useEngineerConsoleActions system back', () => {
     })
 
     it('still disconnects and goes home on the console itself', async () => {
-        const { disconnectDevice, navigation } = mountWith(true)
+        const { disconnectDevice, navigation } = await mountWith(true)
 
         let handled: boolean | null | undefined
         await act(async () => { handled = onBack?.() })

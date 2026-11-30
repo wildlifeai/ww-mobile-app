@@ -51,7 +51,7 @@ describe('the Remote check-in card', () => {
     it('shows the last check-in: when, battery, SD card, firmware and health', async () => {
         mockFetch.mockResolvedValue({ d1: checkIn() })
 
-        render(<RemoteCheckInCard deployment={deployment()} />)
+        await render(<RemoteCheckInCard deployment={deployment()} />)
 
         expect(await screen.findByText('Remote check-in')).toBeOnTheScreen()
         expect(mockFetch).toHaveBeenCalledWith(['d1'])
@@ -66,7 +66,7 @@ describe('the Remote check-in card', () => {
         mockFetch.mockResolvedValue({ d1: checkIn() })
         mockFirmwareRows.mockResolvedValue([])
 
-        render(<RemoteCheckInCard deployment={deployment()} />)
+        await render(<RemoteCheckInCard deployment={deployment()} />)
 
         expect(await screen.findByText('OK')).toBeOnTheScreen()
         await flush()
@@ -78,7 +78,7 @@ describe('the Remote check-in card', () => {
             health: 'fault', healthReasons: ['self_test_bit_9', 'self_test_bit_3', 'unexpected_restart_6'],
         }) })
 
-        render(<RemoteCheckInCard deployment={deployment()} />)
+        await render(<RemoteCheckInCard deployment={deployment()} />)
 
         expect(await screen.findByText('HM0360 camera failed')).toBeOnTheScreen()
         expect(screen.getAllByText('Restarted by its watchdog')).toHaveLength(1)
@@ -88,7 +88,7 @@ describe('the Remote check-in card', () => {
     it('says a camera unheard for three ping periods is Silent', async () => {
         mockFetch.mockResolvedValue({ d1: checkIn({ lastSeen: ago(13) }) })
 
-        render(<RemoteCheckInCard deployment={deployment()} />)
+        await render(<RemoteCheckInCard deployment={deployment()} />)
 
         expect(await screen.findByText('Silent')).toBeOnTheScreen()
         expect(screen.getByText('No message for over 12 h')).toBeOnTheScreen()
@@ -97,12 +97,12 @@ describe('the Remote check-in card', () => {
     it('shows a camera that never checked in only once it is Silent', async () => {
         mockFetch.mockResolvedValue({})
 
-        const { rerender } = render(<RemoteCheckInCard deployment={deployment({ deploymentStart: new Date(NOW - 2 * HOUR) })} />)
+        const { rerender } = await render(<RemoteCheckInCard deployment={deployment({ deploymentStart: new Date(NOW - 2 * HOUR) })} />)
         await flush()
         expect(mockFetch).toHaveBeenCalled()
         expect(screen.queryByTestId('remote-check-in')).toBeNull()
 
-        rerender(<RemoteCheckInCard deployment={deployment({ deploymentStart: new Date(NOW - 13 * HOUR) })} />)
+        await rerender(<RemoteCheckInCard deployment={deployment({ deploymentStart: new Date(NOW - 13 * HOUR) })} />)
         expect(await screen.findByText('None')).toBeOnTheScreen()
         expect(screen.getByText('Silent')).toBeOnTheScreen()
     })
@@ -110,7 +110,7 @@ describe('the Remote check-in card', () => {
     it('is hidden offline, and reads nothing', async () => {
         netInfo.__setNetworkState({ isConnected: false })
 
-        render(<RemoteCheckInCard deployment={deployment()} />)
+        await render(<RemoteCheckInCard deployment={deployment()} />)
         await flush()
 
         expect(screen.queryByTestId('remote-check-in')).toBeNull()
@@ -119,14 +119,14 @@ describe('the Remote check-in card', () => {
 
     it('goes when the connection goes, and reads again when it comes back', async () => {
         mockFetch.mockResolvedValue({ d1: checkIn() })
-        render(<RemoteCheckInCard deployment={deployment()} />)
+        await render(<RemoteCheckInCard deployment={deployment()} />)
         expect(await screen.findByTestId('remote-check-in')).toBeOnTheScreen()
 
-        act(() => netInfo.__setNetworkState({ isConnected: false }))
+        await act(() => netInfo.__setNetworkState({ isConnected: false }))
         expect(screen.queryByTestId('remote-check-in')).toBeNull()
 
         mockFetch.mockResolvedValue({ d1: checkIn({ health: 'warning', healthReasons: ['sd_low'] }) })
-        act(() => netInfo.__setNetworkState({ isConnected: true }))
+        await act(() => netInfo.__setNetworkState({ isConnected: true }))
         expect(await screen.findByText('SD card nearly full')).toBeOnTheScreen()
         expect(mockFetch).toHaveBeenCalledTimes(2)
     })
@@ -134,7 +134,7 @@ describe('the Remote check-in card', () => {
     it('is hidden, and nothing errors, when the read fails', async () => {
         mockFetch.mockRejectedValue(new Error('Network request failed'))
 
-        render(<RemoteCheckInCard deployment={deployment()} />)
+        await render(<RemoteCheckInCard deployment={deployment()} />)
         await flush()
 
         expect(mockFetch).toHaveBeenCalled()

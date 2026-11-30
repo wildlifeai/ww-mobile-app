@@ -72,7 +72,7 @@ const deviceService = DeviceService as jest.Mocked<typeof DeviceService>
 const ProjectService = require('../../../../services/ProjectService').default
 
 const selectCamera = async () => {
-	const { result } = renderHook(() => useDeviceDiscovery())
+	const { result } = await renderHook(() => useDeviceDiscovery())
 	await act(async () => {
 		await result.current.handleDeviceSelect({ id: 'ble-1', name: 'WILD-TEST' } as any)
 	})
@@ -195,7 +195,7 @@ describe('the scanner with no projects on the phone before the first sync', () =
 	})
 
 	const routedTo = async () => {
-		const { result } = renderHook(() => useDeviceDiscovery())
+		const { result } = await renderHook(() => useDeviceDiscovery())
 		await act(async () => {
 			await result.current.handleDeviceSelect({ id: 'ble-1', name: 'WILD-TEST' } as any)
 		})

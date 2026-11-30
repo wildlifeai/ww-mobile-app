@@ -69,7 +69,7 @@ describe("Login Screen - User Stories", () => {
 
 	test("User Story: Login Validation", async () => {
 		const store = createTestStore()
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		await createUserStory("Login Form Validation")
 			.as("a user")
@@ -98,7 +98,7 @@ describe("Login Screen - User Stories", () => {
 
 	test("User Story: Email Format Validation", async () => {
 		const store = createTestStore()
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		await createUserStory("Email Format Validation")
 			.as("a user")
@@ -118,7 +118,7 @@ describe("Login Screen - User Stories", () => {
 
 	test("User Story: Password Length Validation", async () => {
 		const store = createTestStore()
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		await createUserStory("Password Length Validation")
 			.as("a user")
@@ -140,7 +140,7 @@ describe("Login Screen - User Stories", () => {
 
 	test("User Story: Navigation to Registration", async () => {
 		const store = createTestStore()
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		await createUserStory("Navigate to Registration")
 			.as("a new user")
@@ -161,7 +161,7 @@ describe("Login Screen - User Stories", () => {
 
 	test("User Story: Navigation to Forgot Password", async () => {
 		const store = createTestStore()
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		await createUserStory("Navigate to Forgot Password")
 			.as("a user who has forgotten their password")
@@ -184,7 +184,7 @@ describe("Login Screen - User Stories", () => {
 	test("User Story: Remember Me Functionality", async () => {
 		const store = createTestStore()
 		mockAuthSuccess()
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		await createUserStory("Remember Me Feature")
 			.as("a frequent user")
@@ -192,9 +192,9 @@ describe("Login Screen - User Stories", () => {
 			.soThat("I can log in more quickly")
 			.scenario("Login with remember me checked")
 			.given("I am on the login screen", AuthActions.userIsOnLoginScreen)
-			.when("I enter valid credentials", () => {
-				AuthActions.userEntersEmail(TestData.validUser.email)()
-				AuthActions.userEntersPassword(TestData.validUser.password)()
+			.when("I enter valid credentials", async () => {
+				await AuthActions.userEntersEmail(TestData.validUser.email)()
+				await AuthActions.userEntersPassword(TestData.validUser.password)()
 			})
 			.and("I check the remember me option", AuthActions.userChecksRememberMe)
 			.and("I submit the form", AuthActions.userSubmitsLoginForm)
@@ -212,7 +212,7 @@ describe("Login Screen - User Stories", () => {
 
 	test("User Story: Form Field Focus and Keyboard Behavior", async () => {
 		const store = createTestStore()
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		await createUserStory("Form Interaction")
 			.as("a mobile user")
@@ -260,7 +260,7 @@ describe("Login Screen - User Stories", () => {
 		])
 
 		const store = createTestStore()
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
 		await createUserStory("Login Loading State")
 			.as("a user")

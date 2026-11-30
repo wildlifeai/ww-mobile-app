@@ -72,12 +72,12 @@ beforeEach(() => {
 
 describe('Device Check acknowledges self-test bit 12 once the results show it (#589)', () => {
     it('sends nothing while the check runs, then once, and the warning stays in the results', async () => {
-        const { result, rerender } = renderHook(() => useDeviceCheck({ device: DEVICE }))
+        const { result, rerender } = await renderHook(() => useDeviceCheck({ device: DEVICE }))
         await flush()
         expect(mockSent).toEqual([])
 
         await runCheck(result)
-        rerender({})
+        await rerender({})
         await flush()
 
         expect(mockAcksDuringRun).toBe(0)
@@ -87,7 +87,7 @@ describe('Device Check acknowledges self-test bit 12 once the results show it (#
     })
 
     it('acknowledges the reading of each run, and sends nothing while the second one runs', async () => {
-        const { result } = renderHook(() => useDeviceCheck({ device: DEVICE }))
+        const { result } = await renderHook(() => useDeviceCheck({ device: DEVICE }))
         await runCheck(result)
 
         mockHold = true
@@ -105,9 +105,9 @@ describe('Device Check acknowledges self-test bit 12 once the results show it (#
 
     it('counts Unrecognised as done, and the step stays as shown', async () => {
         mockAckReply = 'Unrecognised'
-        const { result, rerender } = renderHook(() => useDeviceCheck({ device: DEVICE }))
+        const { result, rerender } = await renderHook(() => useDeviceCheck({ device: DEVICE }))
         await runCheck(result)
-        rerender({})
+        await rerender({})
         await flush()
 
         expect(mockSent).toEqual(['selftest ack 1000'])
@@ -116,7 +116,7 @@ describe('Device Check acknowledges self-test bit 12 once the results show it (#
 
     it('sends nothing to BLE firmware 0.30.63', async () => {
         mockBleVersion = '00.30.63'
-        const { result } = renderHook(() => useDeviceCheck({ device: DEVICE }))
+        const { result } = await renderHook(() => useDeviceCheck({ device: DEVICE }))
         await runCheck(result)
 
         expect(mockSent).toEqual([])
@@ -125,7 +125,7 @@ describe('Device Check acknowledges self-test bit 12 once the results show it (#
 
     it('sends nothing for a first step without bit 12', async () => {
         mockSelfTestBits = 0x0000
-        const { result } = renderHook(() => useDeviceCheck({ device: DEVICE }))
+        const { result } = await renderHook(() => useDeviceCheck({ device: DEVICE }))
         await runCheck(result)
 
         expect(mockSent).toEqual([])

@@ -49,7 +49,7 @@ interface ExtendedRenderOptions extends Omit<RenderOptions, "wrapper"> {
 	store?: any
 }
 
-export function renderWithProviders(
+export async function renderWithProviders(
 	ui: ReactElement,
 	{
 		preloadedState = {},
@@ -67,7 +67,7 @@ export function renderWithProviders(
 		)
 	}
 
-	return { store, ...render(ui, { wrapper: Wrapper, ...renderOptions }) }
+	return { store, ...await render(ui, { wrapper: Wrapper, ...renderOptions }) }
 }
 
 // Reset all mocks utility

@@ -50,15 +50,15 @@ describe('the Scanner opened to connect (#575)', () => {
 	beforeEach(() => jest.clearAllMocks())
 
 	it('starts the search on arrival, once', async () => {
-		const { result, rerender } = renderHook(() => useDeviceDiscovery({ autoScan: true }))
+		const { result, rerender } = await renderHook(() => useDeviceDiscovery({ autoScan: true }))
 
 		await waitFor(() => expect(result.current.scanSessionState).toBe('active'))
-		rerender({})
+		await rerender({})
 		expect(mockFlushBleCache).toHaveBeenCalledTimes(1)
 	})
 
 	it('waits for Search for Devices without it', async () => {
-		const { result } = renderHook(() => useDeviceDiscovery())
+		const { result } = await renderHook(() => useDeviceDiscovery())
 
 		await waitFor(() => expect(result.current.scanSessionState).toBe('idle'))
 		expect(mockFlushBleCache).not.toHaveBeenCalled()

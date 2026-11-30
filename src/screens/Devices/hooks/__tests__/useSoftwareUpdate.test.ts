@@ -71,7 +71,7 @@ describe('useSoftwareUpdate', () => {
             return true
         })
 
-        const { result } = renderHook(() => useSoftwareUpdate({ device }))
+        const { result } = await renderHook(() => useSoftwareUpdate({ device }))
         expect(result.current.plan).toEqual(['ai_first_image', 'ble', 'ai'])
 
         await act(async () => { await result.current.start() })
@@ -85,7 +85,7 @@ describe('useSoftwareUpdate', () => {
     it('runs only the step that is behind', async () => {
         mockHooks.himax = hook({ previousVersion: HM0360.version, cameraSlots: null })
 
-        const { result } = renderHook(() => useSoftwareUpdate({ device }))
+        const { result } = await renderHook(() => useSoftwareUpdate({ device }))
         expect(result.current.plan).toEqual(['ble'])
 
         await act(async () => { await result.current.start() })
@@ -98,7 +98,7 @@ describe('useSoftwareUpdate', () => {
         mockHooks.ble.startUpdate = jest.fn(async () => false)
         mockHooks.ble.errorMsg = 'Bootloader not found'
 
-        const { result, rerender } = renderHook(() => useSoftwareUpdate({ device }))
+        const { result, rerender } = await renderHook(() => useSoftwareUpdate({ device }))
         await act(async () => { await result.current.start() })
 
         expect(result.current.state).toBe('failed')
@@ -108,7 +108,7 @@ describe('useSoftwareUpdate', () => {
         // longer answers the old Bluetooth processor, and the record says half done
         mockHooks.ble.startUpdate = jest.fn(async () => true)
         mockHooks.himax = hook({ previousVersion: null, updateRecord: HALF_DONE })
-        rerender({})
+        await rerender({})
         expect(result.current.plan).toEqual(['ble', 'ai'])
 
         await act(async () => { await result.current.start() })
