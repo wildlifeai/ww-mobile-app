@@ -28,6 +28,7 @@ import { deploymentPingMinutes, useDeploymentConfiguration } from '../../../hook
 import { resolveLorawanPingMinutes } from '../../../utils/projectLorawanPing'
 import { useBle } from '../../../hooks/useBle'
 import { useGPSLocation } from '../../../hooks/useGPSLocation'
+import type { GPSLocation } from '../../../redux/slices/locationSlice'
 import { useDeviceSettings, OP_PARAMETER } from '../../../hooks/useDeviceSettings'
 import { FINISH_STEP_COMPLETE, useDeploymentProgress } from '../../../hooks/useDeploymentProgress'
 import { useMonitoringActions } from '../../../hooks/useMonitoringActions'
@@ -91,6 +92,24 @@ export const SOFTWARE_TOO_OLD_FOR_MODEL = "The camera's software is too old for 
  */
 const SITE_AUTOFILL_RADIUS_M = 200
 
+/**
+ * Start pressed with no location fix. The project's GPS setting decides
+ * whether the photos lose anything too: without it they carry 0,0 anyway.
+ */
+const askNoLocation = (recordsGpsInImages: boolean) => new Promise<'retry' | 'without'>(resolve => {
+    Alert.alert(
+        'No location',
+        recordsGpsInImages
+            ? 'The phone has not found its location. The deployment will have no place on the map, and its photos will have no GPS.'
+            : 'The phone has not found its location. The deployment will have no place on the map.',
+        [
+            { text: 'Try again', onPress: () => resolve('retry') },
+            { text: 'Start without location', onPress: () => resolve('without') },
+        ],
+        { cancelable: false },
+    )
+})
+
 export const useStartDeployment = ({
     deviceId,
     bleDeviceId,
@@ -116,6 +135,42 @@ export const useStartDeployment = ({
 
     // GPS Location
     const { getLocation, location: gpsLocation } = useGPSLocation()
+    // The phone's location request still on the way, if any: Try again waits
+    // for it rather than asking a second time
+    const locationRequestRef = useRef<Promise<GPSLocation | null> | null>(null)
+    // While "No location" or its Try again is open, a request that fails says
+    // nothing itself, so the GPS hook's alert does not stack on "No location"
+    const noLocationOpenRef = useRef(false)
+
+    /** Ask the phone where it is, keeping the request until it settles */
+    const requestLocation = useCallback(async (showAlert: boolean): Promise<GPSLocation | null> => {
+        const request = getLocation({ showAlert: () => showAlert && !noLocationOpenRef.current })
+        locationRequestRef.current = request
+        try {
+            return (await request) ?? null
+        } finally {
+            if (locationRequestRef.current === request) locationRequestRef.current = null
+        }
+    }, [getLocation])
+
+    /**
+     * Asks "No location" until the operator picks Start without location
+     * (null) or Try again brings a fix (returned). The start uses what this
+     * returns, because the press's closure still holds the hook's state from
+     * before Try again.
+     */
+    const locationOrStartWithout = useCallback(async (recordsGpsInImages: boolean): Promise<GPSLocation | null> => {
+        noLocationOpenRef.current = true
+        try {
+            while (await askNoLocation(recordsGpsInImages) === 'retry') {
+                const fix = await (locationRequestRef.current ?? requestLocation(false))
+                if (fix) return fix
+            }
+            return null
+        } finally {
+            noLocationOpenRef.current = false
+        }
+    }, [requestLocation])
 
     // Advanced Settings State
     const [batteryLevel, setBatteryLevel] = useState<number | null>(initPayload?.batteryLevel ?? null)
@@ -269,8 +324,8 @@ export const useStartDeployment = ({
             if (initialProjectId || deviceId) {
                 loadProjectAndDevice()
             }
-            getLocation()
-        }, [initialProjectId, deviceId, loadProjectAndDevice, getLocation])
+            requestLocation(true)
+        }, [initialProjectId, deviceId, loadProjectAndDevice, requestLocation])
     )
 
     // From the phone's roles, so offline too (#450)
@@ -570,6 +625,19 @@ export const useStartDeployment = ({
         }
         if (openDeployment.kind === 'unchecked') progress.addLog(openDeployment.message)
 
+        // 0c. No location fix: the deployment would have no place on the map,
+        // and the camera would stamp 0,0 on a project's GPS photos. Asked after
+        // every check that can stop the start, so nobody chooses for a start
+        // that is refused anyway, and before the first camera command: the
+        // getops below starts the AI processor's 1000 ms window for the model
+        // sync, which an open alert would let run out.
+        let startLocation = gpsLocation
+        if (!startLocation) {
+            progress.setFinishStep('Finding the location...')
+            startLocation = await locationOrStartWithout(!!project.record_gps_in_images)
+            if (!startLocation) log('[Deployment] No location fix, starting without one')
+        }
+
         const cb = {
             addLog: progress.addLog,
             setStep: progress.setFinishStep,
@@ -631,10 +699,10 @@ export const useStartDeployment = ({
                 setupBy: user.id,
                 locationName: locationName || 'Automated Deployment',
                 cameraHeight: formState.cameraHeight ? parseFloat(formState.cameraHeight) : undefined,
-                latitude: gpsLocation?.latitude,
-                longitude: gpsLocation?.longitude,
-                altitude: gpsLocation?.altitude,
-                accuracy: gpsLocation?.accuracy === null ? undefined : gpsLocation?.accuracy,
+                latitude: startLocation?.latitude,
+                longitude: startLocation?.longitude,
+                altitude: startLocation?.altitude,
+                accuracy: startLocation?.accuracy === null ? undefined : startLocation?.accuracy,
                 captureMethodId: project.capture_method_id,
                 aiModelId: project.model_id,
                 deviceEui: device?.deviceEui,
@@ -684,7 +752,7 @@ export const useStartDeployment = ({
                     captureMethodId: project.capture_method_id,
                     timelapseInterval: project.timelapse_interval_seconds || 300,
                     recordGpsInImages: project.record_gps_in_images || false,
-                    gpsLocation,
+                    gpsLocation: startLocation,
                     flash: project,
                     // The same value the screen shows the operator (#316)
                     mdSensitivity: mdSensitivityLevel(sensitivityLabel),
@@ -938,7 +1006,7 @@ export const useStartDeployment = ({
             }
             isStartDeploymentInProgress.current = false
         }
-    }, [formState.cameraHeight, formState.notes, bleDevice, bleSession, project, user, deviceId, startConfigure, progress, monitoring, batteryLevel, device?.deviceEui, gpsLocation, locationName, sdCardStatus?.free, sdCardStatus?.total, aiProcessorFailed, initPayload?.deviceFirmwareVersion, initPayload?.himaxFirmwareVersion, initErrors.deviceHealth, deploymentPhotoPaths, sensitivityLabel])
+    }, [formState.cameraHeight, formState.notes, bleDevice, bleSession, project, user, deviceId, startConfigure, progress, monitoring, batteryLevel, device?.deviceEui, gpsLocation, locationName, sdCardStatus?.free, sdCardStatus?.total, aiProcessorFailed, initPayload?.deviceFirmwareVersion, initPayload?.himaxFirmwareVersion, initErrors.deviceHealth, deploymentPhotoPaths, sensitivityLabel, locationOrStartWithout])
 
     const handleFinishDismiss = useCallback(() => {
         progress.setIsFinishing(false)

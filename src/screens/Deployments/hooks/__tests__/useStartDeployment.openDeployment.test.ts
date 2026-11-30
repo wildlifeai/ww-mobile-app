@@ -26,6 +26,8 @@ const mockExecute = jest.fn(async (command: string): Promise<any> => {
 })
 const mockSession = { execute: mockExecute }
 const mockGetLocation = jest.fn()
+// A fix at the press, so no "No location" (useStartDeployment.noLocation.test.ts)
+const mockFix = { latitude: -45.5, longitude: 167.75, altitude: 320, accuracy: 5, timestamp: 0 }
 const mockMonitoring = { isMonitoring: false, setIsMonitoring: jest.fn() }
 const mockConfigure = jest.fn()
 
@@ -80,7 +82,7 @@ jest.mock('../../../../ble/workflows/deploymentPipeline', () => ({
 jest.mock('../../../../providers/BleEngineProvider', () => ({ useBleActions: jest.fn() }))
 jest.mock('../../../../hooks/useDeploymentConfiguration', () => ({ useDeploymentConfiguration: () => ({ configure: mockConfigure }), deploymentPingMinutes: () => null }))
 jest.mock('../../../../hooks/useBle', () => ({ useBle: () => ({ disconnectDevice: jest.fn() }) }))
-jest.mock('../../../../hooks/useGPSLocation', () => ({ useGPSLocation: () => ({ getLocation: mockGetLocation, location: null }) }))
+jest.mock('../../../../hooks/useGPSLocation', () => ({ useGPSLocation: () => ({ getLocation: mockGetLocation, location: mockFix }) }))
 jest.mock('../../../../hooks/useDeviceSettings', () => ({
 	useDeviceSettings: () => ({ quiesceDevice: jest.fn() }),
 	OP_PARAMETER: { MODEL_PROJECT: 14, MODEL_VERSION: 15, AE_CHECK_INTERVAL: 24, AE_FLASH_STATE: 25, SLOT_SWITCH: 26, FLASH_MODE: 34 },
