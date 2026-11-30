@@ -23,6 +23,7 @@ import {
 import { sleep } from '../../../utils/helpers'
 import { selfTestCache } from '../../../ble/protocol/selfTestCache'
 import { parseSelfTestBits, SelfTestBit, SD_CARD_POWER_CYCLE_HINT, HM0360_POWER_CYCLE_HINT, NIGHT_SENSOR_WARNING } from '../../../utils/deviceSelfTest'
+import { useSelfTestAck } from '../../../hooks/useSelfTestAck'
 import { useBleActions } from '../../../providers/BleEngineProvider'
 import { deploymentPingMinutes, useDeploymentConfiguration } from '../../../hooks/useDeploymentConfiguration'
 import { resolveLorawanPingMinutes } from '../../../utils/projectLorawanPing'
@@ -452,6 +453,15 @@ export const useStartDeployment = ({
             return { ...prev, deviceHealth: warning ? [...others, warning] : others }
         })
     }, [])
+
+    // The self-test the pre-deployment checks found, on screen in the warnings.
+    // Once shown, bit 12 is acknowledged in the background so the camera stops
+    // reporting it on every connection. Its warning stays for this visit (#589).
+    useSelfTestAck({
+        session: bleSession,
+        bits: initPayload?.selfTestBits ?? null,
+        bleVersion: initPayload?.deviceFirmwareVersion,
+    })
 
     // Test whether the LoRaWAN network hears the camera, once per connection,
     // with the same test as the LoRaWAN Signal row (#348, #552). A failure

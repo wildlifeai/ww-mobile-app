@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
 import { createBleSession } from '../../../ble/session/createBleSession'
+import { useBleSession } from '../../../hooks/useBleSession'
 import { useCameraSwitch } from '../../../hooks/useCameraSwitch'
+import { useSelfTestAck } from '../../../hooks/useSelfTestAck'
 import {
-    CHECK_STEPS, CheckPhoto, CheckStepId, CheckStepState, overallVerdict, runDeviceCheck,
+    CHECK_STEPS, CheckPhoto, CheckStepId, CheckStepState, DeviceCheckReport, overallVerdict, runDeviceCheck,
 } from '../../../ble/workflows/deviceCheck'
 import { LensVerdict } from '../../../utils/deviceCheck/lensSweep'
 import { CheckReference, loadReference, saveReference } from '../../../utils/deviceCheck/reference'
@@ -28,7 +30,8 @@ const pendingSteps = (): Steps =>
 /**
  * Screen state for the Device Check. The check itself is `runDeviceCheck`;
  * this hook gives it a session, the camera switch, and a way to ask the
- * operator, and keeps what it reports for the screen.
+ * operator, keeps what it reports for the screen, and acknowledges self-test
+ * bit 12 in the background once the results have shown it (#589).
  *
  * Leaving the screen stops the check at its next step and answers any open
  * question with No. The check still puts the device back on its way out.
@@ -44,6 +47,7 @@ export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefi
     const [lens, setLens] = useState<{ verdict: LensVerdict; movesFreely: boolean } | null>(null)
     const [reference, setReference] = useState<CheckReference | null>(null)
     const [cameraStage, setCameraStage] = useState('')
+    const [report, setReport] = useState<DeviceCheckReport | null>(null)
 
     const mountedRef = useRef(true)
     const cancelledRef = useRef(false)
@@ -84,10 +88,11 @@ export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefi
         setPhotos({})
         setLens(null)
         setNotice(null)
+        setReport(null)
         setFinished(false)
         setRunning(true)
         try {
-            await runDeviceCheck({
+            const result = await runDeviceCheck({
                 session: createBleSession(device),
                 deviceId: device.id,
                 referencePeak: reference?.lensPeak ?? null,
@@ -120,6 +125,7 @@ export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefi
                 onLens: ifMounted((verdict: LensVerdict, movesFreely: boolean) => setLens({ verdict, movesFreely })),
                 cancelled: () => cancelledRef.current,
             })
+            if (mountedRef.current) setReport(result)
         } catch (e) {
             logError('[DeviceCheck] the check stopped:', e)
         } finally {
@@ -133,6 +139,16 @@ export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefi
             }
         }
     }, [device, running, reference])
+
+    // The results are on screen once the check is over: a bit 12 in the first
+    // step's self-test is acknowledged then, in the background, so the camera
+    // stops reporting it. The step and the verdict stay as shown (#589).
+    const ackSession = useBleSession(device)
+    useSelfTestAck({
+        session: ackSession,
+        bits: finished ? report?.selfTestBits ?? null : null,
+        bleVersion: report?.bleVersion,
+    })
 
     const answer = useCallback((yes: boolean) => answerRef.current?.(yes), [])
 

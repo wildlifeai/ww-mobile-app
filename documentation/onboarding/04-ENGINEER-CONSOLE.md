@@ -54,6 +54,7 @@ Direct commands handled by the BLE chip, no `AI` prefix.
 | `battery` | `Battery = 3305mV 100%` | Battery voltage and percentage |
 | `temp` | `Temperature: 23.25C` | The BLE chip's own die temperature, not the air |
 | `selftest` | `Error bits = 0x0000` | Hardware self-test bitmask |
+| `selftest ack <bits>` | `Error bits = 0x0000` | BLE 0.30.64 on: clears the self-test bits the BLE processor keeps until reported (bit 12) that `<bits>`, 4 hex digits, names, and replies with the value after the clear. Older firmware answers `Unrecognised`. Typed only; the app sends it itself once a screen has shown bit 12 (#589) |
 | `get heartbeat` | `heartbeat is 12h` | The nRF's LoRaWAN heartbeat interval. The app also sends it as its BLE keep-alive, because the nRF answers it without waking the Himax. Setting it is *typed only*: `heartbeat 1h` |
 
 #### Clock

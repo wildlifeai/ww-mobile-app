@@ -197,7 +197,7 @@ const run = async (device: ReturnType<typeof fakeDevice>, overrides: Partial<Dev
     const ask = jest.fn(async () => true)
     const waitForTap = jest.fn(async () => true)
     const notify = jest.fn()
-    await runDeviceCheck({
+    const report = await runDeviceCheck({
         session: device.session,
         deviceId: DEVICE,
         referencePeak: null,
@@ -213,7 +213,7 @@ const run = async (device: ReturnType<typeof fakeDevice>, overrides: Partial<Dev
         pause: async () => undefined,
         ...overrides,
     })
-    return { steps, photos, ask, waitForTap, notify }
+    return { steps, photos, ask, waitForTap, notify, report }
 }
 
 /** The parameters the check changes on the way, which must end on their factory defaults. */
@@ -550,6 +550,19 @@ describe('runDeviceCheck', () => {
         const { steps } = await run(device)
 
         expect(steps.cameras?.summary).toMatch(/the HM0360 sensor did not answer/)
+    })
+
+    // #589: the screen acknowledges bit 12 once the results show it, so the
+    // check hands it the reading and the BLE version, and sends no ack itself.
+    it('warns on bit 12 and hands the reading and the BLE version to the screen', async () => {
+        const device = fakeDevice()
+        mockBoots.bits = [0x1000]
+        const { steps, report } = await run(device)
+
+        expect(steps.cameras?.status).toBe('warn')
+        expect(steps.cameras?.summary).toBe('0x1000: 📄 Settings file damaged.')
+        expect(report).toEqual({ selfTestBits: 0x1000, bleVersion: '0.30.50' })
+        expect(device.sent.some(c => c.startsWith('selftest ack'))).toBe(false)
     })
 
     it('brings a long sleep timer down for the check and leaves it on the default', async () => {

@@ -238,6 +238,7 @@ hooks/
 ├── useEngineerConnect.ts      # Console connection management
 ├── useScanLoop.ts             # Shared 3s burst scan loop + cache flush
 ├── useDeviceSelfTest.ts       # Device health from the self-test cache (Capture Picture banner)
+├── useSelfTestAck.ts          # `selftest ack` once per shown reading with bit 12 (Start Monitoring, Device Check; #589)
 ├── useDeploymentConfiguration.ts # Capture method and capture flash → OP mapping
 ├── useDeploymentProgress.ts   # Deployment progress tracking
 ├── useDevicePreDeploymentChecks.ts # Battery/firmware/SD validation
@@ -305,6 +306,7 @@ ble/
     ├── checkSdCard.ts          # SD card health validation
     ├── deviceCheck.ts          # The ship check's steps (rules in utils/deviceCheck/)
     ├── downloadPhoto.ts        # One photo off the SD card, outside a screen
+    ├── selfTestAck.ts          # `selftest ack <bits>`: clears the self-test bits BLE 0.30.64 keeps until reported (#589)
     └── lorawanPing.ts          # LoRaWAN test: does the network hear the camera (join, acknowledgement, signal), its words and warnings; the first and final check-ins
 ```
 

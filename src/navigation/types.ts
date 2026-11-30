@@ -7,6 +7,8 @@ export interface InitPayload {
     himaxFirmwareVersion: string | null
     aiProcessorFailed: boolean
     initErrors: { selftest?: string; setUtc?: string; deviceHealth?: string[] }
+    /** The post-wake self-test the warnings were read from, for Start Monitoring's `selftest ack` (#589) */
+    selfTestBits?: number | null
 }
 
 export interface RootStackParamList extends ParamListBase {
