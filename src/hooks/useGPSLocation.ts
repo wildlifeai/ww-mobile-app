@@ -22,15 +22,26 @@ const TEST_COORDS = {
     accuracy: 5
 }
 
+export interface GetLocationOptions {
+    /**
+     * Whether a failure shows this hook's own alert, "Permission Denied" or
+     * "Location Error". A function is asked when the request fails. False
+     * leaves the failure to the caller, so Start Monitoring's "No location"
+     * does not get a second alert stacked on it.
+     */
+    showAlert?: boolean | (() => boolean)
+}
+
 export const useGPSLocation = () => {
     const dispatch = useAppDispatch()
     const [isGettingLocation, setIsGettingLocation] = useState(false)
     const [location, setLocalLocation] = useState<GPSLocation | null>(null)
     const locationSubscription = useRef<Location.LocationSubscription | null>(null)
 
-    const getLocation = useCallback(async (): Promise<GPSLocation | null> => {
+    const getLocation = useCallback(async ({ showAlert = true }: GetLocationOptions = {}): Promise<GPSLocation | null> => {
         log('[GPS] Starting location request...')
         setIsGettingLocation(true)
+        const alertOnFailure = () => (typeof showAlert === 'function' ? showAlert() : showAlert)
 
         // TEST MODE: Return hardcoded coordinates
         if (TEST_MODE) {
@@ -59,10 +70,12 @@ export const useGPSLocation = () => {
 
             if (status !== 'granted') {
                 log('[GPS] Permission denied by user')
-                Alert.alert(
-                    'Permission Denied',
-                    'Location permission is required to set GPS coordinates on the device.'
-                )
+                if (alertOnFailure()) {
+                    Alert.alert(
+                        'Permission Denied',
+                        'Location permission is required to set GPS coordinates on the device.'
+                    )
+                }
                 setIsGettingLocation(false)
                 return null
             }
@@ -130,10 +143,12 @@ export const useGPSLocation = () => {
             return locationData
         } catch (error) {
             logError('[GPS] Failed to get location:', error)
-            Alert.alert(
-                'Location Error',
-                'Failed to get current location. Please ensure location services are enabled.'
-            )
+            if (alertOnFailure()) {
+                Alert.alert(
+                    'Location Error',
+                    'Failed to get current location. Please ensure location services are enabled.'
+                )
+            }
             return null
         } finally {
             setIsGettingLocation(false)
