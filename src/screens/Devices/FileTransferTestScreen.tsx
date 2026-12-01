@@ -13,10 +13,7 @@ import { crc16ccitt } from '../../ble/protocol/fileTransfer/crc16ccitt'
 import { buildFileLoopbackPacket } from '../../ble/protocol/fileTransfer/fileTransferPackets'
 import { writeBinaryToDevice } from '../../ble/transport'
 import { bleEventBus, BleEvent } from '../../ble/protocol/eventBus'
-import {
-    FileTransferProgress,
-    getErrorMessage,
-} from '../../ble/protocol/fileTransfer/fileTransferTypes'
+import { FileTransferProgress } from '../../ble/protocol/fileTransfer/fileTransferTypes'
 
 // ─── Test file generators ────────────────────────────────────────────
 
@@ -245,7 +242,9 @@ export const FileTransferTestScreen = () => {
             if (unmountedRef.current) return
 
             const errorCode = err.errorCode
-            const friendlyMsg = errorCode ? getErrorMessage(errorCode) : err.message
+            // The pipeline's words, not the code's: an `ftx err 6` reads
+            // differently with and without a missing card (#602)
+            const friendlyMsg = err.message || String(err)
             const ts = new Date().toLocaleTimeString()
             
             logError('[FileTransferTest]', err)
