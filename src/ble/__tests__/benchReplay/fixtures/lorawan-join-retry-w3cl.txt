@@ -1,0 +1,20 @@
+# Bench replay fixture, from scripts/bench-log-to-replay.js
+# Source: 2026-11-27_app-on-seeed-56870445/nrf.log, 22:08:22.100 to 22:08:58.200
+# What: the LoRaWAN Signal test on connect (ww-mobile-app #560). The one-off join's first
+# attempt fails, the camera tries again by itself and joins; its first packet after the
+# join is not acknowledged, and the retry is. WILD-W3CL on USB, gateway on the bench,
+# BLE 0.30.63, AI Seeed dev 56870445, debug app on dev 5e8e4e25.
+#
+# Seconds from the first step; ">" the app writes, "<" the camera sends.
+   0.000 > ping
+   0.000 < LoRaWAN is off. Use 'AI setop 32 <minutes>' or 'join'
+   0.123 > join
+   0.185 < OK (one-off join, LoRaWAN is off)
+   6.808 < Failed to join.
+  11.600 < Retrying transmission now.
+  13.959 < Sleep
+  17.610 < Joined.
+  25.053 < Uplink message NOT acknowledged.
+  29.986 < Retrying transmission now.
+  36.011 < Uplink message acknowledged.
+  36.011 < Downlink message. RSSI=-68dBm SNR=7dB. Rx 0 bytes.

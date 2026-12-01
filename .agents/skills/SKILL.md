@@ -18,7 +18,7 @@ rather than all of them.
 | An op parameter index, a command string, the file-transfer format, the schema, a self-test bit | [references/cross-repo-contracts.md](references/cross-repo-contracts.md) |
 | A flow that fails in a way that looks like an app bug | [references/traps.md](references/traps.md) |
 | Sync, the outbox, WatermelonDB, the schema version | [references/data-and-sync.md](references/data-and-sync.md) |
-| Anything in `scripts/` | [references/tooling.md](references/tooling.md) |
+| Anything in `scripts/`, or a Jest test | [references/tooling.md](references/tooling.md) |
 | Documentation, a development report, or your own commit hygiene | [references/documentation.md](references/documentation.md) |
 | The developer settings screen, Dev Build Info, or the first-run tutorial | [Developer-Settings.md](../../documentation/resources/Developer-Settings.md) |
 

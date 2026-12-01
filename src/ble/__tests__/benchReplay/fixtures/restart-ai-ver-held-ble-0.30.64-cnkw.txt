@@ -1,0 +1,22 @@
+# Bench replay fixture, from scripts/bench-log-to-replay.js
+# Source: 2026-11-29_test5b-update-software-transfer/phone_utf8.log, 22:01:44.180 to 22:01:49.390
+# What: the same restart and read on BLE 0.30.64 (ww-hardware PR #92 branch, 39b8d1a), test
+# 5b. The nRF holds the `AI ver` that arrives in SETUTC and sends it on at IDLE, so it is
+# answered first time, after the wake's own self-test line. WILD-CNKW, debug app on dev
+# e24c3a3e.
+#
+# Seconds from the first step; ">" the app writes, "<" the camera sends.
+   0.000 > AI reset
+   0.183 < Wake
+   0.319 < Error bits = 0x8000
+   0.366 < Error bits = 0x0000
+   0.561 < Forcing reset soon.
+   0.599 > AI dpd
+   0.997 < Forcing DPD by clearing inactivity period
+   1.359 < Sleep
+   4.429 < Wake
+   4.496 > AI ver
+   4.505 < Error bits = 0x0000
+   4.691 < WW500_C02 01:36:23 Nov 28 2026
+   4.737 > AI slots
+   5.198 < Active slot 1 running 'RP3 (day/colour)'. Slot A: 'HM0360 (night/IR)', Slot B: 'RP3 (day/colour)'. Auto-switch: off

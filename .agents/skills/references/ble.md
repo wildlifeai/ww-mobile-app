@@ -255,4 +255,5 @@ day are in [traps.md](traps.md).
 - **A three-way bench log is three different viewpoints, not one.** The Himax and nRF console
   legs show what those processors did; only the `app` leg shows what reached the phone. Reading
   a firmware console line and assuming the app got it is how a parser for that Sleep broadcast
-  almost got built. Confirm against the `app` leg before designing on it.
+  almost got built. Confirm against the `app` leg before designing on it. To keep a bench
+  finding fixed, replay its excerpt in Jest, as [tooling.md](tooling.md) describes.
