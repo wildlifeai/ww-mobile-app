@@ -95,6 +95,13 @@ shell boundary, and none of them reproduced in a Linux container.
   the 15 s test limit instead. Advance them (`await jest.advanceTimersByTimeAsync(ms)`), as
   `lorawanPing.test.ts` does; a small advance that returns the result also proves the code acted
   on a message rather than a give-up (#552, 27 November 2026).
+- **A real WatermelonDB under fake timers hangs on two writes at once.** The in-memory LokiJS
+  database (`storedDates.test.ts`, `OutboxService.test.ts`) runs one writer at a time and starts
+  the next on a `setTimeout(0)`, which the fake timers hold back, and one set during a tick lands
+  1 ms later. Await writes one by one, or advance the timers 1 ms at a time until the promise
+  settles, as `settle` in `ReferenceDataService.sync.test.ts` does for the six-table pull. And
+  `jest.setup.js` answers every `randomUUID` with `test-uuid`, so mock `utils/uuid` in a test
+  that tells two generated ids apart, such as two outbox operations (1 December 2026).
 - **Since RNTL 14 (#543), `render`, `renderHook`, `fireEvent`, `act`, `rerender` and `unmount`
   return promises.** Await every one, in a helper too (`renderWithProviders` in
   `tests/setup/utils/testUtils.tsx` is async), or the assertions after it read the tree before
