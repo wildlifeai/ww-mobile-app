@@ -100,8 +100,8 @@ describe("useDeepLinking Hook", () => {
 		})
 	})
 
-	test("should initialize deep linking listener", () => {
-		renderHook(() => useDeepLinking())
+	test("should initialize deep linking listener", async () => {
+		await renderHook(() => useDeepLinking())
 
 		expect(mockLinking.addEventListener).toHaveBeenCalledWith(
 			"url",
@@ -112,7 +112,7 @@ describe("useDeepLinking Hook", () => {
 	test("should handle initial URL on mount", async () => {
 		mockLinking.getInitialURL.mockResolvedValue(mockDeepLinks.passwordReset)
 
-		renderHook(() => useDeepLinking())
+		await renderHook(() => useDeepLinking())
 
 		await waitFor(() => {
 			expect(mockLinking.getInitialURL).toHaveBeenCalledTimes(1)
@@ -120,7 +120,7 @@ describe("useDeepLinking Hook", () => {
 	})
 
 	test("should navigate to ForgotPassword screen for password reset deep link", async () => {
-		renderHook(() => useDeepLinking())
+		await renderHook(() => useDeepLinking())
 
 		// Ensure handler was captured
 		expect(capturedURLHandler).toBeDefined()
@@ -139,7 +139,7 @@ describe("useDeepLinking Hook", () => {
 	})
 
 	test("should not navigate for password reset with invalid token", async () => {
-		renderHook(() => useDeepLinking())
+		await renderHook(() => useDeepLinking())
 
 		// Ensure handler was captured
 		expect(capturedURLHandler).toBeDefined()
@@ -155,7 +155,7 @@ describe("useDeepLinking Hook", () => {
 	})
 
 	test("should navigate to Login screen for email confirmation deep link", async () => {
-		renderHook(() => useDeepLinking())
+		await renderHook(() => useDeepLinking())
 
 		// Ensure handler was captured
 		expect(capturedURLHandler).toBeDefined()
@@ -173,7 +173,7 @@ describe("useDeepLinking Hook", () => {
 	})
 
 	test("should not navigate for email confirmation with invalid token", async () => {
-		renderHook(() => useDeepLinking())
+		await renderHook(() => useDeepLinking())
 
 		// Ensure handler was captured
 		expect(capturedURLHandler).toBeDefined()
@@ -200,7 +200,7 @@ describe("useDeepLinking Hook", () => {
 			},
 		})
 
-		renderHook(() => useDeepLinking())
+		await renderHook(() => useDeepLinking())
 
 		// Ensure handler was captured
 		expect(capturedURLHandler).toBeDefined()
@@ -218,7 +218,7 @@ describe("useDeepLinking Hook", () => {
 	})
 
 	test("should not navigate for unrecognized deep links", async () => {
-		renderHook(() => useDeepLinking())
+		await renderHook(() => useDeepLinking())
 
 		// Ensure handler was captured
 		expect(capturedURLHandler).toBeDefined()
@@ -233,14 +233,14 @@ describe("useDeepLinking Hook", () => {
 		})
 	})
 
-	test("should clean up event listener on unmount", () => {
+	test("should clean up event listener on unmount", async () => {
 		const mockRemove = jest.fn()
 
 		mockLinking.addEventListener.mockReturnValue({ remove: mockRemove } as any)
 
-		const { unmount } = renderHook(() => useDeepLinking())
+		const { unmount } = await renderHook(() => useDeepLinking())
 
-		unmount()
+		await unmount()
 
 		expect(mockRemove).toHaveBeenCalledTimes(1)
 	})
@@ -248,7 +248,7 @@ describe("useDeepLinking Hook", () => {
 	test("should handle initial URL with password reset", async () => {
 		mockLinking.getInitialURL.mockResolvedValue(mockDeepLinks.passwordReset)
 
-		renderHook(() => useDeepLinking())
+		await renderHook(() => useDeepLinking())
 
 		await waitFor(() => {
 			expect(mockNavigation.navigate).toHaveBeenCalledWith("ForgotPassword", {
@@ -261,7 +261,7 @@ describe("useDeepLinking Hook", () => {
 	test("should handle initial URL with email confirmation", async () => {
 		mockLinking.getInitialURL.mockResolvedValue(mockDeepLinks.emailConfirmation)
 
-		renderHook(() => useDeepLinking())
+		await renderHook(() => useDeepLinking())
 
 		await waitFor(() => {
 			expect(mockNavigation.navigate).toHaveBeenCalledWith("Login", {
@@ -279,7 +279,7 @@ describe("useDeepLinking Hook", () => {
 			queryParams: {},
 		})
 
-		renderHook(() => useDeepLinking())
+		await renderHook(() => useDeepLinking())
 
 		// Ensure handler was captured
 		expect(capturedURLHandler).toBeDefined()
@@ -297,7 +297,7 @@ describe("useDeepLinking Hook", () => {
 	})
 
 	test("should handle multiple simultaneous deep links", async () => {
-		renderHook(() => useDeepLinking())
+		await renderHook(() => useDeepLinking())
 
 		// Ensure handler was captured
 		expect(capturedURLHandler).toBeDefined()

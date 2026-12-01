@@ -89,7 +89,7 @@ const settle = async () => {
 }
 
 const mount = async () => {
-	const hook = renderHook(() => useDevDeployment({ deviceId: 'ble-1', bleDeviceId: 'ble-1', navigation: {} }))
+	const hook = await renderHook(() => useDevDeployment({ deviceId: 'ble-1', bleDeviceId: 'ble-1', navigation: {} }))
 	await settle()
 	expect(hook.result.current.project?.id).toBe('project-1')
 	expect(hook.result.current.cameraChoice).toBe('RP3')

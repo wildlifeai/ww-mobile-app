@@ -29,7 +29,7 @@ const mockDevice = (bits: string, faultLine = 'fault none') => {
 
 /** Runs the initialisation through its 300 ms settle delay. */
 const initialize = async () => {
-    const pending = renderHook(() => useBleInitialization()).result.current.initialize(device)
+    const pending = (await renderHook(() => useBleInitialization())).result.current.initialize(device)
     await jest.advanceTimersByTimeAsync(400)
     return pending
 }

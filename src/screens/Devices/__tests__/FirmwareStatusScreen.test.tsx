@@ -52,8 +52,8 @@ jest.mock("react-native-paper", () => {
  * #374 is about.
  */
 describe("FirmwareStatusScreen with one camera's build in the catalogue", () => {
-	it("names the camera whose firmware is missing", () => {
-		render(<FirmwareStatusScreen />)
+	it("names the camera whose firmware is missing", async () => {
+		await render(<FirmwareStatusScreen />)
 
 		expect(screen.getByText("9 Oct build. The colour camera's new firmware is not available yet")).toBeTruthy()
 		expect(screen.queryByText(/Up to date: 9 Oct|update available/)).toBeNull()
@@ -75,22 +75,22 @@ describe("FirmwareStatusScreen with both processors up to date", () => {
 		mockNavigate.mockClear()
 	})
 
-	it("offers Reinstall, not Update, on each card", () => {
+	it("offers Reinstall, not Update, on each card", async () => {
 		mockHimax.current = { currentVersion: "WW500_C02 10:56:08 Oct  9 2026", missingVariant: null }
-		render(<FirmwareStatusScreen />)
+		await render(<FirmwareStatusScreen />)
 
 		expect(screen.getByText("Up to date: 0.30.57")).toBeTruthy()
 		expect(screen.getByText("Up to date: 9 Oct build")).toBeTruthy()
 		expect(screen.queryByText("Update")).toBeNull()
 		expect(screen.getAllByText("Reinstall")).toHaveLength(2)
 
-		fireEvent.press(screen.getAllByText("Reinstall")[1])
+		await fireEvent.press(screen.getAllByText("Reinstall")[1])
 		expect(mockNavigate).toHaveBeenCalledWith("FirmwareUpdateScreen", expect.objectContaining({ target: "himax" }))
 	})
 
-	it("keeps Update when the version is unknown", () => {
+	it("keeps Update when the version is unknown", async () => {
 		mockHimax.current = { currentVersion: "Unknown", missingVariant: null }
-		render(<FirmwareStatusScreen />)
+		await render(<FirmwareStatusScreen />)
 
 		expect(screen.getByText("Version unknown")).toBeTruthy()
 		expect(screen.getAllByText("Update")).toHaveLength(1)
@@ -106,9 +106,9 @@ describe("FirmwareStatusScreen with an AI update that stopped part way", () => {
 		mockHimax.current = {}
 	})
 
-	it("says the update is not finished and offers to finish it", () => {
+	it("says the update is not finished and offers to finish it", async () => {
 		mockHimax.current = { isOutdated: true, missingVariant: null, unfinished: { endVariant: "HM0360", done: 1, total: 2 } }
-		render(<FirmwareStatusScreen />)
+		await render(<FirmwareStatusScreen />)
 
 		expect(screen.getByText("Update not finished: 1 of 2 images installed")).toBeTruthy()
 		expect(screen.getByText("Finish update")).toBeTruthy()
@@ -130,36 +130,36 @@ describe("FirmwareStatusScreen with both processors behind", () => {
 		mockNavigate.mockClear()
 	})
 
-	it("offers no Bluetooth update while the AI update waits", () => {
+	it("offers no Bluetooth update while the AI update waits", async () => {
 		mockHimax.current = { isOutdated: true, missingVariant: null }
 		mockBle.current = { latestVersion: "0.30.61", isOutdated: true }
-		render(<FirmwareStatusScreen />)
+		await render(<FirmwareStatusScreen />)
 
 		expect(screen.getByText("Update the AI processor first")).toBeTruthy()
 		expect(screen.getAllByText("Update")).toHaveLength(1)
-		fireEvent.press(screen.getByText("Update"))
+		await fireEvent.press(screen.getByText("Update"))
 		expect(mockNavigate).toHaveBeenCalledWith("FirmwareUpdateScreen", expect.objectContaining({ target: "himax" }))
 	})
 
-	it("offers the Bluetooth update once the AI update is half done", () => {
+	it("offers the Bluetooth update once the AI update is half done", async () => {
 		mockHimax.current = { isOutdated: true, missingVariant: null, unfinished: { endVariant: "HM0360", done: 1, total: 2 } }
 		mockBle.current = { latestVersion: "0.30.61", isOutdated: true }
-		render(<FirmwareStatusScreen />)
+		await render(<FirmwareStatusScreen />)
 
 		expect(screen.queryByText("Update the AI processor first")).toBeNull()
-		fireEvent.press(screen.getByText("Update"))
+		await fireEvent.press(screen.getByText("Update"))
 		expect(mockNavigate).toHaveBeenCalledWith("FirmwareUpdateScreen", expect.objectContaining({ target: "ble" }))
 		expect(screen.getByText("Finish update")).toBeTruthy()
 	})
 
-	it("offers the Bluetooth update on its own when the AI processor is up to date", () => {
+	it("offers the Bluetooth update on its own when the AI processor is up to date", async () => {
 		mockHimax.current = { currentVersion: "WW500_C02 10:56:08 Oct  9 2026", missingVariant: null }
 		mockBle.current = { latestVersion: "0.30.61", isOutdated: true }
-		render(<FirmwareStatusScreen />)
+		await render(<FirmwareStatusScreen />)
 
 		expect(screen.queryByText("Update the AI processor first")).toBeNull()
 		// The Bluetooth card comes first
-		fireEvent.press(screen.getAllByText("Update")[0])
+		await fireEvent.press(screen.getAllByText("Update")[0])
 		expect(mockNavigate).toHaveBeenCalledWith("FirmwareUpdateScreen", expect.objectContaining({ target: "ble" }))
 	})
 })

@@ -49,7 +49,7 @@ const throughBytesIn = (): CaptureStepsState => {
 }
 
 /** The screen with the run in `state`; nothing in flight unless `isCapturing`. */
-const view = (state: CaptureStepsState, { isCapturing = false, captureStage = '' } = {}) => {
+const view = async (state: CaptureStepsState, { isCapturing = false, captureStage = '' } = {}) => {
     ;(useCapturePicture as jest.Mock).mockReturnValue({
         cameraParams: { flashLed: 0, ledBrightness: 5 },
         updateCameraParam: jest.fn(),
@@ -60,7 +60,7 @@ const view = (state: CaptureStepsState, { isCapturing = false, captureStage = ''
         capturePreview: { isCapturing, captureStage },
         captureSteps: { state, now: T0 + 3600 },
     })
-    render(<CapturePictureSection device={device} />)
+    await render(<CapturePictureSection device={device} />)
 }
 
 /**
@@ -69,33 +69,33 @@ const view = (state: CaptureStepsState, { isCapturing = false, captureStage = ''
  * It used to vanish the moment the picture landed, taking all of that with it.
  */
 describe('CapturePictureSection step list', () => {
-    it('shows nothing before the first capture', () => {
-        view(idleState())
+    it('shows nothing before the first capture', async () => {
+        await view(idleState())
         expect(screen.getByText('Capture Image')).toBeTruthy()
         expect(screen.queryByText('Taking the picture')).toBeNull()
     })
 
-    it('stays up after the picture lands, with the file, the verdict and the transfer', () => {
-        view(imageSaved(throughBytesIn(), T0 + 3600))
+    it('stays up after the picture lands, with the file, the verdict and the transfer', async () => {
+        await view(imageSaved(throughBytesIn(), T0 + 3600))
         expect(screen.getByText('59200A50.JPG')).toBeTruthy()
         expect(screen.getByText('Bright, no flash')).toBeTruthy()
         expect(screen.getByText('18.9 KB in 2.0 s')).toBeTruthy()
     })
 
-    it('stays up after a failure, with the reason on the step that failed', () => {
-        view(failed(settingsApplied(begin(), true), 'TIMEOUT'))
+    it('stays up after a failure, with the reason on the step that failed', async () => {
+        await view(failed(settingsApplied(begin(), true), 'TIMEOUT'))
         expect(screen.getByText('TIMEOUT')).toBeTruthy()
     })
 
-    it('shows why a transfer failed instead of a countdown that stopped', () => {
+    it('shows why a transfer failed instead of a countdown that stopped', async () => {
         const s = failed(transferProgress(throughBytesIn(), 0.4, T0 + 2200), 'Image transfer incomplete, only 40% received')
-        view(s)
+        await view(s)
         expect(screen.getByText('Image transfer incomplete, only 40% received')).toBeTruthy()
         expect(screen.queryByText(/left$/)).toBeNull()
     })
 
-    it('has no stage line under the steps while a capture runs', () => {
-        view(settingsApplied(begin(), false), { isCapturing: true, captureStage: 'Waiting for device…' })
+    it('has no stage line under the steps while a capture runs', async () => {
+        await view(settingsApplied(begin(), false), { isCapturing: true, captureStage: 'Waiting for device…' })
         expect(screen.getByText('Waiting for the camera to sleep, then waking it')).toBeTruthy()
         expect(screen.queryByText('Waiting for device…')).toBeNull()
     })

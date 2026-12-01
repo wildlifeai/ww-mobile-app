@@ -91,7 +91,7 @@ const settle = async () => {
 }
 
 const mountAndStart = async () => {
-	const hook = renderHook(() => useDevDeployment({ deviceId: 'ble-1', bleDeviceId: 'ble-1', navigation: {} }))
+	const hook = await renderHook(() => useDevDeployment({ deviceId: 'ble-1', bleDeviceId: 'ble-1', navigation: {} }))
 	await settle()
 	expect(hook.result.current.project?.id).toBe('project-1')
 	mockExecute.mockClear()

@@ -53,7 +53,7 @@ const line = (text: string) =>
     bleEventBus.emitEvent({ type: 'TEXT_LINE', line: text, ts: Date.now(), deviceId: DEVICE.id })
 
 const run = async () => {
-    const { result } = renderHook(() => useDevicePreDeploymentChecks())
+    const { result } = await renderHook(() => useDevicePreDeploymentChecks())
     return result.current.runChecks(DEVICE, () => {})
 }
 

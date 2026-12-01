@@ -34,7 +34,7 @@ interface Props {
 const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve() })
 
 const mount = async (initial: Props) => {
-    const hook = renderHook((props: Props) => useSelfTestAck({ ...props, bleVersion: props.bleVersion ?? '00.30.64' }), {
+    const hook = await renderHook((props: Props) => useSelfTestAck({ ...props, bleVersion: props.bleVersion ?? '00.30.64' }), {
         initialProps: initial,
     })
     await flush()
@@ -56,11 +56,11 @@ describe('useSelfTestAck', () => {
     it('does not send again on another render, a new session or a reconnect', async () => {
         const { rerender } = await mount({ session: makeSession(), bits: 0x1000 })
 
-        rerender({ session: makeSession(), bits: 0x1000 })
+        await rerender({ session: makeSession(), bits: 0x1000 })
         await flush()
-        rerender({ session: null, bits: 0x1000 })
+        await rerender({ session: null, bits: 0x1000 })
         await flush()
-        rerender({ session: makeSession(), bits: 0x1000 })
+        await rerender({ session: makeSession(), bits: 0x1000 })
         await flush()
 
         expect(sent).toEqual(['selftest ack 1000'])
@@ -70,7 +70,7 @@ describe('useSelfTestAck', () => {
         const { rerender } = await mount({ session: null, bits: 0x1000 })
         expect(sent).toEqual([])
 
-        rerender({ session: makeSession(), bits: 0x1000 })
+        await rerender({ session: makeSession(), bits: 0x1000 })
         await flush()
 
         expect(sent).toEqual(['selftest ack 1000'])
@@ -80,9 +80,9 @@ describe('useSelfTestAck', () => {
         const session = makeSession()
         const { rerender } = await mount({ session, bits: 0x1000 })
 
-        rerender({ session, bits: null })
+        await rerender({ session, bits: null })
         await flush()
-        rerender({ session, bits: 0x1000 })
+        await rerender({ session, bits: 0x1000 })
         await flush()
 
         expect(sent).toEqual(['selftest ack 1000', 'selftest ack 1000'])
@@ -104,7 +104,7 @@ describe('useSelfTestAck', () => {
         ackReply = 'Unrecognised'
         const { rerender } = await mount({ session: makeSession(), bits: 0x1000 })
 
-        rerender({ session: makeSession(), bits: 0x1000 })
+        await rerender({ session: makeSession(), bits: 0x1000 })
         await flush()
 
         expect(sent).toEqual(['selftest ack 1000'])

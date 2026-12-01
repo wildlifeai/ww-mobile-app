@@ -133,7 +133,7 @@ const payload = (overrides: Partial<InitPayload> = {}): InitPayload => ({
 
 const mount = async (initPayload: InitPayload) => {
 	const navigation = { addListener: jest.fn(() => jest.fn()), navigate: jest.fn(), goBack: jest.fn(), canGoBack: jest.fn(() => true) }
-	const hook = renderHook(() => useStartDeployment({
+	const hook = await renderHook(() => useStartDeployment({
 		deviceId: 'device-1', bleDeviceId: 'ble-1', projectId: 'project-1', navigation, initPayload,
 	}))
 	await settle()
@@ -164,7 +164,7 @@ describe('Start Monitoring acknowledges self-test bit 12 once shown (#589)', () 
 		expect(acks()).toEqual(['selftest ack 1000'])
 		expect(result.current.initErrors.deviceHealth).toEqual([batteryLowWarning(15), CONFIG_DAMAGED])
 
-		rerender({})
+		await rerender({})
 		await settle()
 		expect(result.current.initErrors.deviceHealth).toEqual([batteryLowWarning(15), CONFIG_DAMAGED])
 	})
@@ -173,7 +173,7 @@ describe('Start Monitoring acknowledges self-test bit 12 once shown (#589)', () 
 		mockAckReply = 'Unrecognised'
 		const { result, rerender } = await mount(payload())
 
-		rerender({})
+		await rerender({})
 		await settle()
 
 		expect(acks()).toEqual(['selftest ack 1000'])
@@ -196,13 +196,13 @@ describe('Start Monitoring acknowledges self-test bit 12 once shown (#589)', () 
 	it('sends once, not again on a re-render or after the link drops and comes back', async () => {
 		const { result, rerender } = await mount(payload())
 
-		rerender({})
+		await rerender({})
 		await settle()
 		setConnected(false)
-		rerender({})
+		await rerender({})
 		await settle()
 		setConnected(true)
-		rerender({})
+		await rerender({})
 		await settle()
 
 		expect(acks()).toEqual(['selftest ack 1000'])

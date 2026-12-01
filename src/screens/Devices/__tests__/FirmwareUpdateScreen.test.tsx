@@ -80,9 +80,9 @@ describe("FirmwareUpdateScreen", () => {
 		mockHook.current = {}
 	})
 
-	it("offers the build picker and the source choice", () => {
+	it("offers the build picker and the source choice", async () => {
 		mockParams.current = { deviceId: "dev-1", target: "himax" }
-		render(<FirmwareUpdateScreen />)
+		await render(<FirmwareUpdateScreen />)
 
 		expect(screen.getByText(/Advanced: flash a specific image/)).toBeTruthy()
 		expect(screen.queryByText(/^Update from/)).toBeNull()
@@ -91,14 +91,14 @@ describe("FirmwareUpdateScreen", () => {
 
 	// #436: the card named the build picked under Advanced, R6930K26.IMG here,
 	// while the pair update sent the night image
-	it("names the file the update is sending on the transfer card", () => {
+	it("names the file the update is sending on the transfer card", async () => {
 		mockParams.current = { deviceId: "dev-1", target: "himax" }
 		mockHook.current = {
 			isUpdating: true, phase: "transferring", pairProgress: { total: 2, done: 0 },
 			fileTransferProgress: { percentage: 40, bytesSent: 200000, totalBytes: 500000, elapsedMs: 25000, estimatedRemainingMs: 30000, phase: "transferring" },
 			passImage: { filename: "H6930K26.IMG", locationPath: "himax/hm0360.img" },
 		}
-		render(<FirmwareUpdateScreen />)
+		await render(<FirmwareUpdateScreen />)
 
 		expect(screen.getByText("Transferring to Device: H6930K26.IMG")).toBeTruthy()
 		expect(screen.queryByText(/R6930K26/)).toBeNull()
@@ -111,9 +111,9 @@ describe("FirmwareUpdateScreen", () => {
 			mockHook.current = { availableDbFirmwares: [build("fw-hm", "HM0360")] }
 		})
 
-		it("names the missing build, without suggesting a sync", () => {
+		it("names the missing build, without suggesting a sync", async () => {
 			mockParams.current = { deviceId: "dev-1", target: "himax" }
-			render(<FirmwareUpdateScreen />)
+			await render(<FirmwareUpdateScreen />)
 
 			expect(screen.getByText(/^No 🎨 Colour \(RP3\) build in the firmware catalogue, and both cameras update together\./)).toBeTruthy()
 			expect(screen.queryByText(/No firmware images available|sync the app/)).toBeNull()
@@ -144,9 +144,9 @@ describe("FirmwareUpdateScreen", () => {
 			}
 		})
 
-		it("says what finishing does", () => {
+		it("says what finishing does", async () => {
 			mockParams.current = { deviceId: "dev-1", target: "himax" }
-			render(<FirmwareUpdateScreen />)
+			await render(<FirmwareUpdateScreen />)
 
 			expect(screen.getByText(FINISH)).toBeTruthy()
 			expect(screen.getByText("Finish update")).toBeTruthy()
@@ -172,9 +172,9 @@ describe("FirmwareUpdateScreen, Bluetooth", () => {
 	it("flashes a package picked on the phone, then drops the copy", async () => {
 		const file = { uri: "file:///cache/ble_firmware_1.zip", name: "ww500_ble_0.30.62.zip" }
 		mockPick.mockResolvedValue(file)
-		render(<FirmwareUpdateScreen />)
+		await render(<FirmwareUpdateScreen />)
 
-		fireEvent.press(screen.getByText("Flash a file from this phone"))
+		await fireEvent.press(screen.getByText("Flash a file from this phone"))
 
 		await waitFor(() => expect(mockStartUpdate).toHaveBeenCalledWith({ bleFile: file }))
 		await waitFor(() => expect(mockDiscard).toHaveBeenCalledWith(file))
@@ -182,9 +182,9 @@ describe("FirmwareUpdateScreen, Bluetooth", () => {
 
 	it("does nothing when the picker is cancelled", async () => {
 		mockPick.mockResolvedValue(null)
-		render(<FirmwareUpdateScreen />)
+		await render(<FirmwareUpdateScreen />)
 
-		fireEvent.press(screen.getByText("Flash a file from this phone"))
+		await fireEvent.press(screen.getByText("Flash a file from this phone"))
 
 		await waitFor(() => expect(mockPick).toHaveBeenCalled())
 		expect(mockStartUpdate).not.toHaveBeenCalled()

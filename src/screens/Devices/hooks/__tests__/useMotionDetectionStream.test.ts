@@ -67,7 +67,7 @@ const mockSession = (op17: string, md: () => Promise<unknown>, setop17?: () => P
 }
 
 const runTest = async (level: number) => {
-    const rendered = renderHook(() => useMotionDetectionStream({ device }))
+    const rendered = await renderHook(() => useMotionDetectionStream({ device }))
     await act(async () => { await rendered.result.current.startTest(level, 1000, 5) })
     return rendered.result
 }

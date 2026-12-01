@@ -44,7 +44,7 @@ jest.mock('../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(), log
 const device = { id: 'CA:AC:79:CE:D9:70', name: 'WILD-DJZQ', connected: true } as any
 
 const run = async () => {
-    const { result } = renderHook(() => useDevicePreDeploymentChecks())
+    const { result } = await renderHook(() => useDevicePreDeploymentChecks())
     return result.current.runChecks(device, () => {})
 }
 

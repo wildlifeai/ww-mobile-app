@@ -47,7 +47,7 @@ const settle = async () => {
 }
 
 const mount = async (setupBy: string, connected = true) => {
-	const hook = renderHook(() => useEndDeployment({
+	const hook = await renderHook(() => useEndDeployment({
 		deployment: deployment(setupBy),
 		user: { id: 'user-1' },
 		storeDevice: { id: 'ble-1', connected } as any,

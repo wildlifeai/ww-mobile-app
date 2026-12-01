@@ -36,7 +36,7 @@ beforeEach(() => {
 })
 
 const ask = async (options?: Parameters<ReturnType<typeof useGPSLocation>['getLocation']>[0]) => {
-	const { result } = renderHook(() => useGPSLocation())
+	const { result } = await renderHook(() => useGPSLocation())
 	let fix: unknown
 	await act(async () => { fix = await result.current.getLocation(options) })
 	return fix
@@ -68,7 +68,7 @@ describe('getLocation and its own alerts', () => {
 		let fail!: (error: Error) => void
 		position.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
 		let quiet = false
-		const { result } = renderHook(() => useGPSLocation())
+		const { result } = await renderHook(() => useGPSLocation())
 
 		let request!: Promise<unknown>
 		await act(async () => { request = result.current.getLocation({ showAlert: () => !quiet }) })

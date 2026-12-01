@@ -14,7 +14,7 @@ const metrics = {
     insets: { top: 47, left: 0, right: 0, bottom: 34 },
 }
 
-const renderApp = () => render(
+const renderApp = async () => await render(
     <SafeAreaProvider initialMetrics={metrics}>
         <PaperProvider>
             <OfflineAwareRoot>
@@ -33,17 +33,17 @@ const renderApp = () => render(
 describe('the offline banner', () => {
     afterEach(() => netInfo.__resetNetworkState())
 
-    it('shows once, above the app, when there is no connection', () => {
+    it('shows once, above the app, when there is no connection', async () => {
         netInfo.__setNetworkState({ isConnected: false })
-        const { getAllByText, getByText } = renderApp()
+        const { getAllByText, getByText } = await renderApp()
 
         expect(getAllByText('Offline Mode')).toHaveLength(1)
         expect(getByText('screen')).toBeTruthy()
     })
 
-    it('does not show online', () => {
+    it('does not show online', async () => {
         netInfo.__setNetworkState({ isConnected: true })
-        const { queryByText } = renderApp()
+        const { queryByText } = await renderApp()
 
         expect(queryByText('Offline Mode')).toBeNull()
     })

@@ -58,7 +58,7 @@ describe('useMotionDetectionStream op8 hold', () => {
     })
 
     it('holds through keepAwake for the interval plus 2 s, and never writes op8 itself', async () => {
-        const { result } = renderHook(() => useMotionDetectionStream({ device }))
+        const { result } = await renderHook(() => useMotionDetectionStream({ device }))
 
         await act(async () => {
             result.current.startTest(undefined, 4000, 3)
@@ -71,7 +71,7 @@ describe('useMotionDetectionStream op8 hold', () => {
 
     it('releases the hold after "Captured", even when clearing op18 fails', async () => {
         failOp18Clear = true
-        const { result } = renderHook(() => useMotionDetectionStream({ device }))
+        const { result } = await renderHook(() => useMotionDetectionStream({ device }))
 
         await act(async () => {
             const started = result.current.startTest(undefined, 1000, 3)
@@ -89,7 +89,7 @@ describe('useMotionDetectionStream op8 hold', () => {
     })
 
     it('releases the hold when the operator stops the test', async () => {
-        const { result } = renderHook(() => useMotionDetectionStream({ device }))
+        const { result } = await renderHook(() => useMotionDetectionStream({ device }))
 
         await act(async () => {
             const started = result.current.startTest(undefined, 1000, 3)
@@ -107,7 +107,7 @@ describe('useMotionDetectionStream op8 hold', () => {
     })
 
     it('cleans up when the operator leaves the screen mid-test', async () => {
-        const { result, unmount } = renderHook(() => useMotionDetectionStream({ device }))
+        const { result, unmount } = await renderHook(() => useMotionDetectionStream({ device }))
 
         await act(async () => {
             const started = result.current.startTest(undefined, 1000, 3)
@@ -116,7 +116,7 @@ describe('useMotionDetectionStream op8 hold', () => {
             await started
         })
         await act(async () => {
-            unmount()
+            await unmount()
             await settle()
         })
 
@@ -127,7 +127,7 @@ describe('useMotionDetectionStream op8 hold', () => {
     // The firmware of Seeed PR #275 abandons a capture with a reason and sends
     // no "Captured", so the test used to run on with its holds on (#476)
     it('ends on a failed capture, shows its reason and releases the hold', async () => {
-        const { result } = renderHook(() => useMotionDetectionStream({ device }))
+        const { result } = await renderHook(() => useMotionDetectionStream({ device }))
 
         await act(async () => {
             const started = result.current.startTest(undefined, 1000, 3)
@@ -147,7 +147,7 @@ describe('useMotionDetectionStream op8 hold', () => {
     })
 
     it('ignores a failed capture from before the test\'s own started', async () => {
-        const { result } = renderHook(() => useMotionDetectionStream({ device }))
+        const { result } = await renderHook(() => useMotionDetectionStream({ device }))
 
         await act(async () => {
             result.current.startTest(undefined, 1000, 3)
@@ -161,7 +161,7 @@ describe('useMotionDetectionStream op8 hold', () => {
     })
 
     it('releases the hold and clears op18 when the capture is never acknowledged', async () => {
-        const { result } = renderHook(() => useMotionDetectionStream({ device }))
+        const { result } = await renderHook(() => useMotionDetectionStream({ device }))
 
         await act(async () => {
             const started = result.current.startTest(undefined, 1000, 3)

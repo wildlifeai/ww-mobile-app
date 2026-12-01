@@ -177,11 +177,11 @@ describe("NewProjectScreen - AI Model Integration", () => {
 			] as any)
 
 		// Act
-		render(<NewProjectScreen />, {
+		await render(<NewProjectScreen />, {
 			wrapper: createWrapper(store),
 		})
 
-		fireEvent.press(screen.getByText("Advanced Project Settings"))
+		await fireEvent.press(screen.getByText("Advanced Project Settings"))
 
 		// Assert - Wait for AI models to load
 		await waitFor(() => {
@@ -190,11 +190,11 @@ describe("NewProjectScreen - AI Model Integration", () => {
 
 		// Fill in project name (required field)
 		const nameInput = screen.getByTestId("project-name-input")
-		fireEvent.changeText(nameInput, "Test Wildlife Project")
+		await fireEvent.changeText(nameInput, "Test Wildlife Project")
 
 		// Select AI model
 		const modelSelect = screen.getByTestId("ai-model-select-dropdown")
-		fireEvent.press(modelSelect)
+		await fireEvent.press(modelSelect)
 
 		// Wait for dropdown options to appear
 		await waitFor(() => {
@@ -204,22 +204,22 @@ describe("NewProjectScreen - AI Model Integration", () => {
 		})
 
 		// Select the first model
-		fireEvent.press(screen.getByText("General Wildlife Model v1.0"))
+		await fireEvent.press(screen.getByText("General Wildlife Model v1.0"))
 
 		// Fill other optional fields
 		const descriptionInput = screen.getByTestId("project-description-input")
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			descriptionInput,
 			"A project to monitor wildlife in national park",
 		)
 
 		// Check is_baited checkbox
 		const baitedCheckbox = screen.getByTestId("is-baited-checkbox")
-		fireEvent.press(baitedCheckbox)
+		await fireEvent.press(baitedCheckbox)
 
 		// Submit the form
 		const submitButton = screen.getByText("Create Project")
-		fireEvent.press(submitButton)
+		await fireEvent.press(submitButton)
 
 		// Assert - Verify project creation was called with correct data
 		await waitFor(() => {
@@ -255,11 +255,11 @@ describe("NewProjectScreen - AI Model Integration", () => {
 			} as any)
 
 		// Act
-		render(<NewProjectScreen />, {
+		await render(<NewProjectScreen />, {
 			wrapper: createWrapper(store),
 		})
 
-		fireEvent.press(screen.getByText("Advanced Project Settings"))
+		await fireEvent.press(screen.getByText("Advanced Project Settings"))
 
 		// Assert: empty list still shows the dropdown with a "None" option
 		await waitFor(() => {
@@ -283,11 +283,11 @@ describe("NewProjectScreen - AI Model Integration", () => {
 			} as any)
 
 		// Act
-		render(<NewProjectScreen />, {
+		await render(<NewProjectScreen />, {
 			wrapper: createWrapper(store),
 		})
 
-		fireEvent.press(screen.getByText("Advanced Project Settings"))
+		await fireEvent.press(screen.getByText("Advanced Project Settings"))
 
 		// Assert
 		expect(screen.getByTestId("ai-model-select-loading")).toBeOnTheScreen()
@@ -313,11 +313,11 @@ describe("NewProjectScreen - AI Model Integration", () => {
 			} as any)
 
 		// Act
-		render(<NewProjectScreen />, {
+		await render(<NewProjectScreen />, {
 			wrapper: createWrapper(store),
 		})
 
-		fireEvent.press(screen.getByText("Advanced Project Settings"))
+		await fireEvent.press(screen.getByText("Advanced Project Settings"))
 
 		// Assert
 		await waitFor(() => {
@@ -359,19 +359,19 @@ describe("NewProjectScreen - AI Model Integration", () => {
 			] as any)
 
 		// Act
-		render(<NewProjectScreen />, {
+		await render(<NewProjectScreen />, {
 			wrapper: createWrapper(store),
 		})
 
-		fireEvent.press(screen.getByText("Advanced Project Settings"))
+		await fireEvent.press(screen.getByText("Advanced Project Settings"))
 
 		// Fill only required fields
 		const nameInput = screen.getByTestId("project-name-input")
-		fireEvent.changeText(nameInput, "Project Without Model")
+		await fireEvent.changeText(nameInput, "Project Without Model")
 
 		// Submit without selecting model
 		const submitButton = screen.getByText("Create Project")
-		fireEvent.press(submitButton)
+		await fireEvent.press(submitButton)
 
 		// Assert - Should create project with undefined model_id
 		await waitFor(() => {
@@ -442,18 +442,18 @@ describe("NewProjectScreen - AI Model Integration", () => {
 			] as any)
 
 		// Act
-		render(<NewProjectScreen />, {
+		await render(<NewProjectScreen />, {
 			wrapper: createWrapper(store),
 		})
 
-		fireEvent.press(screen.getByText("Advanced Project Settings"))
+		await fireEvent.press(screen.getByText("Advanced Project Settings"))
 
 		const nameInput = screen.getByTestId("project-name-input")
-		fireEvent.changeText(nameInput, "Valid Project")
+		await fireEvent.changeText(nameInput, "Valid Project")
 
 		// Submit
 		const submitButton = screen.getByText("Create Project")
-		fireEvent.press(submitButton)
+		await fireEvent.press(submitButton)
 
 		// model_id defaults to "" (None): no auto-selection anymore
 		await waitFor(() => {

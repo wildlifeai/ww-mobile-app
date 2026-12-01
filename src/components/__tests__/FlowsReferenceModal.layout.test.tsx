@@ -34,20 +34,20 @@ jest.mock('../ui/HelpDialog', () => {
     }
 })
 
-const mount = () => {
+const mount = async () => {
     const onRunFlow = jest.fn()
-    render(<FlowsReferenceModal visible onDismiss={jest.fn()} onRunFlow={onRunFlow} />)
+    await render(<FlowsReferenceModal visible onDismiss={jest.fn()} onRunFlow={onRunFlow} />)
     return onRunFlow
 }
 
-const openGroup = (title: string) => fireEvent.press(screen.getByTestId(`group-${title}`))
+const openGroup = async (title: string) => await fireEvent.press(screen.getByTestId(`group-${title}`))
 const runFor = (name: CommandNames) => screen.getByTestId(`run-${name}`)
 
 // Laid out like the Commands list: toggles, all closed, one open at a time,
 // and the explanation behind the ? rather than above the list.
 describe('FlowsReferenceModal layout', () => {
-    it('opens with every group closed and no explanation above the list', () => {
-        mount()
+    it('opens with every group closed and no explanation above the list', async () => {
+        await mount()
 
         expect(screen.getByTestId('group-Camera & Sensors')).toBeTruthy()
         expect(screen.getByTestId('group-Tests')).toBeTruthy()
@@ -55,32 +55,32 @@ describe('FlowsReferenceModal layout', () => {
         expect(screen.queryByText(FLOWS_HELP)).toBeNull()
     })
 
-    it('keeps one group open at a time', () => {
-        mount()
+    it('keeps one group open at a time', async () => {
+        await mount()
 
-        openGroup('Camera & Sensors')
+        await openGroup('Camera & Sensors')
         expect(runFor(CommandNames.CAPTURE_PICTURE)).toBeTruthy()
 
-        openGroup('Tests')
+        await openGroup('Tests')
         expect(runFor(CommandNames.FILE_TRANSFER_TEST)).toBeTruthy()
         expect(screen.queryByTestId(`run-${CommandNames.CAPTURE_PICTURE}`)).toBeNull()
 
-        openGroup('Tests')
+        await openGroup('Tests')
         expect(screen.queryByTestId(`run-${CommandNames.FILE_TRANSFER_TEST}`)).toBeNull()
     })
 
-    it('shows how the list works behind the ?', () => {
-        mount()
+    it('shows how the list works behind the ?', async () => {
+        await mount()
 
-        fireEvent.press(screen.getByTestId('flows-help'))
+        await fireEvent.press(screen.getByTestId('flows-help'))
         expect(screen.getByText(FLOWS_HELP)).toBeTruthy()
     })
 
-    it('runs the flow whose Run was tapped', () => {
-        const onRunFlow = mount()
+    it('runs the flow whose Run was tapped', async () => {
+        const onRunFlow = await mount()
 
-        openGroup('Firmware Updates')
-        fireEvent.press(runFor(CommandNames.FIRMWARE_STATUS))
+        await openGroup('Firmware Updates')
+        await fireEvent.press(runFor(CommandNames.FIRMWARE_STATUS))
         expect(onRunFlow).toHaveBeenCalledWith(CommandNames.FIRMWARE_STATUS)
     })
 })

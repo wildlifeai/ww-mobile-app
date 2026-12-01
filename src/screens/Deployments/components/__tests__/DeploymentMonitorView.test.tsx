@@ -14,9 +14,9 @@ jest.mock("../../hooks/useDeploymentMonitor", () => ({
 jest.mock("../LiveActivityLog", () => ({ LiveActivityLog: () => null }))
 jest.mock("../../../../services/deploymentAccess", () => ({ END_REFUSED_TITLE: "Cannot End This Deployment" }))
 
-const view = (stopBlockedReason?: string | null) => {
+const view = async (stopBlockedReason?: string | null) => {
 	const onStopMonitoring = jest.fn()
-	render(
+	await render(
 		<DeploymentMonitorView
 			device={null}
 			onContinueMonitoring={jest.fn()}
@@ -39,37 +39,37 @@ describe("DeploymentMonitorView, Stop Monitoring", () => {
 		jest.spyOn(Keyboard, "addListener").mockReturnValue({ remove: jest.fn() } as any)
 	})
 
-	it("says why instead of asking for notes when the account may not end it", () => {
+	it("says why instead of asking for notes when the account may not end it", async () => {
 		const reason = "You are a viewer in \"Sinbad Gully\", and viewers cannot end deployments. Only Tui Smith, who started it, or a project admin can end it."
-		const onStopMonitoring = view(reason)
+		const onStopMonitoring = await view(reason)
 
-		fireEvent.press(screen.getByText("Stop Monitoring"))
+		await fireEvent.press(screen.getByText("Stop Monitoring"))
 
 		expect(Alert.alert).toHaveBeenCalledWith("Cannot End This Deployment", reason)
 		expect(screen.queryByText("Confirm Stop")).toBeNull()
 		expect(onStopMonitoring).not.toHaveBeenCalled()
 	})
 
-	it("asks for notes when it may", () => {
-		view(null)
+	it("asks for notes when it may", async () => {
+		await view(null)
 
-		fireEvent.press(screen.getByText("Stop Monitoring"))
+		await fireEvent.press(screen.getByText("Stop Monitoring"))
 
 		expect(Alert.alert).not.toHaveBeenCalled()
 		expect(screen.getByText("Confirm Stop")).toBeTruthy()
 	})
 
 	// 26 October 2026: one Notes box, its examples behind the "?"
-	it("asks for notes in one box and passes them on", () => {
-		const onStopMonitoring = view(null)
-		fireEvent.press(screen.getByText("Stop Monitoring"))
+	it("asks for notes in one box and passes them on", async () => {
+		const onStopMonitoring = await view(null)
+		await fireEvent.press(screen.getByText("Stop Monitoring"))
 
 		expect(screen.queryByText("Deployment Notes")).toBeNull()
-		fireEvent.press(screen.getByLabelText("Help: Notes"))
+		await fireEvent.press(screen.getByLabelText("Help: Notes"))
 		expect(Alert.alert).toHaveBeenCalledWith("Notes", expect.stringContaining("SD card full"))
 
-		fireEvent.changeText(screen.getByLabelText("Notes"), "Lens fogged")
-		fireEvent.press(screen.getByText("Confirm Stop"))
+		await fireEvent.changeText(screen.getByLabelText("Notes"), "Lens fogged")
+		await fireEvent.press(screen.getByText("Confirm Stop"))
 		expect(onStopMonitoring).toHaveBeenCalledWith("Lens fogged")
 	})
 })
