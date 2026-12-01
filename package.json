@@ -124,7 +124,7 @@
     "prettier": "2.8.8",
     "semver": "^7.8.6",
     "test-renderer": "~1.1.0",
-    "typescript": "~5.9.2"
+    "typescript": "~7.0.2"
   },
   "overrides": {
     "react": "19.1.0",
