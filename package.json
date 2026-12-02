@@ -100,9 +100,9 @@
     "rxjs": "^7.8.2"
   },
   "devDependencies": {
-    "@babel/core": "^7.25.2",
+    "@babel/core": "^7.29.13",
     "@babel/plugin-proposal-decorators": "^7.29.7",
-    "@babel/runtime": "^7.26.10",
+    "@babel/runtime": "^7.29.15",
     "@commitlint/cli": "^20.4.2",
     "@commitlint/config-conventional": "^20.4.2",
     "@jest/globals": "^29.7.0",
