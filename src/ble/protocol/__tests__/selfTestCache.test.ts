@@ -215,4 +215,38 @@ describe('selfTestCache', () => {
             expect(selfTestCache.getLastFault(OTHER)).toBeNull()
         })
     })
+
+    describe('getLastFinal', () => {
+        // A resent FILE_START wakes the camera: its provisional reading comes
+        // before the refusal, its final one after (WILD-JEI5, 3 December 2026:
+        // 0x8000, ftx err 6, 0x0800). The refusal is explained by the final
+        // reading from the wake before (#602).
+        it('keeps the final reading when a provisional one replaces it', () => {
+            wake()
+            line('Error bits = 0x0800')
+            wake()
+            line('Error bits = 0x8000')
+
+            expect(selfTestCache.get(DEVICE)?.bits).toBe(0x8000)
+            expect(selfTestCache.getLastFinal(DEVICE)?.bits).toBe(0x0800)
+        })
+
+        it('follows a later final reading, clean or not', () => {
+            selfTestCache.record(DEVICE, 0x0800, 1000)
+            selfTestCache.record(DEVICE, 0x0000, 2000)
+            expect(selfTestCache.getLastFinal(DEVICE)?.bits).toBe(0x0000)
+        })
+
+        it('is null when only provisional readings have come', () => {
+            selfTestCache.record(DEVICE, 0x8800, 1000)
+            expect(selfTestCache.getLastFinal(DEVICE)).toBeNull()
+        })
+
+        it('forgets it on disconnect, and keeps devices apart', () => {
+            selfTestCache.record(DEVICE, 0x0800, 1000)
+            expect(selfTestCache.getLastFinal(OTHER)).toBeNull()
+            disconnect(DEVICE)
+            expect(selfTestCache.getLastFinal(DEVICE)).toBeNull()
+        })
+    })
 })

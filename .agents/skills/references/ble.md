@@ -226,8 +226,10 @@ day are in [traps.md](traps.md).
   `runFileTransferPipeline` starts the file once more after the next Sleep (`deviceSleep.ts`,
   #555). A second `ftx err 6` is shown, but it is not always a card problem: a resend that
   crosses the camera's final self-test is refused by the sleep too (Seeed #305). It blames the
-  card only when the latest final self-test reading has bit 11 set, otherwise it says the
-  camera went to sleep (#602).
+  card only when the last final self-test reading (`selfTestCache.getLastFinal`) has bit 11
+  set, otherwise it says the camera went to sleep (#602). Not the latest reading: the resend
+  wakes the camera, which sends its provisional reading before the refusal and its final one
+  after it.
 - **The focus lens forgets its position when the AI processor sleeps.** `AI vcm` only holds
   while the processor is awake, because the camera powers off with it, so a photo at a lens
   position must follow its `vcm` inside one keepAwake hold. Below about 256 the lens does not
