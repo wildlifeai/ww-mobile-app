@@ -27,6 +27,7 @@ export type Database = {
           status: string
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           completed_at?: string | null
           created_at?: string | null
@@ -64,6 +65,7 @@ export type Database = {
           updated_at: string | null
           value: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -98,6 +100,7 @@ export type Database = {
           organisation_id: string
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           created_by?: string | null
@@ -170,6 +173,7 @@ export type Database = {
           model_id: string
           organisation_id: string
         }
+        ComputedFields: never
         Insert: {
           model_id: string
           organisation_id: string
@@ -256,6 +260,7 @@ export type Database = {
           version: string
           version_number: number
         }
+        ComputedFields: never
         Insert: {
           compiled_format?: string | null
           created_at?: string | null
@@ -370,6 +375,7 @@ export type Database = {
           run_type: string
           started_at: string | null
         }
+        ComputedFields: never
         Insert: {
           completed_at?: string | null
           config?: Json | null
@@ -455,21 +461,22 @@ export type Database = {
         Row: {
           created_at: string | null
           id: string
-          job_data: Json
+          job_data: NonNullable<Json>
           status: string
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           id: string
-          job_data: Json
+          job_data: NonNullable<Json>
           status?: string
           updated_at?: string | null
         }
         Update: {
           created_at?: string | null
           id?: string
-          job_data?: Json
+          job_data?: NonNullable<Json>
           status?: string
           updated_at?: string | null
         }
@@ -489,6 +496,7 @@ export type Database = {
           revoked_at: string | null
           scopes: string[]
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by?: string | null
@@ -618,6 +626,7 @@ export type Database = {
           updated_at: string | null
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           api_endpoint?: string | null
           app_version?: string | null
@@ -753,6 +762,7 @@ export type Database = {
           updated_at: string | null
           value: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -797,6 +807,7 @@ export type Database = {
           taxon_id: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           cluster_id: number
           confirmed_at?: string | null
@@ -955,6 +966,7 @@ export type Database = {
           taxon_id: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           acknowledged_at?: string | null
           acknowledged_by?: string | null
@@ -1088,6 +1100,7 @@ export type Database = {
           total_media: number
           trap_nights: number
         }
+        ComputedFields: never
         Insert: {
           battery_failures?: number
           camera_uptime_hours?: number
@@ -1134,6 +1147,7 @@ export type Database = {
           moved_by: string | null
           to_project_id: string
         }
+        ComputedFields: never
         Insert: {
           deployment_id: string
           from_project_id: string
@@ -1248,6 +1262,7 @@ export type Database = {
           updated_at: string | null
           value: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -1322,6 +1337,7 @@ export type Database = {
           timezone: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           accuracy?: number | null
           activity_detection_sensitivity_id?: number | null
@@ -1534,6 +1550,7 @@ export type Database = {
           threshold_pct: number
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           backoff_steps_min?: number[]
           clear_window_min?: number
@@ -1620,6 +1637,7 @@ export type Database = {
           name: string
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           bluetooth_id: string
           created_at?: string | null
@@ -1657,6 +1675,7 @@ export type Database = {
           period_b_end: string
           period_b_start: string
         }
+        ComputedFields: never
         Insert: {
           alert_level?: string | null
           changed_clusters?: Json | null
@@ -1724,6 +1743,7 @@ export type Database = {
           status: string
           vector_space: string
         }
+        ComputedFields: never
         Insert: {
           clustering_method?: string | null
           clustering_params?: Json | null
@@ -1871,6 +1891,7 @@ export type Database = {
           updated_at: string | null
           version: string
         }
+        ComputedFields: never
         Insert: {
           build_date?: string | null
           camera_variant?: string | null
@@ -1916,6 +1937,7 @@ export type Database = {
           media_id: string
           original_filename: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           id?: string
@@ -1969,6 +1991,7 @@ export type Database = {
           updated_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           community_taxon?: string | null
           community_taxon_id?: string | null
@@ -2082,6 +2105,7 @@ export type Database = {
           updated_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           encrypted_token: string
@@ -2153,6 +2177,7 @@ export type Database = {
           reference: string
           score: number
         }
+        ComputedFields: never
         Insert: {
           checked_at?: string | null
           checked_by?: string | null
@@ -2253,6 +2278,7 @@ export type Database = {
           updated_at: string | null
           value: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -2287,6 +2313,7 @@ export type Database = {
           sent_at: string | null
           status: string
         }
+        ComputedFields: never
         Insert: {
           answered_at?: string | null
           deployment_id: string
@@ -2364,6 +2391,7 @@ export type Database = {
           revoked_at: string | null
           token_sha256: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -2432,17 +2460,18 @@ export type Database = {
           device_id: string | null
           id: string
           processed_at: string | null
-          raw_payload: Json
+          raw_payload: NonNullable<Json>
           received_at: string | null
           token_organisation_id: string | null
         }
+        ComputedFields: never
         Insert: {
           deployment_id?: string | null
           device_eui: string
           device_id?: string | null
           id?: string
           processed_at?: string | null
-          raw_payload: Json
+          raw_payload: NonNullable<Json>
           received_at?: string | null
           token_organisation_id?: string | null
         }
@@ -2452,7 +2481,7 @@ export type Database = {
           device_id?: string | null
           id?: string
           processed_at?: string | null
-          raw_payload?: Json
+          raw_payload?: NonNullable<Json>
           received_at?: string | null
           token_organisation_id?: string | null
         }
@@ -2511,6 +2540,7 @@ export type Database = {
           self_test_bits: number | null
           temperature_c: number | null
         }
+        ComputedFields: never
         Insert: {
           ai_failures?: number | null
           battery_level?: number | null
@@ -2601,6 +2631,7 @@ export type Database = {
           updated_at: string | null
           uploaded_by: string | null
         }
+        ComputedFields: never
         Insert: {
           capture_method_id?: number | null
           created_at?: string | null
@@ -2677,6 +2708,7 @@ export type Database = {
           thumbnail_url: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           animal_crop_url?: string | null
           created_at?: string | null
@@ -2731,6 +2763,7 @@ export type Database = {
           umap_y: number | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           active_learning_score?: number | null
           al_score_updated_at?: string | null
@@ -2809,6 +2842,7 @@ export type Database = {
           value: number | null
           value_text: string | null
         }
+        ComputedFields: never
         Insert: {
           computed_at?: string
           deployment_id: string
@@ -2870,6 +2904,7 @@ export type Database = {
           updated_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           channels?: string[]
           created_at?: string | null
@@ -2980,6 +3015,7 @@ export type Database = {
           type: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           body?: string | null
           created_at?: string | null
@@ -3111,6 +3147,7 @@ export type Database = {
           updated_at: string | null
           validated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           confidence?: number | null
           created_at?: string | null
@@ -3292,6 +3329,7 @@ export type Database = {
           updated_at: string | null
           vernacular_name: string | null
         }
+        ComputedFields: never
         Insert: {
           ai_origin?: string | null
           annotator_id?: string | null
@@ -3508,6 +3546,7 @@ export type Database = {
           slug: string
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           created_by?: string | null
@@ -3546,6 +3585,7 @@ export type Database = {
           status: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           expires_at?: string
@@ -3644,6 +3684,7 @@ export type Database = {
           updated_at: string | null
           website: string | null
         }
+        ComputedFields: never
         Insert: {
           activity_detection_sensitivity_id?: number | null
           capture_method_id?: number | null
@@ -3794,6 +3835,7 @@ export type Database = {
           updated_at: string | null
           value: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -3824,6 +3866,7 @@ export type Database = {
           srid: number
           srtext: string | null
         }
+        ComputedFields: never
         Insert: {
           auth_name?: string | null
           auth_srid?: number | null
@@ -3850,6 +3893,7 @@ export type Database = {
           taxon_id: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           gap_minutes?: number
@@ -3899,6 +3943,7 @@ export type Database = {
           species: string | null
           status: string
         }
+        ComputedFields: never
         Insert: {
           class?: string | null
           common_name?: string | null
@@ -3950,6 +3995,7 @@ export type Database = {
           updated_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           max_compute_seconds?: number | null
@@ -3984,6 +4030,7 @@ export type Database = {
           updated_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -4027,6 +4074,7 @@ export type Database = {
           surname: string
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -4074,6 +4122,7 @@ export type Database = {
           self_test_bits: number | null
           temperature_c: number | null
         }
+        ComputedFields: never
         Relationships: [
           {
             foreignKeyName: "lorawan_messages_deployment_id_fkey"
@@ -4125,6 +4174,7 @@ export type Database = {
           status_description: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Relationships: [
           {
             foreignKeyName: "deployments_ble_firmware_id_fkey"
@@ -4152,6 +4202,7 @@ export type Database = {
           srid: number | null
           type: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
       geometry_columns: {
@@ -4164,6 +4215,7 @@ export type Database = {
           srid: number | null
           type: string | null
         }
+        ComputedFields: never
         Insert: {
           coord_dimension?: number | null
           f_geometry_column?: unknown
@@ -4190,6 +4242,7 @@ export type Database = {
           scope_id_text: string | null
           scope_type: string | null
         }
+        ComputedFields: never
         Insert: {
           role?: string | null
           scope_id_text?: never
@@ -4217,6 +4270,7 @@ export type Database = {
           user_id: string | null
           user_name: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
       organisation_summary: {
@@ -4238,6 +4292,7 @@ export type Database = {
           slug: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
       project_members_detailed: {
@@ -4258,6 +4313,7 @@ export type Database = {
           user_id: string | null
           user_name: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
       project_species: {
@@ -4268,6 +4324,7 @@ export type Database = {
           uses: number | null
           vernacular_name: string | null
         }
+        ComputedFields: never
         Relationships: [
           {
             foreignKeyName: "deployments_project_id_fkey"
@@ -4337,6 +4394,7 @@ export type Database = {
           total_members: number | null
           updated_at: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
       projects_with_stats: {
@@ -4378,6 +4436,7 @@ export type Database = {
           updated_at: string | null
           website: string | null
         }
+        ComputedFields: never
         Insert: {
           activity_detection_sensitivity_id?: number | null
           battery_level?: never
@@ -4537,6 +4596,7 @@ export type Database = {
           organisation_name: string | null
           project_name: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
       user_access_summary: {
@@ -4555,6 +4615,7 @@ export type Database = {
           user_id: string | null
           user_name: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
       user_roles_detailed: {
@@ -4575,6 +4636,7 @@ export type Database = {
           user_id: string | null
           user_name: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
     }
@@ -4587,8 +4649,14 @@ export type Database = {
         Args: { col: string; tbl: unknown }
         Returns: unknown
       }
-      _postgis_pgsql_version: { Args: never; Returns: string }
-      _postgis_scripts_pgsql_version: { Args: never; Returns: string }
+      _postgis_pgsql_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      _postgis_scripts_pgsql_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       _postgis_selectivity: {
         Args: { att_name: string; geom: unknown; mode?: string; tbl: unknown }
         Returns: number
@@ -4716,7 +4784,7 @@ export type Database = {
             Returns: string
           }
       admin_user_usage: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           compute_runs: number
           compute_seconds: number
@@ -4733,7 +4801,7 @@ export type Database = {
           user_id: string
         }[]
       }
-      caller_is_demo: { Args: never; Returns: boolean }
+      caller_is_demo: { Args: Record<PropertyKey, never>; Returns: boolean }
       camera_alert_recipients: {
         Args: { p_event_type: string; p_project_id: string }
         Returns: string[]
@@ -4757,7 +4825,7 @@ export type Database = {
         Args: { p_project_id: string; p_setup_by: string }
         Returns: boolean
       }
-      can_read_device: { Args: never; Returns: boolean }
+      can_read_device: { Args: Record<PropertyKey, never>; Returns: boolean }
       can_read_project: {
         Args: {
           p_created_by: string
@@ -4787,7 +4855,10 @@ export type Database = {
           scientific_name: string
         }[]
       }
-      disablelongtransactions: { Args: never; Returns: string }
+      disablelongtransactions: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       dropgeometrycolumn:
         | {
             Args: {
@@ -4818,14 +4889,20 @@ export type Database = {
           }
         | { Args: { schema_name: string; table_name: string }; Returns: string }
         | { Args: { table_name: string }; Returns: string }
-      enablelongtransactions: { Args: never; Returns: string }
-      ensure_cloud_models: { Args: never; Returns: number }
+      enablelongtransactions: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      ensure_cloud_models: { Args: Record<PropertyKey, never>; Returns: number }
       equals: { Args: { geom1: unknown; geom2: unknown }; Returns: boolean }
       expire_lorawan_downlinks: {
         Args: { p_device_id?: string }
         Returns: number
       }
-      expire_old_invitations: { Args: never; Returns: number }
+      expire_old_invitations: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       finish_lorawan_downlink: {
         Args: { p_error?: string; p_id: string }
         Returns: string
@@ -4932,9 +5009,9 @@ export type Database = {
         Returns: boolean
       }
       geomfromewkt: { Args: { "": string }; Returns: unknown }
-      get_current_user_id: { Args: never; Returns: string }
+      get_current_user_id: { Args: Record<PropertyKey, never>; Returns: string }
       get_my_pending_invitations: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           created_at: string
           expires_at: string
@@ -5033,7 +5110,7 @@ export type Database = {
         Args: { organisation_id?: string; user_id?: string }
         Returns: string
       }
-      gettransactionid: { Args: never; Returns: unknown }
+      gettransactionid: { Args: Record<PropertyKey, never>; Returns: unknown }
       grid_facets: {
         Args: { p_deployment_ids: string[] }
         Returns: {
@@ -5076,7 +5153,10 @@ export type Database = {
       }
       label_map_problems: { Args: { p_label_map: Json }; Returns: string[] }
       local_hour_of: { Args: { p_ts: string; p_tz: string }; Returns: number }
-      longtransactionsenabled: { Args: never; Returns: boolean }
+      longtransactionsenabled: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
       lorawan_downlink_key_name: {
         Args: { p_application_id: string; p_cluster_address: string }
         Returns: string
@@ -5102,7 +5182,7 @@ export type Database = {
         Returns: Json
       }
       my_upload_usage: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           compute_seconds: number
           max_compute_seconds: number
@@ -5114,7 +5194,10 @@ export type Database = {
         }[]
       }
       next_version_number: { Args: { p_family_id: string }; Returns: number }
-      notify_silent_cameras: { Args: never; Returns: number }
+      notify_silent_cameras: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       populate_geometry_columns:
         | { Args: { tbl_oid: unknown; use_typmod?: boolean }; Returns: number }
         | { Args: { use_typmod?: boolean }; Returns: string }
@@ -5130,21 +5213,60 @@ export type Database = {
         Args: { geomcolumn: string; geomschema: string; geomtable: string }
         Returns: string
       }
-      postgis_extensions_upgrade: { Args: never; Returns: string }
-      postgis_full_version: { Args: never; Returns: string }
-      postgis_geos_version: { Args: never; Returns: string }
-      postgis_lib_build_date: { Args: never; Returns: string }
-      postgis_lib_revision: { Args: never; Returns: string }
-      postgis_lib_version: { Args: never; Returns: string }
-      postgis_libjson_version: { Args: never; Returns: string }
-      postgis_liblwgeom_version: { Args: never; Returns: string }
-      postgis_libprotobuf_version: { Args: never; Returns: string }
-      postgis_libxml_version: { Args: never; Returns: string }
-      postgis_proj_version: { Args: never; Returns: string }
-      postgis_scripts_build_date: { Args: never; Returns: string }
-      postgis_scripts_installed: { Args: never; Returns: string }
-      postgis_scripts_released: { Args: never; Returns: string }
-      postgis_svn_version: { Args: never; Returns: string }
+      postgis_extensions_upgrade: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_full_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_geos_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_lib_build_date: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_lib_revision: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_lib_version: { Args: Record<PropertyKey, never>; Returns: string }
+      postgis_libjson_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_liblwgeom_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_libprotobuf_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_libxml_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_proj_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_scripts_build_date: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_scripts_installed: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_scripts_released: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_svn_version: { Args: Record<PropertyKey, never>; Returns: string }
       postgis_type_name: {
         Args: {
           coord_dimension: number
@@ -5153,11 +5275,17 @@ export type Database = {
         }
         Returns: string
       }
-      postgis_version: { Args: never; Returns: string }
-      postgis_wagyu_version: { Args: never; Returns: string }
+      postgis_version: { Args: Record<PropertyKey, never>; Returns: string }
+      postgis_wagyu_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       pull_changes: { Args: { last_pulled_at: number }; Returns: Json }
       push_changes: { Args: { changes: Json }; Returns: Json }
-      readable_deployment_ids: { Args: never; Returns: string[] }
+      readable_deployment_ids: {
+        Args: Record<PropertyKey, never>
+        Returns: string[]
+      }
       remove_lorawan_downlink_key: {
         Args: { p_application_id: string; p_cluster_address: string }
         Returns: boolean
