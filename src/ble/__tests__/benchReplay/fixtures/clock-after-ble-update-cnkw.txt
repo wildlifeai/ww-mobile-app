@@ -1,0 +1,12 @@
+# Bench replay fixture, from scripts/bench-log-to-replay.js
+# Source: 2026-11-28_update-software-cnkw/nrf.log, 14:49:10.700 to 14:49:11.600
+# What: Update software's Bluetooth step on WILD-CNKW, once the camera had restarted on
+# BLE 0.30.63 and the app had reconnected (ww-mobile-app #578): set the clock, then read the
+# version. AI Seeed 52e69958, debug app on dev e24c3a3e, which has the fix.
+#
+# Seconds from the first step; ">" the app writes, "<" the camera sends.
+   0.000 > setutc *
+   0.000 < UTC is: 2026-11-28T01:49:10Z
+# Left out: another screen's `AI slots`, with its Wake and self-test, which came between here
+   0.760 > ver
+   0.760 < WW500-C02 V 00.30.63 03:57:26 Nov 27 2026
