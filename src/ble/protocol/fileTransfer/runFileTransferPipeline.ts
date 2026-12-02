@@ -53,7 +53,10 @@ import {
   SILENCE_TIMEOUT_MS,
   FileTxErrorCode,
   getErrorMessage,
+  FILE_OPEN_REFUSED_ASLEEP_MESSAGE,
 } from './fileTransferTypes'
+import { selfTestCache } from '../selfTestCache'
+import { SelfTestBit, decodeSelfTest, isProvisional } from '../../../utils/deviceSelfTest'
 import { log, logError, logWarn } from '../../../utils/logger'
 
 // Same pattern as NativeModulesSection.tsx — Metro bundles package.json at build time
@@ -109,8 +112,23 @@ const MAX_SESSION_RETRIES = 2
 const SESSION_RETRY_DELAY_MS = 3_000
 
 /** What the person reads for an `ftx err N`: the words for N, with the line kept for whoever reads the log (#555) */
-function deviceErrorMessage(line: string, code: number): string {
-  return `${getErrorMessage(code)} (${line.trim()})`
+function deviceErrorMessage(line: string, code: number, deviceId: string): string {
+  return `${deviceErrorText(code, deviceId)} (${line.trim()})`
+}
+
+/**
+ * `ftx err 6` blames the card only when the camera says it has none: its
+ * latest self-test reading is a final one (bit 15 clear, so bit 11 is real)
+ * with bit 11 set. Otherwise the refusal came from an AI processor going to
+ * sleep, which since Seeed #305 refuses the resend too (#602).
+ */
+function deviceErrorText(code: number, deviceId: string): string {
+  if (code !== FileTxErrorCode.FILE_OPEN_FAIL) return getErrorMessage(code)
+  const reading = selfTestCache.get(deviceId)
+  const noCard = reading !== null
+    && !isProvisional(reading.bits)
+    && decodeSelfTest(reading.bits).some(issue => issue.bit === SelfTestBit.AI_NO_SD_CARD)
+  return noCard ? getErrorMessage(code) : FILE_OPEN_REFUSED_ASLEEP_MESSAGE
 }
 
 // ─── Main Pipeline ───────────────────────────────────────────────────
@@ -372,7 +390,7 @@ export async function runFileTransferPipeline(
       const result = matchAck(line, expected)
       if (result.type === 'accept') return true
       if (result.type === 'error') {
-        throw new FileTransferError('DEVICE_ERROR', deviceErrorMessage(line, result.code), result.code)
+        throw new FileTransferError('DEVICE_ERROR', deviceErrorMessage(line, result.code, peripheral.id), result.code)
       }
       if (result.type === 'ignore' && __DEV__) {
         logIgnoredAck(result)
@@ -541,7 +559,7 @@ export async function runFileTransferPipeline(
             wake?.()
           } else if (line.startsWith('ftx err ')) {
             const code = parseInt(line.split(' ')[2], 10)
-            streamErr = new FileTransferError('DEVICE_ERROR', deviceErrorMessage(line, code), code)
+            streamErr = new FileTransferError('DEVICE_ERROR', deviceErrorMessage(line, code, peripheral.id), code)
             wake?.()
           }
         }
@@ -664,8 +682,10 @@ export async function runFileTransferPipeline(
         // ftx err 6: the AI processor could not open the file. One that had
         // begun to sleep has unmounted the card and refuses it, then says
         // Sleep; a new FILE_START wakes it with the card mounted. Started once
-        // more after that Sleep, never on a timer (#555). A card that is
-        // really missing refuses again, and that refusal is the one shown.
+        // more after that Sleep, never on a timer (#555). A second refusal is
+        // the one shown: a missing card refuses again, and so can a resend that
+        // crosses the camera's final self-test (Seeed #305), so its words come
+        // from the self-test reading (deviceErrorText, #602).
         const refusedOpen = isFileTransferError && hasDeviceErrorReason && sessionErr?.errorCode === FileTxErrorCode.FILE_OPEN_FAIL
         if (refusedOpen && !startedAgainAfterSleep) {
           startedAgainAfterSleep = true

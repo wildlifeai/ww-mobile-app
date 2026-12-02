@@ -252,6 +252,7 @@ Per-phone variance is expected and large; a per-handset timing table is tracked 
 | Disconnect mid-transfer | Partial `.tmp` file deleted on next boot |
 | Duplicate FILE_DATA | No duplicate data written, `ftx ack <N>` re-sent |
 | No/faulty SD card | `ftx err 6` (file open failed) |
+| AI processor going to sleep (card unmounted, Seeed #305) | `ftx err 6` too; the app resends once after Sleep and words a second refusal from the self-test (#602) |
 | SD card full | `ftx err 7` (SD write failed) |
 
 ---

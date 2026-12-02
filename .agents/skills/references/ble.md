@@ -224,7 +224,10 @@ day are in [traps.md](traps.md).
   A file transfer gets the same treatment without the words: a `FILE_START` reaching an AI
   processor on its way to sleep finds the card unmounted and comes back `ftx err 6`, so
   `runFileTransferPipeline` starts the file once more after the next Sleep (`deviceSleep.ts`,
-  #555). A second `ftx err 6` is a real card problem and is shown.
+  #555). A second `ftx err 6` is shown, but it is not always a card problem: a resend that
+  crosses the camera's final self-test is refused by the sleep too (Seeed #305). It blames the
+  card only when the latest final self-test reading has bit 11 set, otherwise it says the
+  camera went to sleep (#602).
 - **The focus lens forgets its position when the AI processor sleeps.** `AI vcm` only holds
   while the processor is awake, because the camera powers off with it, so a photo at a lens
   position must follow its `vcm` inside one keepAwake hold. Below about 256 the lens does not

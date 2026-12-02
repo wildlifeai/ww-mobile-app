@@ -1,5 +1,6 @@
 import { runFileTransferPipeline } from '../runFileTransferPipeline'
 import { MAX_PAYLOAD_BYTES } from '../fileTransferTypes'
+import { selfTestCache } from '../../selfTestCache'
 import { writeBinaryToDevice } from '../../../transport'
 import { bleTransport } from '../../bleTransportController'
 import { bleEventBus } from '../../eventBus'
@@ -23,6 +24,9 @@ const FILE_DATA = 8
 const FILE_END = 9
 // A reading above the floor, so no `ver` is sent
 const BLE = '00.30.63'
+// Spelled out, not imported, so a change to either is a deliberate one
+const SLEEP_TEXT = 'The camera went to sleep before it could take the file. Try again.'
+const CARD_TEXT = 'The camera could not open the file on its SD card. Check the card is in, then power cycle the camera.'
 
 const write = writeBinaryToDevice as jest.Mock
 const fileOf = (packets: number) => new Uint8Array(packets * MAX_PAYLOAD_BYTES).fill(0x5a)
@@ -65,6 +69,7 @@ beforeEach(() => {
     ;(bleTransport.enqueue as jest.Mock).mockImplementation((run: (signal: AbortSignal) => Promise<unknown>) => run(new AbortController().signal))
     ;(activateKeepAwakeAsync as jest.Mock).mockResolvedValue(undefined)
     ;(BleManager.requestConnectionPriority as jest.Mock).mockResolvedValue(undefined)
+    selfTestCache.clear()
 })
 
 describe('runFileTransferPipeline, a file refused as the camera goes to sleep (#555)', () => {
@@ -98,7 +103,7 @@ describe('runFileTransferPipeline, a file refused as the camera goes to sleep (#
         await expect(transfer).rejects.toMatchObject({
             reason: 'DEVICE_ERROR',
             errorCode: 6,
-            message: 'The camera could not open the file on its SD card. Check the card is in, then power cycle the camera. (ftx err 6)',
+            message: `${SLEEP_TEXT} (ftx err 6)`,
         })
         expect(types.filter(t => t === FILE_START)).toHaveLength(2)
     })
@@ -116,5 +121,33 @@ describe('runFileTransferPipeline, a file refused as the camera goes to sleep (#
         } finally {
             jest.useRealTimers()
         }
+    })
+})
+
+describe('runFileTransferPipeline, the words for a second ftx err 6 (#602)', () => {
+    const refusedTwice = async () => {
+        camera({ refusals: 2, sleepAt: 'with_refusal' })
+        const settled = await runFileTransferPipeline(PERIPHERAL, { filename: 'R6B28136.IMG', data: fileOf(8), bleFirmwareVersion: BLE })
+            .catch((e: unknown) => e)
+        return (settled as { message: string }).message
+    }
+
+    it('blames the card when the latest final self-test has bit 11 (no SD card)', async () => {
+        selfTestCache.record(PERIPHERAL.id, 0x0800)
+        expect(await refusedTwice()).toBe(`${CARD_TEXT} (ftx err 6)`)
+    })
+
+    it('says the camera went to sleep when the latest final self-test found the card', async () => {
+        selfTestCache.record(PERIPHERAL.id, 0x0000)
+        expect(await refusedTwice()).toBe(`${SLEEP_TEXT} (ftx err 6)`)
+    })
+
+    it('does not blame the card on a provisional reading, which cannot know bit 11', async () => {
+        selfTestCache.record(PERIPHERAL.id, 0x8800)
+        expect(await refusedTwice()).toBe(`${SLEEP_TEXT} (ftx err 6)`)
+    })
+
+    it('says the camera went to sleep when no self-test has been heard', async () => {
+        expect(await refusedTwice()).toBe(`${SLEEP_TEXT} (ftx err 6)`)
     })
 })
