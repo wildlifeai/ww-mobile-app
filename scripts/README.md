@@ -20,6 +20,7 @@
 | `maestro-offline.sh` | Run the three offline Maestro phases, switching airplane mode and restoring Bluetooth between them | Bash |
 | `check-op-indices.js` | Diff `OP_PARAMETER` against the firmware's `OP_PARAMETERS_E` on Seeed `dev` | Cross-platform |
 | `check-selftest-bits.js` | Diff `SelfTestBit` against the firmware's `selfTest_type_t` on Seeed `dev` | Cross-platform |
+| `bench-log-to-replay.js` | Turn a bench log excerpt into a Jest bench replay fixture ([how](../.agents/skills/references/tooling.md)) | Cross-platform |
 
 ## Environment Configuration
 

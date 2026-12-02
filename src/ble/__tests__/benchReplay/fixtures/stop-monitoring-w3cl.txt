@@ -1,0 +1,29 @@
+# Bench replay fixture, from scripts/bench-log-to-replay.js
+# Source: 2026-11-27_app-on-seeed-56870445/nrf.log, 22:19:31.800 to 22:19:42.700
+# What: Stop Monitoring, the camera's steps from the final check-in to `dis`. The AI
+# processor refuses setdid on its way to sleep (Seeed issue 207) and the app sends it again
+# after the Sleep (ww-mobile-app PR #564, bench trial 3). WILD-W3CL, BLE 0.30.63, AI Seeed
+# dev 56870445, debug app on dev 5e8e4e25 with the PR. op32 reads 0, so no `setop 32`, and
+# the app's quiesce sent nothing, op11 being 0 already.
+#
+# Seconds from the first step; ">" the app writes, "<" the camera sends.
+   0.000 > ping
+   0.000 < OK
+   3.670 < Wake
+   3.670 < Error bits = 0x0000
+   5.229 < Uplink message acknowledged.
+   5.229 < Downlink message. RSSI=-69dBm SNR=10dB. Rx 0 bytes.
+   5.726 > AI getop -1
+   5.726 < OpParams 231 196 24 40 647 3 1000 0 2000 5 1 0 100 0 0 0 57 1 0 0 0 2 50 65 0 0 0 286 326 1 110 1 0 4 0 0 0 1498 0
+   6.097 > AI setdid 00000000-0000-0000-0000-000000000000
+   6.097 < Error: going to sleep, try again.
+   8.839 < Sleep
+   9.711 > AI setdid 00000000-0000-0000-0000-000000000000
+  10.083 < Wake
+  10.083 < Error bits = 0x8000
+  10.083 < Error bits = 0x0000
+  10.271 < Deployment ID set to 00000000-0000-0000-0000-000000000000
+  10.582 > AI setgps *
+  10.582 < Device GPS set
+  10.832 > dis
+  10.832 < Disconnecting

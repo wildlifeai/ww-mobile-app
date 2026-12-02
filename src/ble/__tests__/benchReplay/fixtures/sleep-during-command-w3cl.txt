@@ -1,0 +1,16 @@
+# Bench replay fixture, from scripts/bench-log-to-replay.js
+# Source: 2026-11-27_app-on-seeed-56870445/nrf.log, 22:04:42.700 to 22:04:43.900
+# What: the camera goes to sleep the moment it has answered a command, and wakes only for
+# the next one. Stop Monitoring on WILD-W3CL, BLE 0.30.63, AI Seeed dev 56870445, debug app
+# on dev 5e8e4e25. In the nRF's order the Sleep went out with the op table, before the
+# setdid arrived.
+#
+# Seconds from the first step; ">" the app writes, "<" the camera sends.
+   0.000 > AI getop -1
+   0.310 < OpParams 231 196 24 38 638 3 1000 0 15000 5 1 1000 100 0 7 1 57 2 0 9 0 2 50 65 0 0 0 286 326 1 110 1 0 4 0 0 0 1498 0
+   0.310 < Sleep
+   0.373 > AI setdid 00000000-0000-0000-0000-000000000000
+   0.875 < Wake
+   0.875 < Error bits = 0x8000
+   0.875 < Error bits = 0x0000
+   1.063 < Deployment ID set to 00000000-0000-0000-0000-000000000000

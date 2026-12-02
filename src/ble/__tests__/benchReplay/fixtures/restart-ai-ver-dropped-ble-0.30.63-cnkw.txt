@@ -1,0 +1,28 @@
+# Bench replay fixture, from scripts/bench-log-to-replay.js
+# Source: 2026-11-28_update-software-cnkw/phone.log, 14:50:41.340 to 14:50:55.400
+# What: Update software restarting the AI processor into its second image and reading it
+# (useFirmwareUpdate's restartCamera, then readCamera). BLE 0.30.63 drops an `AI ver` that
+# arrives in its SETUTC state (ww-hardware #88, "Ignore this in SETUTC for now"), so the
+# app's retry, 8 s on, is the one answered. WILD-CNKW, AI Seeed 52e69958 to 12fa6328,
+# debug app on dev e24c3a3e.
+#
+# Seconds from the first step; ">" the app writes, "<" the camera sends.
+   0.000 > AI reset
+   0.443 < Wake
+   0.533 < Error bits = 0x8000
+   0.622 < Error bits = 0x0000
+   0.765 < Forcing reset soon.
+   0.823 > AI dpd
+   1.217 < Forcing DPD by clearing inactivity period
+   1.473 < Sleep
+   4.594 < Wake
+   4.674 > AI ver
+   4.675 < Error bits = 0x0000
+  10.041 < Sleep
+  12.666 > AI ver
+  13.095 < Wake
+  13.187 < Error bits = 0x8000
+  13.275 < Error bits = 0x0000
+  13.454 < WW500_C02 01:36:22 Nov 28 2026
+  13.521 > AI slots
+  13.961 < Active slot 0 running 'HM0360 (night/IR)'. Slot A: 'HM0360 (night/IR)', Slot B: 'RP3 (day/colour)'. Auto-switch: off

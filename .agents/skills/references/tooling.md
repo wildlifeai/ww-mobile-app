@@ -102,6 +102,26 @@ shell boundary, and none of them reproduced in a Linux container.
   settles, as `settle` in `ReferenceDataService.sync.test.ts` does for the six-table pull. And
   `jest.setup.js` answers every `randomUUID` with `test-uuid`, so mock `utils/uuid` in a test
   that tells two generated ids apart, such as two outbox operations (1 December 2026).
+- **A bug found on the bench becomes a Jest test by replaying the bench's own messages.**
+  `tests/setup/helpers/bleReplay.ts` plays a fixture back at the Bluetooth boundary
+  (`writeToDevice` out, `rxRouter` in), so the queue, the registry's matchers, timeouts and
+  retries, and the Sleep and Wake signals are the app's own. To add one:
+  1. `node scripts/bench-log-to-replay.js <log> --from 22:19:31.8 --to 22:19:42.7 --out
+     src/ble/__tests__/benchReplay/fixtures/<name>.txt`. The log is the bench folder's
+     `nrf.log`, the order on the air at the camera and the only leg a release build has, or
+     the phone's logcat, the order in the app, which redacts `setutc` and `setgps`. The
+     fixture keeps command and line text and times only, never a key, a token or a LoRaWAN id.
+  2. Fill in its `What:` line, and cut the steps another screen sent: every `>` is a write the
+     flow under test must make.
+  3. Beside it, `replayCamera(benchFixture(__dirname, '<name>.txt'))`, a session on
+     `camera.peripheral`, `await camera.play(() => flow(session))`, then assert on the result
+     and on `camera.at('> AI setdid *', 2)`. `play` advances the fake timers itself.
+  4. Revert the fix and watch it fail. A wrong order can fail as a time, not a write: the
+     setdid resend in `stopMonitoring.test.ts` is the same write after 8 s without PR #564.
+
+  It fails, naming the fixture line, on a write that is not the next `>`, on a write before a
+  camera line listed ahead of it, and on a `>` the flow never made. Lines that crossed on the
+  air within 100 ms may be listed in either order; reorder a wider crossing by hand.
 - **Since RNTL 14 (#543), `render`, `renderHook`, `fireEvent`, `act`, `rerender` and `unmount`
   return promises.** Await every one, in a helper too (`renderWithProviders` in
   `tests/setup/utils/testUtils.tsx` is async), or the assertions after it read the tree before

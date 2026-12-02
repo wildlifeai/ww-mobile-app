@@ -92,6 +92,13 @@ export const testDatabase = new Database({ adapter, modelClasses: [...] })
 Without `autosave: false`, `database.unsafeResetDatabase()` also never returns once the
 database has held rows.
 
+### The camera, replayed from the bench
+
+A test of a flow that talks to a WW500 plays back the messages a real camera exchanged on the
+bench, through `tests/setup/helpers/bleReplay.ts`, with fixtures cut from a bench log by
+`scripts/bench-log-to-replay.js`. The tests are in `src/ble/__tests__/benchReplay/`; how to add
+one is in the [testing reference](../../.agents/skills/references/tooling.md).
+
 ---
 
 ## BDD Pattern
