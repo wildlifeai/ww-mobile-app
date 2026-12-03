@@ -2,6 +2,7 @@ import { BleSession } from '../session/createBleSession'
 import { bleEventBus, BleEvent } from '../protocol/eventBus'
 import { commandRegistry, CommandContext, LorawanPingReply, LorawanRadioEvent, parseLorawanRadioLine } from '../protocol/commandRegistry'
 import { log, logWarn } from '../../utils/logger'
+import { hasDevEui } from '../../utils/projectLorawanPing'
 
 /** The gateway's signal at the camera, from the downlink that acknowledged its message. */
 export interface LorawanSignal {
@@ -17,8 +18,9 @@ export interface LorawanSignal {
  * - `not_heard`: the camera sent its test message and nothing acknowledged it.
  * - `busy`: the camera is on the network, but its radio was already sending.
  * - `no_answer`: the camera did not answer a command, or said nothing after it.
+ * - `not_registered`: not tested, the camera's record has no DevEUI (#619).
  */
-export type LorawanTestOutcome = 'heard' | 'no_gateway' | 'not_heard' | 'busy' | 'no_answer'
+export type LorawanTestOutcome = 'heard' | 'no_gateway' | 'not_heard' | 'busy' | 'no_answer' | 'not_registered'
 
 export interface LorawanTestResult {
     outcome: LorawanTestOutcome
@@ -94,8 +96,23 @@ const running = new Map<string, RunningTest>()
  * (#560). `onRetry` hears each new attempt, also of a test another caller
  * started. Each acknowledgement is one of the camera's 10 downlinks a day on
  * The Things Network.
+ *
+ * A camera whose record has no DevEUI (`deviceEui`) is sent nothing, neither
+ * `ping` nor `join`, and the result is `not_registered` (#619). Its messages
+ * reach no project, and on 3 Dec 2026 a join left WILD-JEI5's BLE processor in
+ * its RESET state, deaf to every command until a power cycle, after the
+ * credentials request that follows a join got no answer (ww-hardware #97).
  */
-export function testLorawan(session: TestSession, deviceId: string, onRetry?: LorawanRetryListener): Promise<LorawanTestResult> {
+export function testLorawan(
+    session: TestSession,
+    deviceId: string,
+    deviceEui: string | null | undefined,
+    onRetry?: LorawanRetryListener,
+): Promise<LorawanTestResult> {
+    if (!hasDevEui(deviceEui)) {
+        log("[LoRaWAN] No DevEUI on the camera's record: not tested, nothing sent")
+        return Promise.resolve({ outcome: 'not_registered' })
+    }
     let test = running.get(deviceId)
     if (!test) {
         const created: RunningTest = { listeners: new Set(), attempt: 1, result: Promise.resolve({ outcome: 'no_answer' }) }
@@ -232,8 +249,9 @@ async function uplinkResult(radio: RadioListener): Promise<{ acknowledged?: bool
 
 /**
  * Ask the camera for a check-in now, as the last step of a deployment that
- * requires LoRaWAN, so its first check-in lands on the new deployment (Victor,
- * 27 Nov 2026). Start Monitoring's LoRaWAN test joins a camera whose LoRaWAN is
+ * turns LoRaWAN on (`deploymentLorawanOn`, never for a camera with no DevEUI
+ * on its record, #619), so its first check-in lands on the new deployment
+ * (Victor, 27 Nov 2026). Start Monitoring's LoRaWAN test joins a camera whose LoRaWAN is
  * off before the deployment exists, and a camera can be joined from before;
  * when the deployment then turns LoRaWAN on, the nRF only restarts its check-in
  * timer (handleLorawanConfigChange in ww-hardware stateMachine.c), so without
@@ -384,6 +402,12 @@ function listenToRadio(deviceId: string): RadioListener {
     }
 }
 
+/** Why a camera is not tested and deployed with LoRaWAN off (#619). */
+const NO_DEVEUI = 'the camera has no DevEUI on its record'
+
+/** The deployment log's LoRaWAN line for a camera deployed with LoRaWAN off in a project that requires it (#619). */
+export const LORAWAN_OFF_NO_DEVEUI = `LoRaWAN: off for this deployment, ${NO_DEVEUI}`
+
 /** The LoRaWAN Signal row's words for a result. */
 export function lorawanTestWords(result: LorawanTestResult): { status: string; detail: string } {
     switch (result.outcome) {
@@ -419,6 +443,11 @@ export function lorawanTestWords(result: LorawanTestResult): { status: string; d
                 status: 'No answer',
                 detail: 'The camera did not answer the test. Check it is still connected, then test again.',
             }
+        case 'not_registered':
+            return {
+                status: 'Not tested',
+                detail: `Test skipped: ${NO_DEVEUI}, so it is not registered in Wildlife Watcher. Contact wildlife.ai.`,
+            }
     }
 }
 
@@ -453,6 +482,9 @@ export function lorawanRequiredWarning(result: LorawanTestResult): string | null
             return `${LORAWAN_REQUIRED_WARNING} but no gateway heard the camera's test message.`
         case 'no_answer':
             return `${LORAWAN_REQUIRED_WARNING} but the camera did not answer the network test.`
+        // Beside the registration warning, which says what it means
+        case 'not_registered':
+            return `${LORAWAN_REQUIRED_WARNING} but the network test was skipped: ${NO_DEVEUI}.`
     }
 }
 
@@ -462,16 +494,17 @@ export function lorawanRetryingWarning(attempt: number): string {
 }
 
 /** Start Monitoring's warning for a camera with no DevEUI on its record starts with this. */
-export const LORAWAN_REGISTRATION_WARNING = 'This camera is not registered for LoRaWAN'
+export const LORAWAN_REGISTRATION_WARNING = 'This camera has no DevEUI on its record'
 
 /**
  * Start Monitoring's warning, in a project that requires LoRaWAN, for a camera
  * whose record has no DevEUI: the server links a camera's messages by it, so
  * none would reach the project (#552, ww-website#525). The record comes down
- * with every pull, so this works offline.
+ * with every pull, so this works offline. Such a camera is not tested and is
+ * deployed with LoRaWAN off (#619).
  */
 export function lorawanRegistrationWarning(deviceEui: string | null | undefined): string | null {
-    return deviceEui
+    return hasDevEui(deviceEui)
         ? null
-        : `${LORAWAN_REGISTRATION_WARNING}, so its messages will not reach the project. Contact wildlife.ai.`
+        : `${LORAWAN_REGISTRATION_WARNING}, so its LoRaWAN messages will not reach the project. Contact wildlife.ai.`
 }

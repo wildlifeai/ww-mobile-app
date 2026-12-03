@@ -110,7 +110,7 @@ The `DevDeploymentTestScreen` is a single scrollable page (no accordion). A `Dev
 
 ### 2. AI & Connectivity
 - **AI Model**: dropdown of all registered models, plus "None (no AI)"
-- **LoRaWAN Required**: toggle switch
+- **LoRaWAN Required**: toggle switch, written as op32 at the project's period. A camera with no DevEUI on its record is deployed with LoRaWAN off whatever it says, as on [Start Monitoring](../onboarding/05-DEVICE-FLOWS.md#device-configuration-usedeploymentconfiguration) (#619)
 - **Record GPS in Images**: toggle switch
 
 ### Already deployed
@@ -158,7 +158,7 @@ The flash goes to the device as the project's four columns, through the same `co
 | [`useDeploymentConfiguration.ts`](../../src/hooks/useDeploymentConfiguration.ts) | Shared capture method and flash → OP parameter mapping |
 | [`projectFlash.ts`](../../src/utils/projectFlash.ts) | The flash columns, their option lists and their op values |
 | [`projectDetectionThreshold.ts`](../../src/utils/projectDetectionThreshold.ts) | The detection threshold column and its op16 value |
-| [`projectLorawanPing.ts`](../../src/utils/projectLorawanPing.ts) | The LoRaWAN check-in period column, written as op32 |
+| [`projectLorawanPing.ts`](../../src/utils/projectLorawanPing.ts) | The LoRaWAN check-in period column, written as op32, and whether a deployment turns LoRaWAN on at all (`deploymentLorawanOn`, #619) |
 | [`useDeviceSettings.ts`](../../src/hooks/useDeviceSettings.ts) | `OP_PARAMETER` enum, `FACTORY_DEFAULTS`, `RESET_PRESERVED_OPS` |
 
 ---

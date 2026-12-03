@@ -18,7 +18,7 @@ import { commandRegistry } from '../../../ble/protocol/commandRegistry'
 import { checkSdCard } from '../../../ble/workflows/checkSdCard'
 import {
     testLorawan, lorawanRequiredWarning, lorawanRetryingWarning, LORAWAN_REQUIRED_WARNING, lorawanRegistrationWarning, LORAWAN_REGISTRATION_WARNING,
-    requestLorawanCheckIn, describeLorawanCheckIn,
+    requestLorawanCheckIn, describeLorawanCheckIn, LORAWAN_OFF_NO_DEVEUI,
 } from '../../../ble/workflows/lorawanPing'
 import { sleep } from '../../../utils/helpers'
 import { selfTestCache } from '../../../ble/protocol/selfTestCache'
@@ -26,7 +26,7 @@ import { parseSelfTestBits, SelfTestBit, SD_CARD_POWER_CYCLE_HINT, HM0360_POWER_
 import { useSelfTestAck } from '../../../hooks/useSelfTestAck'
 import { useBleActions } from '../../../providers/BleEngineProvider'
 import { deploymentPingMinutes, useDeploymentConfiguration } from '../../../hooks/useDeploymentConfiguration'
-import { resolveLorawanPingMinutes } from '../../../utils/projectLorawanPing'
+import { deploymentLorawanOn, resolveLorawanPingMinutes } from '../../../utils/projectLorawanPing'
 import { useBle } from '../../../hooks/useBle'
 import { useGPSLocation } from '../../../hooks/useGPSLocation'
 import type { GPSLocation } from '../../../redux/slices/locationSlice'
@@ -463,18 +463,22 @@ export const useStartDeployment = ({
         bleVersion: initPayload?.deviceFirmwareVersion,
     })
 
+    // The record's DevEUI, null when it has none, undefined until the record is read
+    const recordDeviceEui = device ? (device.deviceEui || null) : undefined
+
     // Test whether the LoRaWAN network hears the camera, once per connection,
     // with the same test as the LoRaWAN Signal row (#348, #552). A failure
-    // warns and never stops the deployment. Keyed on the camera's id, not its
-    // record, which changes often: each test uses one of the camera's 10
-    // downlinks a day on The Things Network.
+    // warns and never stops the deployment. Keyed on the camera's id and its
+    // DevEUI, not its record, which changes often: each test uses one of the
+    // camera's 10 downlinks a day on The Things Network. It waits for the
+    // record, because a camera with no DevEUI on it is sent nothing (#619).
     useEffect(() => {
         let isMounted = true;
         const checkLorawan = async () => {
-             if (project?.lorawan_required && bleDevice?.connected && bleSession) {
+             if (project?.lorawan_required && bleDevice?.connected && bleSession && recordDeviceEui !== undefined) {
                   log('[Deployment] Project requires LoRaWAN. Testing the network...')
                   // While the camera tries again the warning says so; the result replaces it (#560)
-                  const result = await testLorawan(bleSession, bleDevice.id, attempt => {
+                  const result = await testLorawan(bleSession, bleDevice.id, recordDeviceEui, attempt => {
                       if (isMounted) setOwnWarning(LORAWAN_REQUIRED_WARNING, lorawanRetryingWarning(attempt))
                   })
                   log(`[Deployment] LoRaWAN test: ${result.outcome}${result.signal ? `, RSSI ${result.signal.rssi} dBm, SNR ${result.signal.snr} dB` : ''}`)
@@ -485,7 +489,7 @@ export const useStartDeployment = ({
         }
         checkLorawan()
         return () => { isMounted = false }
-    }, [project?.lorawan_required, bleDevice?.connected, bleDevice?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+    }, [project?.lorawan_required, bleDevice?.connected, bleDevice?.id, recordDeviceEui]) // eslint-disable-line react-hooks/exhaustive-deps
 
     // A camera with no DevEUI on its record sends messages that reach no
     // project (#552). Needs no connection.
@@ -654,6 +658,11 @@ export const useStartDeployment = ({
             setProgress: progress.setFinishProgress,
         }
 
+        // LoRaWAN on as the project asks, but off for a camera with no DevEUI
+        // on its record, as in a project without it (#619): no metrics read,
+        // op32 0 and 0 on the record, and no check-in request
+        const lorawanOn = deploymentLorawanOn(project.lorawan_required, device?.deviceEui)
+
         try {
             progress.addLog('Retrieving current parameters...')
             progress.setFinishStep('Reading parameters...')
@@ -679,7 +688,7 @@ export const useStartDeployment = ({
             let lorawanRssi: number | undefined
             let lorawanSnr: number | undefined
 
-            if (bleDevice && project?.lorawan_required) {
+            if (bleDevice && lorawanOn) {
                 try {
                     progress.addLog('Reading LoRaWAN metrics...')
                     const networkResp = await bleSession?.execute(commandRegistry.network)
@@ -722,7 +731,7 @@ export const useStartDeployment = ({
                 bleFirmwareId: firmwareIds.bleFirmwareId,
                 himaxFirmwareId: firmwareIds.himaxFirmwareId,
                 // What configuration writes as op32 below, for silence (#532)
-                lorawanPingMinutes: deploymentPingMinutes(project.lorawan_required ?? false, resolveLorawanPingMinutes(project), currentOps) ?? undefined,
+                lorawanPingMinutes: deploymentPingMinutes(lorawanOn, resolveLorawanPingMinutes(project), currentOps) ?? undefined,
                 lorawanRssiAtStart: lorawanRssi,
                 lorawanSnrAtStart: lorawanSnr,
                 startComments: formState.notes,
@@ -775,8 +784,9 @@ export const useStartDeployment = ({
                     // #342. The reset sets op16 to 60, the firmware's default.
                     detectionThreshold: project,
                     // LoRaWAN on or off (op32) as the project asks: its check-in
-                    // period when it is required (#551), 0 (never join) when not
-                    lorawanRequired: project.lorawan_required ?? false,
+                    // period when it is required (#551), 0 (never join) when not,
+                    // or when the camera's record has no DevEUI (#619)
+                    lorawanRequired: lorawanOn,
                     lorawanPingMinutes: resolveLorawanPingMinutes(project),
                 }, cb, opsAfterReset)
             } catch (configError) {
@@ -984,9 +994,10 @@ export const useStartDeployment = ({
             }
 
             // Last: the camera's first check-in now, on this deployment, rather
-            // than a whole period later when the LoRaWAN test joined it already
+            // than a whole period later when the LoRaWAN test joined it already.
+            // With no DevEUI on the record the log says LoRaWAN is off instead (#619).
             if (project.lorawan_required && bleSession) {
-                progress.addLog(describeLorawanCheckIn(await requestLorawanCheckIn(bleSession)))
+                progress.addLog(lorawanOn ? describeLorawanCheckIn(await requestLorawanCheckIn(bleSession)) : LORAWAN_OFF_NO_DEVEUI)
             }
 
             progress.setFinishStep(FINISH_STEP_COMPLETE)

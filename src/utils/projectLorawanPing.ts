@@ -1,6 +1,7 @@
 /**
  * projectLorawanPing: the project's LoRaWAN check-in period, written to the
- * camera as op32 when the project requires LoRaWAN (#551).
+ * camera as op32 when the project requires LoRaWAN (#551) and the camera's
+ * record has a DevEUI (#619).
  *
  * The `projects` row carries it as `lorawan_ping_minutes`, CHECK 60 to 1440,
  * default 240 (ww-backend #407). The website is its only editor: the app's
@@ -40,3 +41,21 @@ export const resolveLorawanPingMinutes = (project?: ProjectLorawanPingColumns | 
         ? minutes
         : DEFAULT_LORAWAN_PING_MINUTES
 }
+
+/**
+ * Whether the camera's record has a DevEUI, the app's one test for a camera
+ * registered in Wildlife Watcher: the server links a camera's LoRaWAN messages
+ * to it by its DevEUI (#552). The record comes down with every pull, so this
+ * works offline.
+ */
+export const hasDevEui = (deviceEui: string | null | undefined): deviceEui is string => !!deviceEui
+
+/**
+ * Whether a deployment turns LoRaWAN on: the project requires it and the
+ * camera's record has a DevEUI. A camera with none is deployed as in a project
+ * without LoRaWAN, op32 0 and 0 on the record (Victor, 3 Dec 2026, #619): its
+ * messages would reach no project, and a join it made on its own can leave its
+ * BLE processor stuck until a power cycle.
+ */
+export const deploymentLorawanOn = (required: boolean | null | undefined, deviceEui: string | null | undefined): boolean =>
+    !!required && hasDevEui(deviceEui)

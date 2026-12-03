@@ -1,4 +1,4 @@
-import { DEFAULT_LORAWAN_PING_MINUTES, resolveLorawanPingMinutes } from '../projectLorawanPing'
+import { DEFAULT_LORAWAN_PING_MINUTES, deploymentLorawanOn, hasDevEui, resolveLorawanPingMinutes } from '../projectLorawanPing'
 
 // #551: the project's check-in period, set on the website (ww-backend #407)
 describe('resolveLorawanPingMinutes', () => {
@@ -16,5 +16,18 @@ describe('resolveLorawanPingMinutes', () => {
         }
         expect(resolveLorawanPingMinutes(null)).toBe(240)
         expect(resolveLorawanPingMinutes({})).toBe(240)
+    })
+})
+
+// #619: a camera with no DevEUI on its record is deployed as in a project without LoRaWAN
+describe('deploymentLorawanOn', () => {
+    it('is on only when the project requires LoRaWAN and the camera has a DevEUI on its record', () => {
+        expect(deploymentLorawanOn(true, '3B4AFAFEFFDA68D8')).toBe(true)
+        expect(deploymentLorawanOn(false, '3B4AFAFEFFDA68D8')).toBe(false)
+        expect(deploymentLorawanOn(null, '3B4AFAFEFFDA68D8')).toBe(false)
+        for (const deviceEui of [undefined, null, '']) {
+            expect(hasDevEui(deviceEui)).toBe(false)
+            expect(deploymentLorawanOn(true, deviceEui)).toBe(false)
+        }
     })
 })
