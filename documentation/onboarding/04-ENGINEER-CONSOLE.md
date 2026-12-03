@@ -299,6 +299,7 @@ Start Monitoring's **Update software**, see [05-DEVICE-FLOWS.md](./05-DEVICE-FLO
 | Flow | What It Does |
 |------|-------------|
 | `DEVICE_CHECK` | The ship check for a finished unit, about five minutes. It resets the settings to factory defaults and leaves the unit on them. First a restart and its self-test, which flags a camera that does not answer before anything else, then firmware and both camera images, the colour camera and its focus lens, the white flash, battery, clocks, SD card, LEDs, light sensor, motion, the black and white camera and the IR flash. One step per screen while it runs, then a pass, warn or fail per step. The operator confirms the LEDs, both flashes and the framing, and taps while waving for the motion test. See [Device-Check.md](../resources/Device-Check.md). |
+| `FOCUS_TEST` | The colour camera's focus lens on the person's own scene, a minute or two: a photo at each of ten lens codes, most of them where a subject 1 to 5 m away is sharp, shown three to a row under its code, and tap one to see it full size. Says whether the lens moved and marks the sharpest photo. Switches to the colour camera when needed and back at the end, and stops at once on a unit with no colour camera. See [Focus Test Screen](#focus-test-screen). |
 | `DEV_DEPLOYMENT_TEST` | Full deployment with the project's capture method and capture flash chosen on screen (the time-of-day window in local time), plus the camera, pictures per trigger, LED brightness, motion-detection light and AI model, and a button that lights the white LED. See [Dev-Deployment-Guide.md](../resources/Dev-Deployment-Guide.md). |
 | `FILE_TRANSFER_TEST` | Sends a test file to the SD card to exercise the `ftx` pipeline end to end. |
 
@@ -374,6 +375,70 @@ and a gallery. What it sends and in what order is in
 
 > [!NOTE]
 > The flash LED hardware is driven by the Himax AI processor (HX6538), not the nRF52 (WW500). The nRF only stores and forwards the OP values; the Himax reads them from CONFIG.TXT during the capture wake cycle.
+
+### Focus Test Screen
+
+**Screen:** `FocusTestScreen.tsx`, with `useFocusTest.ts`; the steps are
+[`focusTest.ts`](../../src/ble/workflows/focusTest.ts) (#614). It tests only the colour (RP3)
+camera's focus lens: whether it moves at all, and which lens code suits a subject at its real
+distance. Point the camera at the subject and keep both still.
+
+In order:
+
+1. `AI slots`, before anything is written. When both slots hold the black and white image, the
+   screen says the unit has no colour camera and stops, having changed nothing.
+2. The capture pre-flight that Capture Picture runs: op10 to 1 and op18 to 0 when they differ (a
+   camera a stopped deployment turned off, a motion test's no-files bit).
+3. op8 to exactly 3 s through `keepAwake`, as the Device Check holds it. The lens forgets its
+   position when the AI processor sleeps, so each `AI vcm` and its photo must share one wake.
+4. The colour camera. On the black and white image, `useCameraSwitch` boots the other slot, and
+   the new image starts on the 3 s timer. Already on the colour image, a wait for a sleep with
+   nothing sent, since op8 sets the timer of the next wake. An unlabelled other slot is tried, and
+   if it does not start as the colour camera the screen says no colour camera was found.
+5. `AI vcm` at the first code, then 3 warm-up photos (`AI capture 3 500`) so the exposure has
+   settled before the photos that are compared. An image without the lens answers the `AI vcm`
+   with `Unrecognised`, and the test stops there.
+6. At each code of `FOCUS_POSITIONS` in [`lensSweep.ts`](../../src/utils/deviceCheck/lensSweep.ts),
+   in order: `AI vcm <code>`, `AI capture 1 500`, `AI txfile <file>`. The codes are 256, 432 to
+   528 in steps of 16, 640 and 1023, from the desk research for
+   [Seeed issue 309](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/309):
+   by Raspberry Pi's tuning for this lens, 432 to 528 covers about 0.4 m to just past infinity,
+   and a subject 1 to 5 m away is sharpest at about 450 to 480. 256, 640 and 1023 span the rest of
+   the range, so a lens that moves shows it. The bench for that issue may retune them, in that one
+   constant. The transfer keeps the processor awake until the next code. The bench sweep's photos
+   were 29 to 54 KB, so at 5 to 10 KB/s ([Capture-Picture.md](../resources/Capture-Picture.md))
+   the ten take a minute or two. The screen counts them and shows each as it arrives.
+7. The verdict, from each photo's size in its `txfile` reply. The lens moved when the largest
+   photo is at least 1.2 times the smallest, the first of the
+   [Device Check's lens rules](../resources/Device-Check.md#the-lens-rules), over all ten photos.
+   The band's photos can be close in size, but a subject sharp in the band is far out of focus at
+   640 and 1023, so a lens that moves gives the spread there, and a stuck lens gives the same
+   photo at every code. The largest is then marked sharpest
+   ([why size](../resources/Device-Check.md#why-the-numbers-come-from-the-camera-not-the-photo)).
+   Otherwise the screen says the lens did not move and marks no photo. The other rules are not
+   applied: on a person's own scene any code can be the sharpest.
+8. Put back on every way out, Stop, leaving the screen and a failure included: the camera image it
+   started on, op10 and op18 if step 2 changed them, then op8. After a dropped link op8 stays
+   owed to `keepAwake` and is paid at the next hold; the screen names anything else it could not
+   put back.
+
+Stop and leaving the screen end the test before its next photo, as on the Device Check; a photo
+already transferring finishes first. The test leaves the flash alone (op34, op13, op9), so a
+camera set to flash flashes for every photo.
+
+Reading it:
+
+- Each photo is labelled with its lens code, not a distance. The distances above come from
+  Raspberry Pi's tuning and are not yet measured on these modules (Seeed issue 309).
+- Codes up to about 256 hold the lens on its back stop, so 0, 128 and 256 gave the same photo
+  (bench, 6 October 2026). The test starts at 256 for that reason.
+- Photos that all look alike mean a stuck lens or a scene without fine detail. Point the camera at
+  something with texture and run again before calling the lens stuck.
+- *The focus lens did not answer (VCM write failed ...)* means the lens driver did not reply.
+
+The code cannot be kept for monitoring yet. The lens forgets it at every sleep, so a
+monitoring photo does not use the code found here
+([Seeed issue 309](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/309)).
 
 ---
 

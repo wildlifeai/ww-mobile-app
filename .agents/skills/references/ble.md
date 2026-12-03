@@ -218,8 +218,9 @@ day are in [traps.md](traps.md).
   packets into an image URI with byte-level progress. Use it whenever a screen needs an image. What
   Capture Picture does around it is in
   [Capture-Picture.md](../../../documentation/resources/Capture-Picture.md). The Device Check
-  is the one exception: it takes about 25 photos and keeps four, so it captures through the
-  registry inside one keepAwake hold and downloads with `workflows/downloadPhoto.ts`. Anything
+  and the Focus Test are the exceptions: the check takes about 25 photos and keeps four, and the
+  focus test must take each photo straight after its `AI vcm`, so both capture through the
+  registry inside one keepAwake hold and download with `workflows/downloadPhoto.ts`. Anything
   else capturing that way needs the same op10/op18 pre-flight and the hold.
 - **A capture can fail or be refused, and the command layer says so (#476).** AI firmware from
   Seeed PR #275 on abandons a capture with `Capture failed after N of M images: <reason>` and
@@ -246,7 +247,10 @@ day are in [traps.md](traps.md).
   while the processor is awake, because the camera powers off with it, so a photo at a lens
   position must follow its `vcm` inside one keepAwake hold. Below about 256 the lens does not
   move at all (bench, 6 October 2026). The Device Check judges focus by JPEG size, see
-  [Device-Check.md](../../../documentation/resources/Device-Check.md).
+  [Device-Check.md](../../../documentation/resources/Device-Check.md). The Focus Test (#614)
+  follows each `vcm` with its photo and that photo's transfer, which keeps the processor awake to
+  the next position, and takes its hold before the camera switch or a sleep: op8 only sets the
+  timer of the next wake.
 - **To measure light, do not take a photo.** `AI light` is about a second, no JPEG, no flash and
   no transfer, against 13 to 50 s for a capture. It is **two-phase**, because the command's reply
   is only an acknowledgement and the reading arrives afterwards as unsolicited telemetry, so the

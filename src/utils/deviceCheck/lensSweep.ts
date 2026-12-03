@@ -15,6 +15,10 @@
  * the same sweep from the console stream, plus a window around the reference
  * unit's peak: a lens pressed by its case still moved on the bench (5 October
  * 2026) but peaked at 1023 instead of 512, so "it moved" is not enough.
+ *
+ * The Focus Test (#614) sweeps the lens once on a person's own scene, where
+ * any code can be the right one, so it keeps only the first rule: the photos
+ * must change across the range, or the lens did not move.
  */
 
 /**
@@ -57,7 +61,11 @@ export const parseDirSizes = (lines: string[]): Map<string, number> => {
     return sizes
 }
 
-const peakOf = (points: SweepPoint[]): number =>
+/** The largest photo over the smallest; the first rule, shared by the Device Check and the Focus Test. */
+export const sizeRatio = (sizes: number[]): number => Math.max(...sizes) / Math.max(1, Math.min(...sizes))
+
+/** The position of the largest photo, the first one on a tie. */
+const peakOf = (points: { position: number; bytes: number }[]): number =>
     points.reduce((best, p) => (p.bytes > best.bytes ? p : best)).position
 
 /**
@@ -72,8 +80,7 @@ export const lensVerdict = (points: SweepPoint[], reference: number | null): Len
         return { status: 'fail', message: 'The sweep did not finish, so the lens could not be judged.' }
     }
 
-    const sizes = points.map(p => p.bytes)
-    const ratio = Math.max(...sizes) / Math.max(1, Math.min(...sizes))
+    const ratio = sizeRatio(points.map(p => p.bytes))
     const peakUp = peakOf(up)
     const peakDown = peakOf(down)
     const ends = [SWEEP_UP[0], SWEEP_UP[SWEEP_UP.length - 1]]
@@ -116,4 +123,64 @@ export const lensVerdict = (points: SweepPoint[], reference: number | null): Len
             ? `The lens moves freely and is sharpest at ${peakUp}. No reference unit yet to compare with.`
             : `The lens moves freely and is sharpest at ${peakUp}, as expected.`,
     }
+}
+
+/**
+ * The Focus Test's lens codes (#614), in the order they are taken, from the
+ * desk research for Seeed issue 309 (`_Documentation/development reports/
+ * 2026-12-03_focusAfterDpd/CLAUDE_309_focus_research.md` in the firmware repo).
+ *
+ * The DW9817 actuator drives both ways around its rest at 512, and Raspberry
+ * Pi's tuning for this lens (`imx708.json`) puts infinity near code 445 with
+ * about 32 codes per dioptre. So 432 to 528, in steps of 16, covers about
+ * 0.4 m to just past infinity, where a subject 1 to 5 m away is sharpest; and
+ * 256, 640 and 1023 span the rest of the range, so a lens that moves gives
+ * photos that differ there (see `focusVerdict`). Codes up to about 256 hold
+ * the lens on its back stop, which is why 0, 128 and 256 gave the same photo
+ * on the app's bench (6 October 2026).
+ *
+ * The bench (309's B3 and B4) may retune these; the flow reads them from here.
+ */
+export const FOCUS_POSITIONS = [256, 432, 448, 464, 480, 496, 512, 528, 640, 1023]
+
+export interface FocusShot {
+    position: number
+    /** Photo file size in bytes, from the camera's `txfile` reply; null when that was not seen */
+    bytes: number | null
+}
+
+export type FocusVerdict =
+    | { status: 'moved'; sharpest: number; ratio: number; message: string }
+    | { status: 'stuck'; ratio: number; message: string }
+    | { status: 'unjudged'; message: string }
+
+/**
+ * The Focus Test's verdict in plain words: whether the lens moved, and where
+ * the photo is sharpest. A stuck lens gets no sharpest photo, since its photos
+ * differ only by noise.
+ *
+ * Moved is the Device Check's size rule over every photo: the largest at
+ * least `MIN_SIZE_RATIO` times the smallest. Most of `FOCUS_POSITIONS` sit in
+ * a narrow band whose photos can be close in size, but the rule still holds,
+ * because the codes that span the range (256, 640 and 1023) are among the
+ * photos. On a lens that moves, a subject sharp in the band is far out of
+ * focus at 640 and 1023, so the spread comes from those, and photos added in
+ * the band can only raise the largest or lower the smallest, never shrink the
+ * ratio. A stuck lens gives the same photo at every code, so the ratio stays
+ * near 1 however many photos there are.
+ */
+export const focusVerdict = (shots: FocusShot[]): FocusVerdict => {
+    const sized = shots.flatMap(s => (s.bytes !== null && s.bytes > 0 ? [{ position: s.position, bytes: s.bytes }] : []))
+    if (sized.length < 2 || sized.length < shots.length) {
+        return { status: 'unjudged', message: 'The camera did not give every photo\'s size, so the lens could not be judged.' }
+    }
+    const ratio = sizeRatio(sized.map(s => s.bytes))
+    if (ratio < MIN_SIZE_RATIO) {
+        return {
+            status: 'stuck', ratio,
+            message: `The lens did not move: the photos hardly change across its range (${ratio.toFixed(2)}x). Either the lens is stuck, or nothing with fine detail is in front of the camera.`,
+        }
+    }
+    const sharpest = peakOf(sized)
+    return { status: 'moved', sharpest, ratio, message: `The lens moves. The sharpest photo is at ${sharpest}.` }
 }

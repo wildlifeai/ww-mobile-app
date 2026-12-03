@@ -52,6 +52,7 @@ export enum CommandNames {
 	RESET_TO_DEFAULTS = "RESET_TO_DEFAULTS",
 	DEV_DEPLOYMENT_TEST = "DEV_DEPLOYMENT_TEST",
 	DEVICE_CHECK = "DEVICE_CHECK",
+	FOCUS_TEST = "FOCUS_TEST",
 
 	// Local commands (UPPERCASE - app-only actions)
 }
@@ -447,6 +448,11 @@ export const COMMANDS: {
 	[CommandNames.DEVICE_CHECK]: {
 		name: CommandNames.DEVICE_CHECK,
 		description: "Ship check for a finished unit: both cameras, the focus lens, LEDs, sensors, SD card and clocks",
+		type: 'process',
+	},
+	[CommandNames.FOCUS_TEST]: {
+		name: CommandNames.FOCUS_TEST,
+		description: "Colour camera focus: a photo at each lens position, to see whether the lens moves and where it is sharpest",
 		type: 'process',
 	},
 }
