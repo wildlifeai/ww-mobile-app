@@ -121,7 +121,8 @@ export const FirmwareStatusScreen = () => {
                     </View>
                 )}
 
-                {!lastChecked && isChecking ? (
+                {/* The cards as soon as `ver` answers, the AI line "Checking…" until its own answer (#613) */}
+                {!lastChecked && isChecking && !statuses.ble.currentVersion ? (
                     <ActivityIndicator animating size="large" color={colors.primary} style={styles.loadingSpinner} />
                 ) : (
                     <>

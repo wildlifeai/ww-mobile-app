@@ -38,9 +38,16 @@ const sleep = () => bleEventBus.emitEvent({ type: 'DEVICE_SIGNAL', signal: Devic
  * `ftx err 6`, as Seeed `dev` 56870445 does once it has begun to sleep and
  * unmounted the card (#555), and takes the file after that. `sleepAt` says
  * whether its Sleep reaches the app before the refusal is handled or a moment
- * after; `never` sends none. Returns the packet types written, in order.
+ * after; `never` sends none. With `selfTest`, each refused FILE_START wakes
+ * the camera as on the wire (WILD-JEI5, 3 Dec 2026): the provisional reading
+ * `Error bits = 0x8000` comes before the refusal and the final one after it.
+ * Returns the packet types written, in order.
  */
-function camera({ refusals, sleepAt }: { refusals: number; sleepAt: 'with_refusal' | 'after' | 'never' }) {
+function camera({ refusals, sleepAt, selfTest }: {
+    refusals: number
+    sleepAt: 'with_refusal' | 'after' | 'never'
+    selfTest?: string
+}) {
     const types: number[] = []
     let refused = 0
     write.mockImplementation(async (_peripheral: unknown, packet: Uint8Array) => {
@@ -48,10 +55,15 @@ function camera({ refusals, sleepAt }: { refusals: number; sleepAt: 'with_refusa
         if (packet[0] === FILE_START) {
             if (refused < refusals) {
                 refused++
+                if (selfTest) say('Error bits = 0x8000')
                 if (sleepAt === 'with_refusal') sleep()
                 // Scheduled first: the refusal can throw out of the emitter
                 if (sleepAt === 'after') setTimeout(sleep, 50)
-                say('ftx err 6')
+                try {
+                    say('ftx err 6')
+                } finally {
+                    if (selfTest) say(`Error bits = ${selfTest}`)
+                }
                 return
             }
             say('ftx ack 0')
@@ -125,21 +137,30 @@ describe('runFileTransferPipeline, a file refused as the camera goes to sleep (#
 })
 
 describe('runFileTransferPipeline, the words for a second ftx err 6 (#602)', () => {
-    const refusedTwice = async () => {
-        camera({ refusals: 2, sleepAt: 'with_refusal' })
+    const refusedTwice = async (selfTest?: string) => {
+        camera({ refusals: 2, sleepAt: 'with_refusal', selfTest })
         const settled = await runFileTransferPipeline(PERIPHERAL, { filename: 'R6B28136.IMG', data: fileOf(8), bleFirmwareVersion: BLE })
             .catch((e: unknown) => e)
         return (settled as { message: string }).message
     }
 
-    it('blames the card when the latest final self-test has bit 11 (no SD card)', async () => {
+    it('blames the card when the final self-test has bit 11 (no SD card)', async () => {
         selfTestCache.record(PERIPHERAL.id, 0x0800)
         expect(await refusedTwice()).toBe(`${CARD_TEXT} (ftx err 6)`)
     })
 
-    it('says the camera went to sleep when the latest final self-test found the card', async () => {
+    it('blames the card when the resend wake sends its provisional reading before the refusal', async () => {
+        // The order WILD-JEI5 sent with no card: 0x8000, ftx err 6, 0x0800, on each wake
+        expect(await refusedTwice('0x0800')).toBe(`${CARD_TEXT} (ftx err 6)`)
+    })
+
+    it('says the camera went to sleep when the final self-test found the card', async () => {
         selfTestCache.record(PERIPHERAL.id, 0x0000)
         expect(await refusedTwice()).toBe(`${SLEEP_TEXT} (ftx err 6)`)
+    })
+
+    it('says the camera went to sleep when each wake ends with the card found', async () => {
+        expect(await refusedTwice('0x0000')).toBe(`${SLEEP_TEXT} (ftx err 6)`)
     })
 
     it('does not blame the card on a provisional reading, which cannot know bit 11', async () => {

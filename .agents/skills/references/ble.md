@@ -45,6 +45,18 @@ day are in [traps.md](traps.md).
   one could write again after a disconnect. The flip side: a cancelled command that was already
   sent no longer holds the queue, so the next one can reach the nRF while the Himax is still
   answering. Cancel when giving up on the device, not to tidy away a poll about to finish.
+- **"AI processor not responding" ends a command only when the caller asks (#613).** The BLE
+  processor sends exactly that line, no count and no reason, when an AI command it passed on had
+  no reply in 10 s or could not be delivered, then sends on the next AI command it holds: the
+  app's 8 s retry of `AI ver` earned a second line 10 s after the first. The line can also come
+  with no app command outstanding, after the BLE processor's own `AI sdused`, and a late reply
+  can follow it. `aiinfo` fails on it; any other AI command only inside
+  `endOnAiNotResponding(...)`, which ends it at once, and `runCommandPipeline` never retries it
+  (`isAiNotResponding`). Firmware Status asks it of `AI ver` and `AI slots`; every other flow
+  still waits out its timeouts until the app decides what the line means for each. A hung AI
+  processor is awake, so a wake does nothing: the BLE processor's `reset`, then a disconnect,
+  pulses /RST and cold-boots it, and the camera advertises again only after its middle button
+  (firmware session, 3 December 2026).
 
 ## Connecting, sleeping, waking
 
@@ -227,8 +239,10 @@ day are in [traps.md](traps.md).
   `runFileTransferPipeline` starts the file once more after the next Sleep (`deviceSleep.ts`,
   #555). A second `ftx err 6` is shown, but it is not always a card problem: a resend that
   crosses the camera's final self-test is refused by the sleep too (Seeed #305). It blames the
-  card only when the latest final self-test reading has bit 11 set, otherwise it says the
-  camera went to sleep (#602).
+  card only when the last final self-test reading (`selfTestCache.getLastFinal`) has bit 11
+  set, otherwise it says the camera went to sleep (#602). Not the latest reading: the resend
+  wakes the camera, which sends its provisional reading before the refusal and its final one
+  after it.
 - **The focus lens forgets its position when the AI processor sleeps.** `AI vcm` only holds
   while the processor is awake, because the camera powers off with it, so a photo at a lens
   position must follow its `vcm` inside one keepAwake hold. Below about 256 the lens does not

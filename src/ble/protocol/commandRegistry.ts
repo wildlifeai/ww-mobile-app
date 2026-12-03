@@ -98,6 +98,24 @@ export const SLEEP_REFUSAL = /^Error: (?:no captures until after the first sleep
 const CAPTURE_REFUSED = new RegExp(`${CAPTURE_FAILED_LINE.source}|${SLEEP_REFUSAL.source}`, 'i');
 
 /**
+ * The BLE processor's word that the AI processor did not answer: an AI command
+ * it sent had no reply within 10 s, or it could not deliver one (no Wake after
+ * two pulses, no IDLE within 3 s of the Wake, the command crossed Sleep twice).
+ * Exactly this text, with no count and no reason (ww-hardware aiStateMachine.c,
+ * BLE 0.30.64). It can arrive with no app command outstanding, since the BLE
+ * processor sends `AI sdused` of its own, and a late reply can still follow it.
+ * `aiinfo` ends on it; any other AI command only through `endOnAiNotResponding`.
+ */
+const AI_NOT_RESPONDING_LINE = /^AI processor not responding/i;
+
+/** The line anywhere in an error message, as a command that ended on it words it. */
+const AI_NOT_RESPONDING_IN_MESSAGE = new RegExp(AI_NOT_RESPONDING_LINE.source.replace(/^\^/, ''), 'i');
+
+/** Whether `error` is a command that AI_NOT_RESPONDING_LINE ended. runCommandPipeline never retries one. */
+export const isAiNotResponding = (error: unknown): boolean =>
+  error instanceof Error && AI_NOT_RESPONDING_IN_MESSAGE.test(error.message);
+
+/**
  * Helper to create a simple single-line matching command.
  */
 export function createSingleLineCommand<T>(
@@ -202,6 +220,41 @@ export function createMultiLineCommand<T>(
         }
       }
     };
+  };
+}
+
+/**
+ * `command`, ended at once by AI_NOT_RESPONDING_LINE as a failure that is not
+ * retried, `<name> failed: AI processor not responding`. Opt-in, per call:
+ *
+ *     session.execute(() => endOnAiNotResponding(commandRegistry.aiver()))
+ *
+ * Firmware Status asks it of `AI ver` and `AI slots` (#613). Every other caller
+ * of an AI command waits out its timeout and retry as before, until the app
+ * decides what the line means for each of them. Once the line has ended the
+ * command, a late reply changes nothing.
+ */
+export function endOnAiNotResponding<T>(command: CommandContext<T>): CommandContext<T> {
+  let notResponding: string | null = null;
+  const parser = (): T => {
+    if (notResponding !== null) throw new Error(`${command.name} failed: ${notResponding}`);
+    return command.parser();
+  };
+  return {
+    ...command,
+    failureMatcher: (line: string) => AI_NOT_RESPONDING_LINE.test(line) || command.failureMatcher(line),
+    match: (line: string) => AI_NOT_RESPONDING_LINE.test(line) || command.match(line),
+    collect: (line: string) => {
+      if (notResponding !== null) return;
+      if (AI_NOT_RESPONDING_LINE.test(line)) {
+        notResponding = line;
+      } else {
+        command.collect(line);
+      }
+    },
+    isComplete: () => notResponding !== null || command.isComplete(),
+    parser,
+    getResult: parser,
   };
 }
 
@@ -404,7 +457,7 @@ export const commandRegistry = {
         free: freeMatch ? parseInt(freeMatch[1], 10) : undefined,
       };
     },
-    { timeoutMs: 12000, retryPolicy: { maxRetries: 0 }, failureRegex: /^(?:AI processor not responding)/i }
+    { timeoutMs: 12000, retryPolicy: { maxRetries: 0 }, failureRegex: AI_NOT_RESPONDING_LINE }
   ),
   wake: createSingleLineCommand<boolean>(
     'wake',

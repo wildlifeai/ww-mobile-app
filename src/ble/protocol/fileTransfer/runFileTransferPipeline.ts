@@ -56,7 +56,7 @@ import {
   FILE_OPEN_REFUSED_ASLEEP_MESSAGE,
 } from './fileTransferTypes'
 import { selfTestCache } from '../selfTestCache'
-import { SelfTestBit, decodeSelfTest, isProvisional } from '../../../utils/deviceSelfTest'
+import { SelfTestBit, decodeSelfTest } from '../../../utils/deviceSelfTest'
 import { log, logError, logWarn } from '../../../utils/logger'
 
 // Same pattern as NativeModulesSection.tsx — Metro bundles package.json at build time
@@ -118,15 +118,16 @@ function deviceErrorMessage(line: string, code: number, deviceId: string): strin
 
 /**
  * `ftx err 6` blames the card only when the camera says it has none: its
- * latest self-test reading is a final one (bit 15 clear, so bit 11 is real)
- * with bit 11 set. Otherwise the refusal came from an AI processor going to
- * sleep, which since Seeed #305 refuses the resend too (#602).
+ * last final self-test reading (bit 15 clear, so bit 11 is real) has bit 11
+ * set. Otherwise the refusal came from an AI processor going to sleep, which
+ * since Seeed #305 refuses the resend too (#602). The last final reading, not
+ * the latest: the resend wakes the camera, whose provisional reading arrives
+ * before the refusal and its final one after it.
  */
 function deviceErrorText(code: number, deviceId: string): string {
   if (code !== FileTxErrorCode.FILE_OPEN_FAIL) return getErrorMessage(code)
-  const reading = selfTestCache.get(deviceId)
+  const reading = selfTestCache.getLastFinal(deviceId)
   const noCard = reading !== null
-    && !isProvisional(reading.bits)
     && decodeSelfTest(reading.bits).some(issue => issue.bit === SelfTestBit.AI_NO_SD_CARD)
   return noCard ? getErrorMessage(code) : FILE_OPEN_REFUSED_ASLEEP_MESSAGE
 }
