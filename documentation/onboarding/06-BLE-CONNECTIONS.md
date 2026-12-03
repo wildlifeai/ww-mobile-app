@@ -76,6 +76,7 @@ order-dependent — "advertise, then open console" found nothing while
 | Advertise-then-scan finds nothing; scan-then-advertise works | native cache flush blocks the Android scanner past the advertising window | fixed: console skips native removal |
 | Auto-connect to the device just disconnected from | stale cache entry trusted by auto-connect | fixed: `lastSeen` session gate |
 | Firmware Status spinner forever (iOS) | silent no-op when device not connected; no deadline on the check | fixed: error + 30 s deadline + pull-to-refresh |
+| Firmware Status on "Checking…" with the AI processor hung, then "may have gone to sleep" | rows written only once every query ended; `AI ver` and `AI slots` each waited 8 s twice, past the 30 s deadline; a second check ran alongside | fixed (#613): Bluetooth row on `ver`, the check ends on `AI processor not responding`, one check at a time |
 | Transfer dies mid-file (iOS), reason 0x8 | iOS stretches the conn interval; nRF fast-param request deferred and never retried | firmware fix: ww-hardware #30 (0.30.48) |
 
 *Last updated: 21 Jul 2026*
