@@ -1,6 +1,6 @@
 import { bleEventBus, BleEvent } from './eventBus';
 import { ExtendedPeripheral } from '../../redux/slices/devicesSlice';
-import { CommandContext, SLEEP_REFUSAL } from './commandRegistry';
+import { CommandContext, isAiNotResponding, SLEEP_REFUSAL } from './commandRegistry';
 import { BLE_PROTOCOL_RETRIES, BLE_PROTOCOL_TIMINGS } from './protocolConstants';
 import { bleTransport } from './bleTransportController';
 import { writeToDevice } from '../transport';
@@ -188,6 +188,13 @@ function isRetryable(error: Error): boolean {
   // The camera abandoned a capture and said why (#476). Its photos up to then
   // are saved, and a retry would be another capture, not this one again.
   if (msg.includes('CAPTURE FAILED AFTER')) {
+    return false;
+  }
+
+  // The BLE processor said the AI processor did not answer, and the command
+  // asked to end on that (`aiinfo`, `endOnAiNotResponding`; #613). A resend is
+  // another 10 s of silence.
+  if (isAiNotResponding(error)) {
     return false;
   }
 

@@ -16,12 +16,15 @@ jest.mock("../../../redux", () => ({
 const mockHimax: { current: Record<string, unknown> } = { current: {} }
 // And in the Bluetooth processor's
 const mockBle: { current: Record<string, unknown> } = { current: {} }
+// And in the check itself: isChecking, lastChecked, errorMsg
+const mockCheck: { current: Record<string, unknown> } = { current: {} }
 jest.mock("../hooks/useFirmwareStatus", () => ({
 	useFirmwareStatus: () => ({
 		isChecking: false,
 		lastChecked: new Date(),
 		errorMsg: null,
 		checkStatus: jest.fn(),
+		...mockCheck.current,
 		statuses: {
 			ble: { type: "ble", currentVersion: "0.30.57", latestVersion: "0.30.57", latestFirmware: null, isOutdated: false, ...mockBle.current },
 			himax: {
@@ -161,5 +164,45 @@ describe("FirmwareStatusScreen with both processors behind", () => {
 		// The Bluetooth card comes first
 		await fireEvent.press(screen.getAllByText("Update")[0])
 		expect(mockNavigate).toHaveBeenCalledWith("FirmwareUpdateScreen", expect.objectContaining({ target: "ble" }))
+	})
+})
+
+/**
+ * #613: on the first check the screen showed a spinner until every query had
+ * finished, so a hung AI processor hid the Bluetooth version `ver` had given.
+ */
+describe("FirmwareStatusScreen while the AI processor has not answered", () => {
+	afterEach(() => {
+		mockHimax.current = {}
+		mockBle.current = {}
+		mockCheck.current = {}
+	})
+
+	it("shows the Bluetooth version during the first check", async () => {
+		mockCheck.current = { isChecking: true, lastChecked: null }
+		mockHimax.current = { currentVersion: null, latestVersion: null, missingVariant: null }
+		await render(<FirmwareStatusScreen />)
+
+		expect(screen.getByText("Up to date: 0.30.57")).toBeTruthy()
+		expect(screen.getByText("Checking…")).toBeTruthy()
+	})
+
+	it("keeps the spinner until anything has answered", async () => {
+		mockCheck.current = { isChecking: true, lastChecked: null }
+		mockBle.current = { currentVersion: null }
+		mockHimax.current = { currentVersion: null, missingVariant: null }
+		await render(<FirmwareStatusScreen />)
+
+		expect(screen.queryByText("Bluetooth")).toBeNull()
+	})
+
+	it("says the AI processor is not answering", async () => {
+		mockCheck.current = { errorMsg: "The AI processor is not answering. Restart the camera." }
+		mockHimax.current = { currentVersion: "Unknown", missingVariant: null }
+		await render(<FirmwareStatusScreen />)
+
+		expect(screen.getByText("⚠️ The AI processor is not answering. Restart the camera.")).toBeTruthy()
+		expect(screen.getByText("Up to date: 0.30.57")).toBeTruthy()
+		expect(screen.getByText("Version unknown")).toBeTruthy()
 	})
 })
