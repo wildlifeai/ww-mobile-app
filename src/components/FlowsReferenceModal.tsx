@@ -92,6 +92,7 @@ export const getFlowGroups = (): FlowGroup[] => {
             icon: 'play-circle-outline',
             commands: pick([
                     CommandNames.DEVICE_CHECK,
+                    CommandNames.FOCUS_TEST,
                     CommandNames.DEV_DEPLOYMENT_TEST,
                     CommandNames.FILE_TRANSFER_TEST,
             ]),

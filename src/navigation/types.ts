@@ -47,6 +47,7 @@ export interface RootStackParamList extends ParamListBase {
 	DeviceResetScreen: { deviceId: string }
 	DevDeploymentTestScreen: { deviceId: string; bleDeviceId: string }
 	DeviceCheckScreen: { deviceId: string }
+	FocusTestScreen: { deviceId: string }
 
 	StartMonitoringDetailsStep: { projectId?: string; deviceId?: string; bleDeviceId?: string; initPayload?: InitPayload }
 	StopMonitoringDetailsStep: { deploymentId: string; deviceId: string; bleDeviceId: string; initPayload?: InitPayload }

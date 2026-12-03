@@ -1,4 +1,4 @@
-import { SWEEP_DOWN, SWEEP_UP, SweepPoint, lensVerdict, parseDirSizes } from '../lensSweep'
+import { FOCUS_POSITIONS, SWEEP_DOWN, SWEEP_UP, SweepPoint, focusVerdict, lensVerdict, parseDirSizes, sizeRatio } from '../lensSweep'
 
 /** The clean sweep from the bench, 6 October 2026: WILD-5WGJ, batteries in front of the lens. */
 const BENCH_UP: Record<number, number> = {
@@ -54,5 +54,60 @@ describe('lensVerdict', () => {
 
     it('fails a sweep that did not finish', () => {
         expect(lensVerdict(sweep(BENCH_UP).slice(0, 4), null).status).toBe('fail')
+    })
+})
+
+describe('FOCUS_POSITIONS (#614)', () => {
+    it('holds the codes from the Seeed issue 309 research; the bench may retune them', () => {
+        expect(FOCUS_POSITIONS).toEqual([256, 432, 448, 464, 480, 496, 512, 528, 640, 1023])
+    })
+
+    it('spans the lens range in order, which the moved verdict relies on', () => {
+        expect(FOCUS_POSITIONS).toEqual([...FOCUS_POSITIONS].sort((a, b) => a - b))
+        expect(new Set(FOCUS_POSITIONS).size).toBe(FOCUS_POSITIONS.length)
+        expect(FOCUS_POSITIONS).toEqual(expect.arrayContaining([256, 640, 1023]))
+    })
+})
+
+describe('focusVerdict (#614)', () => {
+    const shots = (sizeAt: (position: number) => number | null) => FOCUS_POSITIONS.map(position => ({ position, bytes: sizeAt(position) }))
+    /** A made-up free lens, sharp at 464 and falling to 22000 bytes well away from it */
+    const freeLens = (p: number) => Math.round(22000 + 32000 * Math.exp(-(((p - 464) / 48) ** 2)))
+
+    it('says the lens moves and names the sharpest photo', () => {
+        expect(focusVerdict(shots(freeLens))).toEqual({
+            status: 'moved', sharpest: 464, ratio: 54000 / 22000, message: 'The lens moves. The sharpest photo is at 464.',
+        })
+    })
+
+    it('says the lens moves when the band photos are close together, from the ends of the range', () => {
+        // Within 5% across 432 to 528, as a subject between two codes can give
+        const flatBand = (p: number) => (p >= 432 && p <= 528 ? 40000 + (p % 3) * 600 : p === 1023 ? 21000 : 30000)
+        expect(focusVerdict(shots(flatBand))).toMatchObject({ status: 'moved' })
+    })
+
+    it('says a lens is stuck by the size rule the Device Check uses, and marks no photo', () => {
+        const verdict = focusVerdict(shots(p => 30000 + (p % 3) * 100))
+        expect(verdict.status).toBe('stuck')
+        expect(verdict.message).toMatch(/^The lens did not move: the photos hardly change across its range \(1\.01x\)/)
+        expect(verdict).not.toHaveProperty('sharpest')
+    })
+
+    it('keeps a sharpest photo at an end of the range, where the subject can be', () => {
+        expect(focusVerdict(shots(p => 20000 + p * 10))).toMatchObject({ status: 'moved', sharpest: 1023 })
+    })
+
+    it('names the first of equal photos', () => {
+        expect(focusVerdict(shots(p => (p <= 448 ? 40000 : 30000)))).toMatchObject({ status: 'moved', sharpest: 256 })
+    })
+
+    it('does not judge without the size of every photo', () => {
+        expect(focusVerdict(shots(p => (p === 512 ? null : freeLens(p)))).status).toBe('unjudged')
+        expect(focusVerdict([]).status).toBe('unjudged')
+    })
+
+    it('shares its ratio with the Device Check', () => {
+        expect(sizeRatio([30000, 36000, 33000])).toBe(1.2)
+        expect(sizeRatio([0, 500])).toBe(500)
     })
 })

@@ -84,6 +84,9 @@ From [`lensSweep.ts`](../../src/utils/deviceCheck/lensSweep.ts), which carries t
   else the lens is catching or something moved;
 - the peak is within **128** steps of the reference unit's.
 
+The [Focus Test](../onboarding/04-ENGINEER-CONSOLE.md#focus-test-screen) applies the first rule
+only, through the same `sizeRatio`.
+
 ### Where the photo sizes come from
 
 `AI dir` lists the firmware's current folder, not the photo folder. Writing a photo moves it into

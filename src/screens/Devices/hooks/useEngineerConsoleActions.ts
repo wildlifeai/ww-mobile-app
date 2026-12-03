@@ -160,6 +160,10 @@ export const useEngineerConsoleActions = ({
             navigation.navigate('DeviceCheckScreen', { deviceId: device?.id })
             return
         }
+        if (cmdName === CommandNames.FOCUS_TEST) {
+            navigation.navigate('FocusTestScreen', { deviceId: device?.id })
+            return
+        }
         if (cmdName === CommandNames.DEV_DEPLOYMENT_TEST) {
             navigation.navigate('DevDeploymentTestScreen', { deviceId: device?.id, bleDeviceId: device?.id })
             return

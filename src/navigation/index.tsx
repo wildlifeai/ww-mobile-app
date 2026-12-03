@@ -46,6 +46,7 @@ import { CapturePictureScreen } from "../screens/Devices/CapturePictureScreen"
 import { LightSensorScreen } from "../screens/Devices/LightSensorScreen"
 import { DevDeploymentTestScreen } from "../screens/Devices/DevDeploymentTestScreen"
 import { DeviceCheckScreen } from "../screens/Devices/DeviceCheckScreen"
+import { FocusTestScreen } from "../screens/Devices/FocusTestScreen"
 import { FirmwareUpdateScreen } from "../screens/Devices/FirmwareUpdateScreen"
 import { SoftwareUpdateScreen } from "../screens/Devices/SoftwareUpdateScreen"
 import { FileTransferTestScreen } from "../screens/Devices/FileTransferTestScreen"
@@ -288,6 +289,12 @@ export const MainNavigation = () => {
 							name="DeviceCheckScreen"
 							component={DeviceCheckScreen}
 							options={{ title: "Device Check" }}
+						/>
+
+						<Stack.Screen
+							name="FocusTestScreen"
+							component={FocusTestScreen}
+							options={{ title: "Focus Test" }}
 						/>
 
 						{__DEV__ && (

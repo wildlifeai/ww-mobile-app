@@ -122,6 +122,7 @@ screens/                                  navigation/screens/
 ├── Devices/
 │   ├── DeviceDiscoveryScreen / EngineerConsoleScreen
 │   ├── DevDeploymentTestScreen / DeviceResetScreen / DeviceCheckScreen
+│   ├── FocusTestScreen                   # The colour camera's focus test (#614)
 │   ├── FirmwareUpdateScreen / FirmwareStatusScreen
 │   ├── SoftwareUpdateScreen              # Start Monitoring's Update software (#529)
 │   ├── FileTransferTestScreen / ModelValidationTestScreen
@@ -137,7 +138,8 @@ screens/                                  navigation/screens/
 │       ├── useFirmwareUpdate.ts          # One processor's update, BLE DFU or the Himax pair
 │       ├── useSoftwareUpdate.ts          # Update software's steps on the two (#529)
 │       ├── useMotionDetectionStream.ts
-│       └── useDeviceCheck.ts             # Screen state for the ship check
+│       ├── useDeviceCheck.ts             # Screen state for the ship check
+│       └── useFocusTest.ts               # Screen state for the focus test (#614)
 ├── Projects/
 ```
 
@@ -305,6 +307,7 @@ ble/
     ├── configVerification.ts   # Post-firmware-update CONFIG.TXT handshake
     ├── checkSdCard.ts          # SD card health validation
     ├── deviceCheck.ts          # The ship check's steps (rules in utils/deviceCheck/)
+    ├── focusTest.ts            # The focus test: a photo at each lens position (rule in utils/deviceCheck/lensSweep.ts, #614)
     ├── downloadPhoto.ts        # One photo off the SD card, outside a screen
     ├── selfTestAck.ts          # `selftest ack <bits>`: clears the self-test bits BLE 0.30.64 keeps until reported (#589)
     └── lorawanPing.ts          # LoRaWAN test: does the network hear the camera (join, acknowledgement, signal), its words and warnings; the first and final check-ins
