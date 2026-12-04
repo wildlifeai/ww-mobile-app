@@ -65,8 +65,9 @@ file is the list of things that look like an app bug and are not, and the revers
   camera, not a build. And a second `AI firmware` in the same wake as the first writes the slot
   the camera is running from, because `firmware` targets the slot opposite the selector, which has
   already moved. `AI slots`' "Active slot" is that selector, the slot that boots next. The pair
-  update restarts the camera after each image and checks `AI slots` before each write, and the
-  phone that ran it keeps a record so it can be finished; see
+  update sends both images to the card first, then restarts the camera after each install and
+  checks `AI slots` before each write, and the phone that ran it keeps a record so it can be
+  finished; see
   [Himax-Firmware-Update.md](../../../documentation/resources/Himax-Firmware-Update.md#an-update-that-stopped-between-images).
 - **A selected flash does not mean a flash.** op13 only picks the LED and op34 the mode, and
   op25, the last light verdict, gates the flash only in the light-sensor mode (op34 = 1). In

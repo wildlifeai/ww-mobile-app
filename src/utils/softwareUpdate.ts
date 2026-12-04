@@ -11,8 +11,9 @@ import { aiBuildTime, newestReleaseFirst } from './versionUtils'
 
 /**
  * One step of Update software. `ai` is the AI update as it stands: both
- * images, or the rest of an update left half done. `ai_first_image` stops
- * after image 1, so the Bluetooth update can go between the two.
+ * images, or the rest of an update left half done. `ai_first_image` sends both
+ * images to the card and stops after installing image 1, so the Bluetooth
+ * update can go between the two installs.
  */
 export type SoftwareStep = 'ai_first_image' | 'ble' | 'ai'
 
@@ -62,12 +63,14 @@ export const aiIsBehind = (himax: ProcessorStatus): boolean => {
 }
 
 /**
- * The steps, in order. With both processors behind the AI update writes image
- * 1, the Bluetooth update goes next and image 2 last: across Seeed PR #284 a
- * camera with one processor new and the other old takes no file, and this
- * order never needs one (#527, `firmwareOrder.ts`). It works the same on
- * either side of that change. A half-done AI update has its image 1 in, so
- * the Bluetooth update goes first.
+ * The steps, in order. With both processors behind the AI update sends both
+ * images and installs image 1, the Bluetooth update goes next and image 2's
+ * install last: across Seeed PR #284 a camera with one processor new and the
+ * other old takes no file and answers its AI commands late or once a wake, so
+ * each `AI firmware` must go with both old or both new (#527, #627,
+ * `firmwareOrder.ts`). The Bluetooth update is the restart between the two
+ * installs. It works the same on either side of that change. A half-done AI
+ * update has its image 1 in, so the Bluetooth update goes first.
  */
 export const softwarePlan = ({ ble, himax }: SoftwareStatuses): SoftwareStep[] => {
     const bleBehind = bleIsBehind(ble)

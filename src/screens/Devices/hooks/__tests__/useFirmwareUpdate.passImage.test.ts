@@ -107,11 +107,10 @@ describe('useFirmwareUpdate passImage', () => {
         expect(result.current.fileTransferProgress).not.toBeNull()
         expect(result.current.passImage).toEqual({ filename: 'H6A09A55.IMG', locationPath: 'himax/hm0360.img' })
 
-        // Flash, the AI reset's 4 s wait, then the second image
+        // Both images go to the card before either is installed, so the
+        // second transfer starts as the first ends
         await act(async () => {
             finishTransfer!()
-            await settle()
-            jest.advanceTimersByTime(4000)
             await settle()
         })
 
@@ -130,8 +129,9 @@ describe('useFirmwareUpdate passImage', () => {
 
     // #529: Update software's image 1, with the Bluetooth update next. The new
     // Bluetooth firmware resets the AI processor and the finish restarts the
-    // camera, so this restart only waited out its timeouts (36 s on the bench)
-    it('stops after image 1 for the Bluetooth update without restarting the camera', async () => {
+    // camera, so this restart only waited out its timeouts (36 s on the bench).
+    // Both images are on the card by then, so the finish sends nothing.
+    it('sends both images, then stops after installing image 1 for the Bluetooth update, without restarting the camera', async () => {
         const sent: string[] = []
         const camera = (createBleSession as jest.Mock).getMockImplementation()!
         ;(createBleSession as jest.Mock).mockImplementation((d: any) => {
@@ -149,16 +149,18 @@ describe('useFirmwareUpdate passImage', () => {
             update = result.current.startUpdate({ himaxSource: 'download', stopAfterFirstImage: true })
             await settle()
         })
-        await act(async () => {
-            finishTransfer!()
-            await settle()
-        })
+        for (let image = 0; image < 2; image++) {
+            await act(async () => {
+                finishTransfer!()
+                await settle()
+            })
+        }
 
         expect(await update).toBe(true)
-        expect((runFileTransferPipeline as jest.Mock).mock.calls.length - transfers).toBe(1)
-        expect(sent.filter(line => line.startsWith('AI firmware '))).toHaveLength(1)
+        expect((runFileTransferPipeline as jest.Mock).mock.calls.length - transfers).toBe(2)
+        expect(sent.filter(line => line.startsWith('AI firmware '))).toEqual(['AI firmware H6A09A55.IMG 0x1234'])
         expect(sent).not.toContain('AI reset')
         expect(sent).not.toContain('AI dpd')
-        expect(result.current.pairProgress).toEqual({ total: 2, done: 1 })
+        expect(result.current.pairProgress).toEqual({ total: 2, onCard: 2, done: 1 })
     })
 })

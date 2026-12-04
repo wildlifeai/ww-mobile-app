@@ -6,6 +6,7 @@ import { runFileTransferPipeline } from '../../../../ble/protocol/fileTransfer'
 import { bleEventBus } from '../../../../ble/protocol/eventBus'
 import FirmwareService from '../../../../services/FirmwareService'
 import ReferenceDataService from '../../../../services/ReferenceDataService'
+import { inspectAiImage } from '../../../../utils/aiImage'
 
 jest.mock('@react-native-async-storage/async-storage', () => {
     const store = new Map<string, string>()
@@ -67,12 +68,14 @@ const NIGHT_OLD = 'WW500_C02 10:02:35 Oct  8 2026'
  * A WW500's AI processor, as the finish test's: two slots, `AI firmware`
  * writing the slot opposite the selector and moving the selector there,
  * `AI reset` then `AI dpd` booting the selected slot. `card` is what `AI crc`
- * reports for a file on the SD card (an Error for firmware without it).
+ * reports for a file on the SD card (an Error for firmware without it), and
+ * `dir` what `AI dir` lists, the colour image unless given.
  * `drops` fail the next `AI firmware` commands in turn, after the write when
  * `landed`, and the camera then answers no `AI ver` for `silent` polls.
  */
 const fakeCamera = (options: {
     card?: { crc: string; sizeBytes: number } | Error
+    dir?: string[]
     drops?: Array<{ error: string; landed?: boolean; silent?: number }>
     holdFlash?: boolean
 } = {}) => {
@@ -96,7 +99,7 @@ const fakeCamera = (options: {
         const line: string = build().build()
         sent.push(line)
         if (line === 'battery') return 80
-        if (line === 'AI dir') return [`  487424  ${COLOUR_FILE}`, '1 dirs, 1 files.']
+        if (line === 'AI dir') return options.dir ?? [`  487424  ${COLOUR_FILE}`, '1 dirs, 1 files.']
         if (line === 'AI ver') {
             if (cam.silent > 0) {
                 cam.silent--
@@ -257,7 +260,7 @@ describe('useFirmwareUpdate, flashing an image already on the SD card', () => {
 
         expect(camera.flashes()).toEqual(['AI firmware H6930K26.IMG'])
         expect(ReferenceDataService.getLatestHimaxByVariant).not.toHaveBeenCalled()
-        expect(result.current.pairProgress).toEqual({ total: 1, done: 1 })
+        expect(result.current.pairProgress).toEqual({ total: 1, onCard: 1, done: 1 })
         expect(result.current.newVersion).toBe('WW500_C02 20:26:00 Sep 30 2026')
     })
 })
@@ -266,7 +269,7 @@ describe('useFirmwareUpdate, a link that drops during an image', () => {
     beforeEach(() => catalogue(COLOUR))
 
     it('waits for the camera to answer again, then sends the image once more', async () => {
-        const camera = fakeCamera({ drops: [{ error: 'Session Reset', silent: 2 }] })
+        const camera = fakeCamera({ dir: [], drops: [{ error: 'Session Reset', silent: 2 }] })
         const { result } = await open()
 
         expect(await run(result, { himaxSource: 'download' })).toBe(true)
@@ -281,7 +284,7 @@ describe('useFirmwareUpdate, a link that drops during an image', () => {
     // The retry starts with the slot check, so an image whose write landed is
     // not written over the other camera's slot as well
     it('does not write an image again whose write landed before the link dropped', async () => {
-        const camera = fakeCamera({ drops: [{ error: 'DEVICE_DISCONNECTED', landed: true }] })
+        const camera = fakeCamera({ dir: [], drops: [{ error: 'DEVICE_DISCONNECTED', landed: true }] })
         const { result } = await open()
 
         expect(await run(result, { himaxSource: 'download' })).toBe(true)
@@ -294,7 +297,7 @@ describe('useFirmwareUpdate, a link that drops during an image', () => {
     })
 
     it('fails when the link drops again on the retry', async () => {
-        const camera = fakeCamera({ drops: [{ error: 'Session Reset' }, { error: 'Session Reset' }] })
+        const camera = fakeCamera({ dir: [], drops: [{ error: 'Session Reset' }, { error: 'Session Reset' }] })
         const { result } = await open()
 
         expect(await run(result, { himaxSource: 'download' })).toBe(false)
@@ -316,7 +319,7 @@ describe('useFirmwareUpdate, what the camera says during the flash', () => {
     // The AI processor says Wake each time it wakes, the transfer's wake
     // included, and that Wake used to move the phase past the transfer
     it('moves the phase on the Wake after the flash command only, and on the erase', async () => {
-        const camera = fakeCamera({ holdFlash: true })
+        const camera = fakeCamera({ dir: [], holdFlash: true })
         let endTransfer: () => void = () => {}
         ;(runFileTransferPipeline as jest.Mock).mockImplementation(() => new Promise((resolve) => { endTransfer = () => resolve({ crc: 0x1234 }) }))
         const { result } = await open()
@@ -369,7 +372,7 @@ describe('useFirmwareUpdate, what the camera says during the flash', () => {
 describe('useFirmwareUpdate, a link lost during the transfer', () => {
     it('stops the transfer and fails the update', async () => {
         catalogue(COLOUR)
-        fakeCamera()
+        fakeCamera({ dir: [] })
         let signal: AbortSignal | undefined
         ;(runFileTransferPipeline as jest.Mock).mockImplementation((_device: any, options: any) => {
             signal = options.abortSignal
@@ -399,8 +402,11 @@ describe('useFirmwareUpdate, which images an update writes', () => {
 
         expect(await run(result, { himaxSource: 'download', selectedFirmware: { ...COLOUR, cameraVariant: null } })).toBe(true)
 
-        expect(camera.flashes()).toEqual([`AI firmware ${NIGHT_FILE} 0x1234`, `AI firmware ${COLOUR_FILE} 0x1234`])
-        expect(result.current.pairProgress).toEqual({ total: 2, done: 2 })
+        // The colour image is on the card with the release's CRC, so only the night image is sent
+        expect(runFileTransferPipeline).toHaveBeenCalledTimes(1)
+        expect(runFileTransferPipeline).toHaveBeenCalledWith(device, expect.objectContaining({ filename: NIGHT_FILE }))
+        expect(camera.flashes()).toEqual([`AI firmware ${NIGHT_FILE} 0x1234`, `AI firmware ${COLOUR_FILE} 0x1A2B`])
+        expect(result.current.pairProgress).toEqual({ total: 2, onCard: 2, done: 2 })
     })
 
     it('writes the one build it has when the catalogue names no camera', async () => {
@@ -412,7 +418,7 @@ describe('useFirmwareUpdate, which images an update writes', () => {
         expect(await run(result, { himaxSource: 'download' })).toBe(true)
 
         expect(camera.flashes()).toEqual(['AI firmware 26A09A56.IMG 0x1234'])
-        expect(result.current.pairProgress).toEqual({ total: 1, done: 1 })
+        expect(result.current.pairProgress).toEqual({ total: 1, onCard: 1, done: 1 })
     })
 
     it('writes nothing without a build in the catalogue', async () => {
@@ -448,5 +454,18 @@ describe('firmware83Filename', () => {
         ['WW500_C02 10:56:08 Foo  9 2026', 'Bar  9 2026', null, 'OUTPUT.IMG'],
     ])('names %s (build date %s, camera %s) %s', (version, buildDate, variant, name) => {
         expect(firmware83Filename(version, buildDate, variant)).toBe(name)
+    })
+
+    // An image picked on the phone gets the name the website gives the same
+    // build, from the build time inspectAiImage reads in it (#629). A local
+    // build's own copy, H6A09901.IMG here, is named for the make, two minutes on.
+    it.each([
+        ['\0WW500_C02\0\x0009:03:13\0\0\0\0Oct  9 2026\0\0HM0360\0', 'H6A09901.IMG', 'H6A09903.IMG'],
+        ['\0WW500_C02\0\x0008:59:46\0\0\0\0Oct  9 2026\0\0RP3\0', 'output.img', 'R6A09859.IMG'],
+        ['\0WW500_C02\0\0RP3\0', 'output.img', 'R_OUT.IMG'],
+    ])('names an image from the phone whose contents read %j (picked as %s) %s', (content, picked, name) => {
+        const bytes = Uint8Array.from(`ckBS${content}`, ch => ch.charCodeAt(0))
+        const { version, variant } = inspectAiImage(bytes, picked)
+        expect(firmware83Filename(version, null, variant)).toBe(name)
     })
 })

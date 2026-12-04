@@ -2,16 +2,18 @@ import { CameraVariant, parseVariant } from './cameraVariant'
 
 /**
  * Where a camera's AI firmware stands, for Firmware Status, the update screen
- * and Start Monitoring, and which images an update still has to write (#374).
+ * and Start Monitoring, and which images an update still has to install (#374).
  *
- * A pair update writes the other camera's image first and the running
- * camera's last, and the camera starts a written image at its next boot of
- * any kind, a wake from sleep included. An update cut short between the two
- * leaves the camera on the other camera, with the other slot on an older
- * build, and nothing on the camera says so: `AI ver` names the running build
- * only, and `AI slots` labels name a camera, not a build. So the phone that
- * ran the update keeps a record of it (`services/himaxUpdateRecord.ts`), and
- * this weighs the record against what the camera says.
+ * A pair update sends both images to the SD card, then installs the other
+ * camera's image first and the running camera's last, and the camera starts
+ * an installed image at its next boot of any kind, a wake from sleep
+ * included. An update cut short between the two installs leaves the camera on
+ * the other camera, with the other slot on an older build, and nothing on the
+ * camera says so: `AI ver` names the running build only, and `AI slots`
+ * labels name a camera, not a build. So the phone that ran the update keeps a
+ * record of it (`services/himaxUpdateRecord.ts`), and this weighs the record
+ * against what the camera says. One cut short before the first install
+ * changed nothing, and reads as the camera it left.
  */
 
 /** A camera with a build of its own */
@@ -40,23 +42,42 @@ interface LatestBuilds<T extends BuildLike> {
     any?: T | null
 }
 
+/** One image of a pair update, as its record keeps it */
+export interface HimaxUpdateImage {
+    variant: HimaxVariant
+    version: string
+    /** Its 8.3 name on the SD card */
+    filename: string
+    /**
+     * On the camera's SD card and correct: sent by this update, or found there
+     * with the right CRC. Absent in a record from before the update sent both
+     * images first (December 2026), which says nothing about the card.
+     */
+    onCard?: boolean
+    /** The CRC `AI firmware` is given for it, `0x1A2B`: the transfer's, else the release's. Absent when unknown */
+    crc?: string
+}
+
 /**
  * This phone's record of a pair update it ran on a device, saved to disk so it
  * survives a dropped link, a killed app or a flat phone. Only that phone has
- * it: another phone sees the camera alone.
+ * it: another phone sees the camera alone. The update sends both images to
+ * the card before it installs either, and the record is first written just
+ * before the first install, so it never stands for a camera nothing was
+ * installed on.
  */
 export interface HimaxUpdateRecord {
     startedAt: string
     /** The camera the update ends on: the one running when it started */
     endVariant: HimaxVariant
-    /** `AI slots`' selector and `AI ver` before the first write, to tell a camera nothing reached */
+    /** `AI slots`' selector and `AI ver` before the first install, to tell a camera nothing reached */
     startActiveSlot: number | null
     startVersion: string | null
-    /** The pair in the order it is written, the end camera's image last */
-    images: Array<{ variant: HimaxVariant; version: string; filename: string }>
-    /** Images whose `AI firmware` went out, saved before each one is sent: a write whose reply is lost may still have landed */
+    /** The pair in the order it is installed, the end camera's image last, and which of them are on the card */
+    images: HimaxUpdateImage[]
+    /** Images whose `AI firmware` went out, saved before each one is sent: an install whose reply is lost may still have landed */
     sent: number
-    /** Images the camera answered `Firmware update OK` for */
+    /** Images the camera answered `Firmware update OK` for: installed, in order */
     flashed: number
 }
 
@@ -73,7 +94,7 @@ type HimaxStatus<T> =
     | { state: 'outdated' }
     /** The catalogue has one camera's build and the camera is not on it: the update installs both, so it waits (#437) */
     | { state: 'missing_variant'; missingVariant: HimaxVariant }
-    /** An update stopped part way: `plan` is what finishing it writes */
+    /** An update stopped part way: `plan` is what finishing it installs */
     | { state: 'unfinished'; endVariant: HimaxVariant; done: number; total: number; plan: T[] }
 
 const trim = (version?: string | null): string | null => version?.trim() || null
@@ -97,10 +118,10 @@ export const isRunningFromSelectedSlot = (slots: SlotsReply): boolean => {
 }
 
 /**
- * The images an update ending on `endVariant` writes: the other camera's
+ * The images an update ending on `endVariant` installs: the other camera's
  * latest, then the end camera's. The first is dropped when the camera already
  * runs it, the state an update cut short after image 1 leaves, so finishing
- * that writes one image.
+ * that installs one image.
  */
 export const planPair = <T extends BuildLike>(
     endVariant: HimaxVariant,
@@ -124,7 +145,7 @@ const recordStatus = <T extends BuildLike>(
 ): RecordStatus => {
     if (record.sent <= 0) return 'stale'
     if (!current) return 'pending'
-    // The end camera's build as the update wrote it, or a newer one installed since
+    // The end camera's build as the update installed it, or a newer one installed since
     const endBuilds = [record.images[record.images.length - 1]?.version, latest[record.endVariant]?.version].map(trim)
     const allSent = record.sent >= record.images.length
     // Without `slots` (Start Monitoring's check sends nothing, #268) only

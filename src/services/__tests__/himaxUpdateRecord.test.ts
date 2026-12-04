@@ -53,4 +53,27 @@ describe('himaxUpdateRecord', () => {
 
         expect(await himaxUpdateRecord.load('AA:BB')).toBeNull()
     })
+
+    // Since the update sends both images first (#627) each image says whether
+    // it is on the card and the CRC it is installed with
+    it('keeps which images are on the card, and still loads a record from before that', async () => {
+        const now: HimaxUpdateRecord = {
+            ...RECORD,
+            images: [
+                { ...RECORD.images[0], onCard: true, crc: '0x1A2B' },
+                { ...RECORD.images[1], onCard: false },
+            ],
+        }
+        await himaxUpdateRecord.save('AA:BB', now)
+        expect(await himaxUpdateRecord.load('AA:BB')).toEqual(now)
+
+        // RECORD is the shape saved until December 2026
+        await himaxUpdateRecord.save('CC:DD', RECORD)
+        expect(await himaxUpdateRecord.load('CC:DD')).toEqual(RECORD)
+
+        await AsyncStorage.setItem('himaxUpdate:pending:EE:FF', JSON.stringify({
+            ...RECORD, images: [{ ...RECORD.images[0], onCard: 'yes' }, RECORD.images[1]],
+        }))
+        expect(await himaxUpdateRecord.load('EE:FF')).toBeNull()
+    })
 })

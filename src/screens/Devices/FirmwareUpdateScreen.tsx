@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { View, StyleSheet, ScrollView } from 'react-native'
+import { Alert, View, StyleSheet, ScrollView } from 'react-native'
 import { Button, ActivityIndicator, ProgressBar, IconButton, RadioButton, Checkbox } from 'react-native-paper'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRoute, useNavigation } from '@react-navigation/native'
@@ -14,10 +14,12 @@ import { FileTransferProgressCard } from '../../components/FileTransferProgressC
 import { useFirmwareUpdate, FirmwareTarget, HimaxFirmwareSource, firmware83Filename } from './hooks/useFirmwareUpdate'
 import { useFirmwareOnPhone } from '../../hooks/useOfflineFiles'
 import Firmware from '../../database/models/Firmware'
-import { finishSummary } from '../../utils/firmwareWords'
+import { finishSummary, friendlyVersion } from '../../utils/firmwareWords'
 import { isDfuBootloader } from '../../utils/helpers'
 import { pickBleFirmwareFile, discardBleFirmwareFile } from '../../services/bleFirmwareFile'
-import { classifyHimax } from '../../utils/himaxFirmwareState'
+import { AiImageFile, discardAiImageFile, pickAiImageFile } from '../../services/aiImageFile'
+import { inspectAiImage } from '../../utils/aiImage'
+import { classifyHimax, HimaxVariant } from '../../utils/himaxFirmwareState'
 
 const TARGET_TITLES: Record<FirmwareTarget, string> = {
     ble: 'BLE Firmware Update',
@@ -43,6 +45,23 @@ const variantFromFilename = (filename: string): 'RP3' | 'HM0360' | null => {
     if (c === 'H') return 'HM0360'
     return null
 }
+
+/**
+ * Which camera an AI image picked on the phone is for, when the file does not
+ * say (`utils/aiImage.ts`): its name on the card starts with that camera's
+ * letter. Null when cancelled.
+ */
+const askCamera = (fileName: string, build: string): Promise<HimaxVariant | null> =>
+    new Promise(resolve => Alert.alert(
+        'Which camera is this image for?',
+        `${fileName}, ${build}. The file does not say which camera it was built for.`,
+        [
+            { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
+            { text: VARIANT_META.RP3.label, onPress: () => resolve('RP3') },
+            { text: VARIANT_META.HM0360.label, onPress: () => resolve('HM0360') },
+        ],
+        { cancelable: true, onDismiss: () => resolve(null) },
+    ))
 
 /** Compact "7 Jul 23:35" from a firmware version string like "WW500_C02 23:35:10 Jul  7 2026". */
 const shortBuild = (version?: string | null): string => {
@@ -88,6 +107,8 @@ export const FirmwareUpdateScreen = () => {
         cameraSlots,
         updateRecord,
         pairProgress,
+        bleBehind,
+        stoppedAfterFirstImage,
         startUpdate,
         cancelUpdate,
     } = useFirmwareUpdate({ target, device })
@@ -96,6 +117,11 @@ export const FirmwareUpdateScreen = () => {
     // USB / external power (bench setups read the battery rail as ~0-5%).
     const [externalPowerConfirmed, setExternalPowerConfirmed] = useState(false)
     const [showAdvanced, setShowAdvanced] = useState(false)
+    // Advanced: send the AI images again even when the card holds them (the
+    // firmware cannot delete a file). It counts only while Advanced is open,
+    // so a tick nobody can see never changes an update
+    const [resendFiles, setResendFiles] = useState(false)
+    const resend = showAdvanced && resendFiles
     
     useEffect(() => {
         // Force a re-sync of firmware data when entering this screen
@@ -225,6 +251,8 @@ export const FirmwareUpdateScreen = () => {
     // still the SD card - no download, no BLE transfer, ~2 min total.
     const pairInDb = !!(latestByVariant?.rp3 && latestByVariant?.hm)
     const pairSource: HimaxFirmwareSource | null = pairOnSd ? 'sdcard' : (pairInDb ? 'download' : null)
+    // What the button does: "Send the files again" downloads and sends both, whatever the card has
+    const pairShown: HimaxFirmwareSource | null = resend && pairSource ? 'download' : pairSource
     // One camera's build in the catalogue: the pair cannot start, a sync cannot
     // fetch a build that was never uploaded, and the SD card source needs both
     // rows too, so the screen names the missing camera instead (#437)
@@ -292,6 +320,41 @@ export const FirmwareUpdateScreen = () => {
             await startUpdate({ bleFile: file })
         } finally {
             await discardBleFirmwareFile(file)
+        }
+    }
+
+    // AI: an image picked on the phone, for a test build the catalogue does not
+    // have, sent and installed as one image. Its name on the card is the one
+    // the website gives the same build, from the build time in the file
+    const flashPhoneImage = async () => {
+        let file: AiImageFile | null
+        try {
+            file = await pickAiImageFile()
+        } catch (e) {
+            logWarn('[FW Update Screen] Picking an AI image failed:', e)
+            return
+        }
+        if (!file) return
+        try {
+            const info = inspectAiImage(file.bytes, file.name)
+            if (!info.isAiImage) {
+                Alert.alert('Not an AI processor image', `${file.name} does not start the way a WW500 AI processor image does, so nothing was sent.`)
+                return
+            }
+            const build = info.version ? friendlyVersion(info.version, true) : 'no build time in the file'
+            const variant = info.variant ?? await askCamera(file.name, build)
+            if (!variant) return
+            await startUpdate({
+                himaxFile: {
+                    name: file.name,
+                    bytes: file.bytes,
+                    filename: firmware83Filename(info.version, null, variant),
+                    variant,
+                    version: info.version,
+                },
+            })
+        } finally {
+            await discardAiImageFile(file)
         }
     }
 
@@ -442,17 +505,26 @@ export const FirmwareUpdateScreen = () => {
                             contradict it (bench, 10 October 2026) */}
                         {!unfinished && (
                             <WWText variant="bodyMedium" style={[styles.marginBottom8, { color: colors.onSurfaceVariant }]}>
-                                {pairSource === 'sdcard'
-                                    ? `Flashes the ${VARIANT_META.RP3.emoji} colour and ${VARIANT_META.HM0360.emoji} night-IR images from the SD card in two passes (about 2 minutes).`
-                                    : pairSource === 'download'
-                                        ? `Downloads the ${VARIANT_META.RP3.emoji} colour and ${VARIANT_META.HM0360.emoji} night-IR images from the cloud and sends them over Bluetooth (about 3 minutes, keep the phone nearby).`
-                                        : 'Flashes the colour and night-IR camera images in two passes.'}
+                                {pairShown === 'sdcard'
+                                    ? `Checks the ${VARIANT_META.RP3.emoji} colour and ${VARIANT_META.HM0360.emoji} night-IR images on the SD card, sends any that do not match the release, then installs them one after the other (about 2 minutes).`
+                                    : pairShown === 'download'
+                                        ? `Downloads the ${VARIANT_META.RP3.emoji} colour and ${VARIANT_META.HM0360.emoji} night-IR images from the cloud, sends both to the SD card over Bluetooth, then installs them one after the other (about 3 minutes, keep the phone nearby).`
+                                        : 'Sends the colour and night-IR camera images to the SD card, then installs them one after the other.'}
                                 {' '}The device finishes on the camera it is using now.
                             </WWText>
                         )}
                         {unfinished && (
                             <WWText variant="bodySmall" style={[styles.marginBottom8, { color: colors.error }]}>
                                 {unfinished}
+                            </WWText>
+                        )}
+                        {/* #527: image 2's install cannot go across an older Bluetooth
+                            firmware, so the update stops after image 1 for it */}
+                        {bleBehind && (
+                            <WWText variant="bodySmall" style={[styles.marginBottom8, { color: colors.error }]}>
+                                {unfinished
+                                    ? "The Bluetooth firmware is older than the catalogue's. Update it first, then finish this update: image 2 cannot be installed across it."
+                                    : "The Bluetooth firmware is older than the catalogue's, so this sends both images, installs the first and stops. Update the Bluetooth firmware next, then finish this update here."}
                             </WWText>
                         )}
                         {missingVariant && (
@@ -470,14 +542,18 @@ export const FirmwareUpdateScreen = () => {
                         )}
                         <Button
                             mode="contained"
-                            onPress={() => pairSource && startUpdate({ himaxSource: pairSource })}
+                            onPress={() => pairSource && startUpdate({
+                                himaxSource: pairShown ?? pairSource,
+                                resendFiles: resend,
+                                stopAfterFirstImage: bleBehind,
+                            })}
                             loading={!isPreflightDone}
                             disabled={!isPreflightDone || !pairSource || !batteryGateOk}
                         >
                             <WWText>
                                 {unfinished
                                     ? 'Finish update'
-                                    : pairSource === 'download' ? 'Update both cameras (cloud)' : 'Update both cameras'}
+                                    : pairShown === 'download' ? 'Update both cameras (cloud)' : 'Update both cameras'}
                             </WWText>
                         </Button>
                         {!batteryGateOk && (
@@ -553,6 +629,29 @@ export const FirmwareUpdateScreen = () => {
                                 </RadioButton.Group>
                             </View>
                         )}
+
+                        <View style={styles.overrideRow}>
+                            <Checkbox.Android
+                                status={resendFiles ? 'checked' : 'unchecked'}
+                                onPress={() => setResendFiles(v => !v)}
+                            />
+                            <WWText
+                                variant="bodyMedium"
+                                style={[styles.flex1, { color: colors.onSurfaceVariant }]}
+                                onPress={() => setResendFiles(v => !v)}
+                            >
+                                Send the files again, even when the card already has them
+                            </WWText>
+                        </View>
+
+                        <Button
+                            mode="outlined"
+                            style={styles.marginTop12}
+                            onPress={flashPhoneImage}
+                            disabled={!isPreflightDone || !batteryGateOk}
+                        >
+                            <WWText>Flash an image from this phone</WWText>
+                        </Button>
                     </View>
                 )}
 
@@ -661,8 +760,24 @@ export const FirmwareUpdateScreen = () => {
                 </View>
                 )}
 
+                {/* ── Stopped for the Bluetooth update (#527) ── */}
+                {isComplete && !isUpdating && stoppedAfterFirstImage && (
+                    <View style={[styles.successBox, { marginBottom: spacing * 2 }]}>
+                        <View style={styles.successHeader}>
+                            <IconButton icon="check-circle" iconColor="#A5D6A7" size={28} style={styles.margin0} />
+                            <WWText variant="titleMedium" style={styles.successTitle}>
+                                Image 1 of 2 Installed
+                            </WWText>
+                        </View>
+                        <WWText variant="bodyMedium" style={styles.successText}>
+                            Image 2 is on the camera's SD card. Update the Bluetooth firmware next, from Firmware
+                            Status, then open this screen again and tap Finish update.
+                        </WWText>
+                    </View>
+                )}
+
                 {/* ── Success Panel ── */}
-                {isComplete && !isUpdating && (
+                {isComplete && !isUpdating && !stoppedAfterFirstImage && (
                     <View style={[styles.successBox, { marginBottom: spacing * 2 }]}>
                         <View style={styles.successHeader}>
                             <IconButton icon="check-circle" iconColor="#A5D6A7" size={28} style={styles.margin0} />
@@ -711,8 +826,10 @@ export const FirmwareUpdateScreen = () => {
                     <Button
                         mode="contained"
                         onPress={() => startUpdate({
-                            himaxSource,
-                            selectedFirmware: selectedOption?.type === 'db' ? selectedOption.dbRecord : selectedOption?.filename
+                            himaxSource: resend && selectedOption?.dbRecord ? 'download' : himaxSource,
+                            selectedFirmware: selectedOption?.type === 'db' ? selectedOption.dbRecord : selectedOption?.filename,
+                            resendFiles: resend,
+                            stopAfterFirstImage: bleBehind,
                         })}
                         loading={!isPreflightDone}
                         disabled={!isPreflightDone || !batteryGateOk
@@ -826,6 +943,9 @@ const styles = StyleSheet.create({
     warningInfoText: {
         color: '#FFCC80',
         marginTop: 4,
+    },
+    flex1: {
+        flex: 1,
     },
     successSubText: {
         color: '#E8F5E9',

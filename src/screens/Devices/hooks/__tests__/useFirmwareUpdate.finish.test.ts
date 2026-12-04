@@ -61,6 +61,13 @@ const NIGHT_FILE = firmware83Filename(NIGHT.version, null, 'HM0360')
 const COLOUR_FILE = firmware83Filename(COLOUR.version, null, 'RP3')
 const KEY = 'himaxUpdate:pending:AA:BB'
 const NOT_RESTARTED = 'The camera did not restart into its new image. Nothing more was written.'
+const CRC_REFUSAL = 'Error: CRC mismatch - file 0x1234, expected 0x5678. Flash NOT modified.'
+
+/** The camera answering `command` with `line`: the command reads it as it would off the link */
+const reply = (command: any, line: string) => {
+    command.collect(line)
+    return command.getResult()
+}
 
 interface Image { variant: Variant; version: string }
 
@@ -69,7 +76,8 @@ interface Image { variant: Variant; version: string }
  * `AI firmware` moves to the slot it writes (labelled `unknown` until a cold
  * boot), and `AI reset` then `AI dpd` booting the selected slot, for the
  * first `restarts` of them. Every command it receives is kept in `sent`, with
- * the record on disk at each `AI firmware`.
+ * the record on disk at each `AI firmware`. `refuse` answers the next
+ * `AI firmware` commands in turn: a reason refuses it, null lets it through.
  */
 const fakeCamera = (start: { selector: 0 | 1; running: 0 | 1; images: [Image, Image]; labels: [string, string] }, restarts = Infinity) => {
     const cam = { ...start, images: [...start.images], labels: [...start.labels], resetPending: false }
@@ -79,9 +87,10 @@ const fakeCamera = (start: { selector: 0 | 1; running: 0 | 1; images: [Image, Im
         [COLOUR_FILE]: { variant: 'RP3', version: COLOUR.version },
         [NIGHT_FILE]: { variant: 'HM0360', version: NIGHT.version },
     }
-    const refuse: { next: string | null } = { next: null }
+    const refuse: Array<string | null> = []
     const execute = jest.fn(async (build: any) => {
-        const line: string = build().build()
+        const command = build()
+        const line: string = command.build()
         sent.push(line)
         if (line === 'battery') return 80
         if (line === 'AI dir') return []
@@ -92,16 +101,13 @@ const fakeCamera = (start: { selector: 0 | 1; running: 0 | 1; images: [Image, Im
         if (line.startsWith('AI firmware ')) {
             const stored = await AsyncStorage.getItem(KEY)
             recordAtFlash.push(stored ? JSON.parse(stored) : null)
-            if (refuse.next) {
-                const reason = refuse.next
-                refuse.next = null
-                throw new Error(reason)
-            }
+            const reason = refuse.shift()
+            if (reason) return reply(command, reason)
             const target = cam.selector === 0 ? 1 : 0
             cam.images[target] = files[line.split(' ')[2]]
             cam.labels[target] = 'unknown'
             cam.selector = target
-            return true
+            return reply(command, 'Firmware CRC 0x1234 matched. Firmware update OK. Executes at next reset.')
         }
         if (line === 'AI reset') cam.resetPending = true
         if (line === 'AI dpd' && cam.resetPending && restarts-- > 0) {
@@ -193,7 +199,7 @@ describe('useFirmwareUpdate finishing an update that stopped between its images'
         expect(runFileTransferPipeline).toHaveBeenCalledTimes(1)
         expect(camera.cam.images[camera.cam.running]).toEqual({ variant: 'HM0360', version: NIGHT.version })
         expect(result.current.isComplete).toBe(true)
-        expect(result.current.pairProgress).toEqual({ total: 2, done: 2 })
+        expect(result.current.pairProgress).toEqual({ total: 2, onCard: 2, done: 2 })
         expect(await stored()).toBeNull()
     })
 
@@ -204,19 +210,20 @@ describe('useFirmwareUpdate finishing an update that stopped between its images'
             images: [{ variant: 'RP3', version: COLOUR_OLD }, { variant: 'HM0360', version: NIGHT_OLD }],
             labels: [NAME.RP3, NAME.HM0360],
         })
-        // Image 2's transfer fails, and not in a way a retry covers
-        ;(runFileTransferPipeline as jest.Mock)
-            .mockResolvedValueOnce({ crc: 0x1234 })
-            .mockRejectedValueOnce(new Error('ftx err 1'))
+        // Image 2's install fails, and not in a way a retry covers
+        camera.refuse.push(null, 'Firmware update FAILED (error -3). Existing firmware unchanged.')
 
         const { result } = await open()
         await update(result)
 
         expect(result.current.isFailed).toBe(true)
-        expect(result.current.pairProgress).toEqual({ total: 2, done: 1 })
-        expect(camera.flashes()).toEqual([`AI firmware ${COLOUR_FILE} 0x1234`])
-        expect(camera.recordAtFlash).toEqual([expect.objectContaining({ endVariant: 'HM0360', sent: 1, flashed: 0 })])
-        expect(await stored()).toEqual(expect.objectContaining({ startActiveSlot: 1, startVersion: NIGHT_OLD, sent: 1, flashed: 1 }))
+        expect(result.current.pairProgress).toEqual({ total: 2, onCard: 2, done: 1 })
+        expect(camera.flashes()).toEqual([`AI firmware ${COLOUR_FILE} 0x1234`, `AI firmware ${NIGHT_FILE} 0x1234`])
+        expect(camera.recordAtFlash).toEqual([
+            expect.objectContaining({ endVariant: 'HM0360', sent: 1, flashed: 0 }),
+            expect.objectContaining({ sent: 2, flashed: 1 }),
+        ])
+        expect(await stored()).toEqual(expect.objectContaining({ startActiveSlot: 1, startVersion: NIGHT_OLD, sent: 2, flashed: 1 }))
         expect(NAME[camera.cam.images[camera.cam.running].variant]).toBe(NAME.RP3)
 
         // Try again
@@ -224,7 +231,7 @@ describe('useFirmwareUpdate finishing an update that stopped between its images'
         await update(result)
 
         expect(camera.flashes()).toEqual([`AI firmware ${NIGHT_FILE} 0x1234`])
-        expect(camera.recordAtFlash[1]).toEqual(expect.objectContaining({ sent: 2, flashed: 1, startVersion: NIGHT_OLD }))
+        expect(camera.recordAtFlash[2]).toEqual(expect.objectContaining({ sent: 2, flashed: 1, startVersion: NIGHT_OLD }))
         expect(camera.cam.images[camera.cam.running]).toEqual({ variant: 'HM0360', version: NIGHT.version })
         expect(result.current.isComplete).toBe(true)
         expect(await stored()).toBeNull()
@@ -283,19 +290,42 @@ describe('useFirmwareUpdate finishing an update that stopped between its images'
         expect(await stored()).toEqual(expect.objectContaining({ endVariant: 'HM0360', sent: 2, flashed: 2 }))
     })
 
-    it('stops at a CRC refusal without waiting or trying the image again', async () => {
+    // Seeed's advice of 3 December 2026: a CRC refusal is an old or partial file
+    it('sends an image again after a CRC refusal, installs it, and carries on', async () => {
         const camera = fakeCamera({
             selector: 1, running: 1,
             images: [{ variant: 'RP3', version: COLOUR_OLD }, { variant: 'HM0360', version: NIGHT_OLD }],
             labels: [NAME.RP3, NAME.HM0360],
         })
-        camera.refuse.next = 'aifirmware failed: Error: CRC mismatch - file 0x1234, expected 0x5678. Flash NOT modified.'
+        camera.refuse.push(CRC_REFUSAL)
 
         const { result } = await open()
         await update(result)
 
-        expect(camera.flashes()).toEqual([`AI firmware ${COLOUR_FILE} 0x1234`])
+        expect(camera.flashes()).toEqual([`AI firmware ${COLOUR_FILE} 0x1234`, `AI firmware ${COLOUR_FILE} 0x1234`, `AI firmware ${NIGHT_FILE} 0x1234`])
+        expect((runFileTransferPipeline as jest.Mock).mock.calls.map(call => call[1].filename)).toEqual([COLOUR_FILE, NIGHT_FILE, COLOUR_FILE])
+        // Nothing was written by the refused one, so nothing restarted the camera before the second try
+        const firstRefused = camera.sent.indexOf(`AI firmware ${COLOUR_FILE} 0x1234`)
+        expect(camera.sent.slice(firstRefused + 1, camera.sent.lastIndexOf(`AI firmware ${COLOUR_FILE} 0x1234`))).not.toContain('AI reset')
+        expect(result.current.isComplete).toBe(true)
+        expect(await stored()).toBeNull()
+    })
+
+    it('stops at a second CRC refusal without restarting the camera', async () => {
+        const camera = fakeCamera({
+            selector: 1, running: 1,
+            images: [{ variant: 'RP3', version: COLOUR_OLD }, { variant: 'HM0360', version: NIGHT_OLD }],
+            labels: [NAME.RP3, NAME.HM0360],
+        })
+        camera.refuse.push(CRC_REFUSAL, CRC_REFUSAL)
+
+        const { result } = await open()
+        await update(result)
+
+        expect(camera.flashes()).toEqual([`AI firmware ${COLOUR_FILE} 0x1234`, `AI firmware ${COLOUR_FILE} 0x1234`])
+        expect(camera.sent).not.toContain('AI reset')
         expect(result.current.isFailed).toBe(true)
+        expect(result.current.errorMsg).toBe(`The camera refused ${COLOUR_FILE}: the file on its SD card does not match (CRC mismatch). Nothing was written.`)
         // Nothing reached the camera, so the record is stale and the next check drops it
         expect(await stored()).toEqual(expect.objectContaining({ sent: 1, flashed: 0 }))
     })
