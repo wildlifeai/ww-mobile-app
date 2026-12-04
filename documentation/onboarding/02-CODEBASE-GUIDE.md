@@ -35,7 +35,7 @@ src/
 ├── database/               # WatermelonDB schema and models
 ├── types/                  # TypeScript type definitions
 ├── hooks/                  # Custom React hooks (BLE, sync, auth)
-├── utils/                  # Utility functions (incl. cameraVariant.ts, firmwareWords.ts, firmwareOrder.ts, softwareUpdate.ts, himaxFirmwareState.ts, flashCameraMatch.ts, networkErrors.ts, cameraHealth.ts)
+├── utils/                  # Utility functions (incl. cameraVariant.ts, firmwareWords.ts, firmwareOrder.ts, softwareUpdate.ts, himaxFirmwareState.ts, aiImage.ts, flashCameraMatch.ts, networkErrors.ts, cameraHealth.ts)
 ├── providers/              # React context providers
 ├── ble/                    # BLE protocol engine (protocol/, session/, command registry)
 ├── features/               # Feature-specific modules (maps)
@@ -135,7 +135,7 @@ screens/                                  navigation/screens/
 │   └── hooks/
 │       ├── useDeviceDiscovery.ts         # Scanner auto-connect + routing
 │       ├── useAutoConnectStateMachine.ts
-│       ├── useFirmwareUpdate.ts          # One processor's update, BLE DFU or the Himax pair
+│       ├── useFirmwareUpdate.ts          # One processor's update, BLE DFU or the Himax pair (both sent, then each installed)
 │       ├── useSoftwareUpdate.ts          # Update software's steps on the two (#529)
 │       ├── useMotionDetectionStream.ts
 │       ├── useDeviceCheck.ts             # Screen state for the ship check
@@ -198,6 +198,7 @@ services/
 ├── OfflinePrefetchService.ts  # Fills both caches after a sync, for the field (#333)
 ├── DfuService.ts              # Firmware updates (Nordic DFU)
 ├── bleFirmwareFile.ts         # A Bluetooth firmware .zip picked on the phone, for the Engineer Console's update
+├── aiImageFile.ts             # An AI processor .img picked on the phone, for the same (#629)
 ├── DeploymentPhotoService.ts  # Deployment photo capture + upload
 ├── SupabaseSyncService.ts     # Bidirectional WatermelonDB ↔ Supabase sync
 ├── OutboxService.ts           # Queues offline operations for sync

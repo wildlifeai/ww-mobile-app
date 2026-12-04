@@ -63,24 +63,30 @@ export const finishSummary = (
     return `${stopped} Finishing installs ${images}${build ? `, ${inSentence(build)},` : ''} and puts the camera back on the ${camera} camera.`
 }
 
-/** One status line while an update runs. */
+/**
+ * One status line while an update runs. An AI update sends both images to the
+ * camera, then installs each (`onCard` counts the ones there), so the image a
+ * line names is the next to send while sending and the next to install after.
+ */
 export const updateStep = (
     target: FirmwareTarget,
     phase: UpdatePhase,
-    pair?: { total: number; done: number } | null,
+    pair?: { total: number; done: number; onCard?: number } | null,
 ): string => {
+    const index = phase === 'transferring' ? pair?.onCard ?? pair?.done ?? 0 : pair?.done ?? 0
     const image = target === 'himax' && pair && pair.total > 1
-        ? ` image ${Math.min(pair.done + 1, pair.total)} of ${pair.total}`
+        ? ` image ${Math.min(index + 1, pair.total)} of ${pair.total}`
         : ''
     switch (phase) {
-        // Between the two images the hook checks the camera again while it
+        // Between the two installs the hook checks the camera again while it
         // boots the first new image: to the operator, that is the restart
         case 'preflight': return pair && pair.done > 0 ? 'Restarting the camera' : 'Checking the camera'
-        case 'downloading': return `Downloading${image}`
+        // Both images download before either is sent
+        case 'downloading': return 'Downloading'
         case 'entering_dfu':
         case 'scanning': return 'Preparing the camera'
-        case 'transferring':
-        case 'sending': return `Sending${image} to the camera`
+        case 'transferring': return `Sending${image} to the camera`
+        case 'sending':
         case 'waking':
         case 'flashing': return target === 'himax'
             ? `Installing${image}, which takes a few minutes`

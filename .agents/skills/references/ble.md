@@ -260,7 +260,15 @@ day are in [traps.md](traps.md).
   `AiFirmwareReply`, `crc_mismatch`, `failed` with the firmware's error code, and
   `cannot_read`, which comes only once the resends after Sleep are used up.
   `aiFirmwareRefusal(error)` reads which from a mark the command puts on its error, so a
-  caller never matches the error's text (Victor, 4 December 2026).
+  caller never matches the error's text (Victor, 4 December 2026). A test's fake camera answers
+  through the command itself, `command.collect(line)` then `command.getResult()`, as the
+  `useFirmwareUpdate` tests do: an error thrown with the right text but no mark reads as nothing.
+- **Two transfers in a row go back to back, with nothing between.** AI firmware before Seeed PR
+  312 goes back to its op8 sleep timer (1 to 2 s) as soon as a transfer ends, so a second file's
+  `FILE_START` has to follow the first's `ftx ack end` at once, or meet a processor on its way to
+  sleep. The AI update (#627) downloads both images and reads `ver` first, and passes the
+  reading as `bleFirmwareVersion` so the second transfer sends no `ver` of its own. Firmware with
+  PR 312 stays awake 10 s after a transfer.
 - **The focus lens forgets its position when the AI processor sleeps.** `AI vcm` only holds
   while the processor is awake, because the camera powers off with it, so a photo at a lens
   position must follow its `vcm` inside one keepAwake hold. Below about 256 the lens does not

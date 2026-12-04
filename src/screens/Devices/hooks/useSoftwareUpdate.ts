@@ -4,19 +4,24 @@ import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
 import { classifyHimax, HimaxVariant } from '../../../utils/himaxFirmwareState'
 import { log } from '../../../utils/logger'
 import { softwarePlan, SoftwareStatuses, SoftwareStep } from '../../../utils/softwareUpdate'
-import { firmware83Filename, HimaxFirmwareSource, useFirmwareUpdate } from './useFirmwareUpdate'
+import { firmware83Filename, HimaxFirmwareSource, PairProgress, useFirmwareUpdate } from './useFirmwareUpdate'
 
 /** How long an AI step waits for the camera to reconnect and be read after the Bluetooth update */
 const CAMERA_BACK_MS = 90000
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
+/** How far an AI update is, in stages: a send and an install per image */
+const stagesDone = (pair: PairProgress) => (pair.onCard + pair.done) / (2 * pair.total)
+
 export type SoftwareUpdateState = 'idle' | 'running' | 'complete' | 'failed'
 
 /**
  * Update software (#529): the steps of `softwarePlan` run one after the other
  * on the two update hooks, the Bluetooth one and the AI one, and read as one
- * update with one bar.
+ * update with one bar. The AI update sends both images to the card before it
+ * installs either, so with both processors behind its first step sends both
+ * and installs image 1, and its last installs image 2 from the card.
  *
  * The plan comes from the hooks' own pre-flight readings, so opening the
  * screen sends the camera nothing more than the update screen does. A retry
@@ -87,7 +92,9 @@ export function useSoftwareUpdate({ device }: { device: ExtendedPeripheral | und
         return true
     }
 
-    // Both images on the SD card already need no transfer, as on the update screen
+    // Both images on the SD card already need no transfer, as on the update
+    // screen. The update checks each image on the card either way, so this
+    // decides only a card file with no CRC to check it against
     const aiSource = (): HimaxFirmwareSource => {
         const { ai: hook, latest: builds } = now.current
         const onSd = (['RP3', 'HM0360'] as HimaxVariant[]).every(variant => {
@@ -157,15 +164,17 @@ export function useSoftwareUpdate({ device }: { device: ExtendedPeripheral | und
     }, [state])
 
     // ── One bar ────────────────────────────────────────────────────
-    // Each step an equal share. An AI step's share runs from the image it
-    // starts at to the one it stops after, read off the pair progress the
-    // first time the run reports it.
+    // Each step an equal share. The AI update's own bar has a stage per send
+    // and per install (send 1, send 2, install 1, install 2), and an AI
+    // step's share runs from the stage it starts at, read off the pair
+    // progress the first time the run reports it, to the one it stops after:
+    // the first step stops after install 1, every stage but the last.
     const step = stepIndex >= 0 ? steps[stepIndex] : undefined
     const aiStart = useRef<number | null>(null)
     useEffect(() => { aiStart.current = null }, [stepIndex])
     useEffect(() => {
         if (step && step !== 'ble' && ai.isUpdating && ai.pairProgress && aiStart.current === null) {
-            aiStart.current = ai.pairProgress.done / ai.pairProgress.total
+            aiStart.current = stagesDone(ai.pairProgress)
         }
     }, [step, ai.isUpdating, ai.pairProgress])
 
@@ -173,8 +182,9 @@ export function useSoftwareUpdate({ device }: { device: ExtendedPeripheral | und
     if (step === 'ble') {
         fraction = ble.progress
     } else if (step && ai.pairProgress) {
-        const lo = aiStart.current ?? ai.pairProgress.done / ai.pairProgress.total
-        const hi = step === 'ai_first_image' ? lo + 1 / ai.pairProgress.total : 1
+        const stages = 2 * ai.pairProgress.total
+        const lo = aiStart.current ?? stagesDone(ai.pairProgress)
+        const hi = step === 'ai_first_image' ? (stages - 1) / stages : 1
         fraction = hi > lo ? (ai.progress - lo) / (hi - lo) : 0
     }
     fraction = Math.min(1, Math.max(0, fraction))
