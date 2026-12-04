@@ -464,7 +464,7 @@ is cached, and steps 6 and 7 read it.
 | 4 | - | Clear GPS | `AI setgps` with `formatGPSString(0, 0, 0)`, see A under [Device Configuration](#device-configuration-usedeploymentconfiguration) (non-blocking) |
 | 5 | 0.3 | Update Database | `DeploymentService.endDeployment()` |
 | 6 | 0.6 | Turn LoRaWAN off | `AI setop 32 0`, only where the cached op 32 is above 0 |
-| 7 | 0.6 | Quiesce Device | `quiesceDevice` with `isEndDeployment: true`: `AI setop 11 0` and `AI setop 7 0` where the cached ops differ |
+| 7 | 0.6 | Quiesce Device | `quiesceDevice` with `isEndDeployment: true`: `AI setop 11 0` and `AI setop 7 0` where the cached ops differ; one failing does not skip the other, and either failing is a warning (#607) |
 | 8 | 0.8 | Disconnect | `dis` |
 
 > [!IMPORTANT]

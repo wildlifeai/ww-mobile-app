@@ -27,13 +27,12 @@ const fakeProgress = () => {
     } as any
 }
 
-/** Stands in for `useDeviceSettings.quiesceDevice`: it clears op11 through the session it is given. */
+/**
+ * Stands in for `useDeviceSettings.quiesceDevice`: it clears op11 through the
+ * session it is given, and rejects when that fails, as the real one does (#607).
+ */
 const quiesceDevice = jest.fn(async (_d: unknown, options?: any) => {
-    try {
-        await options.sessionScope.execute(() => commandRegistry.setop({ index: 11, value: '0' }))
-    } catch {
-        // quiesceDevice logs a failed step and carries on
-    }
+    await options.sessionScope.execute(() => commandRegistry.setop({ index: 11, value: '0' }))
 })
 
 /** The camera sends a line over Bluetooth. */
@@ -91,6 +90,45 @@ describe('endDeploymentSequence against a camera that does not answer', () => {
         expect(progress.steps).toContain(END_DEPLOYMENT_CAMERA_COPY.step)
         expect(progress.logs).toContain(END_DEPLOYMENT_CAMERA_COPY.gaveUp)
         expect(progress.logs).toContain(END_DEPLOYMENT_CAMERA_COPY.notStopped)
+        expect(progress.logs).not.toContain('Device stopped')
+        expect(progress.logs).not.toContain('Warning: Final stop incomplete')
+        expect(progress.logs).toContain('Device disconnected')
+    })
+})
+
+/** #607: a camera that answers, but whose quiesce could not clear both intervals, is not reported stopped. */
+describe('endDeploymentSequence when the quiesce fails on a camera that answers', () => {
+    beforeEach(() => {
+        jest.useFakeTimers()
+        resetLink()
+        mockWrite.mockImplementation(async (_p: unknown, payload: string) => {
+            if (payload === 'ping') say(LORAWAN_OFF)
+            else if (payload === 'AI getop -1') say(`OpParams ${Array(37).fill('0').join(' ')}`)
+            else if (payload.startsWith('AI setdid')) say('Deployment ID set to 00000000-0000-0000-0000-000000000000')
+            else if (payload.startsWith('AI setgps')) say('Device GPS set')
+            else if (payload === 'dis') say('Disconnecting')
+            return true
+        })
+    })
+
+    afterEach(() => {
+        bleTransport.clearAll()
+        rxRouter.clearBuffer(DEVICE_ID)
+        jest.useRealTimers()
+    })
+
+    it('says the stop is incomplete, ends the record and still disconnects', async () => {
+        quiesceDevice.mockImplementationOnce(async () => { throw new Error('Quiesce incomplete: could not clear op 7') })
+        const progress = fakeProgress()
+        let result: { cameraAnswered: boolean } | undefined
+        const ending = run(progress).then(r => { result = r })
+
+        await jest.advanceTimersByTimeAsync(10_000)
+        await ending
+
+        expect(result).toEqual({ cameraAnswered: true })
+        expect(endDeployment).toHaveBeenCalledWith('dep-1', 'user-1', '')
+        expect(progress.logs).toContain('Warning: Final stop incomplete')
         expect(progress.logs).not.toContain('Device stopped')
         expect(progress.logs).toContain('Device disconnected')
     })

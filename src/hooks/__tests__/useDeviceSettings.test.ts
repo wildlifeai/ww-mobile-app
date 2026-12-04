@@ -228,13 +228,37 @@ describe('useDeviceSettings.quiesceDevice', () => {
         expect(sent).toEqual(['AI setop 7 0'])
     })
 
-    it('goes on to the camera enable after a failed write that is not a lost link', async () => {
+    it('goes on to the camera enable after a failed write that is not a lost link, then rejects', async () => {
         const { sent } = camera(opTable({ 7: '60', 10: '0' }), { 'AI setop 7 0': new Error('TIMEOUT') })
         const { result } = await mount()
 
-        await act(() => result.current.quiesceDevice(connected()))
+        let thrown: unknown
+        await act(async () => {
+            await result.current.quiesceDevice(connected()).catch((e) => { thrown = e })
+        })
 
         expect(sent).toEqual(['AI setop 7 0', 'AI setop 10 1'])
+        expect(thrown).toEqual(new Error('Quiesce incomplete: could not clear op 7'))
+    })
+
+    // #607: a camera with either interval still set goes on taking pictures,
+    // so one timing out must not skip the other, nor end in success
+    it.each([
+        ['op 11', ['AI setop 11 0']],
+        ['op 7', ['AI setop 7 0']],
+        ['op 11 and op 7', ['AI setop 11 0', 'AI setop 7 0']],
+    ])('sends both interval writes when %s times out, then rejects naming it', async (ops, lines) => {
+        const timeouts = Object.fromEntries(lines.map((line) => [line, new Error('TIMEOUT')]))
+        const { sent } = camera(opTable({ 7: '60', 11: '1000' }), timeouts)
+        const { result } = await mount()
+
+        let thrown: unknown
+        await act(async () => {
+            await result.current.quiesceDevice(connected(), { isEndDeployment: true }).catch((e) => { thrown = e })
+        })
+
+        expect(sent).toEqual(['AI setop 11 0', 'AI setop 7 0'])
+        expect(thrown).toEqual(new Error(`Quiesce incomplete: could not clear ${ops}`))
     })
 
     it('sends the camera enable once more when the first one fails', async () => {
