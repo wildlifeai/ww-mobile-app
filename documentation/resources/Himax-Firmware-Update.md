@@ -97,7 +97,7 @@ Why it sends two images is under [Dual-Image Update](#dual-image-update-camera-v
 ### Command Registration (`commandRegistry.ts`)
 
 ```typescript
-aifirmware: createSingleLineCommand<boolean>(
+aifirmware: createSingleLineCommand<AiFirmwareReply>(
     'aifirmware',
     (filename: string, crc?: string) => crc ? `AI firmware ${filename} ${crc}` : `AI firmware ${filename}`,
     /Firmware update (OK|FAILED)(?: \(error (-?\d+)\))?/i,
@@ -105,9 +105,9 @@ aifirmware: createSingleLineCommand<boolean>(
       if (match[1].toUpperCase() === 'FAILED') {
          const errorCode = match[2] ? parseInt(match[2], 10) : NaN;
          const errorMsg = FIRMWARE_ERROR_CODES[errorCode] ?? `unknown error (${match[2] ?? '?'})`;
-         throw new Error(`Firmware update failed: ${errorMsg}`);
+         throw firmwareRefused(`Firmware update failed: ${errorMsg}`, { kind: 'failed', code: Number.isNaN(errorCode) ? null : errorCode });
       }
-      return true;
+      return { kind: 'installed' };
     },
     {
       timeoutMs: 120000,               // 2 minute timeout
@@ -116,7 +116,11 @@ aifirmware: createSingleLineCommand<boolean>(
       isLongRunning: true,             // Pauses heartbeats
       requiresExclusiveLock: true,     // Acquires transport lock
       // The CRC check's refusals, before flash is touched
-      failureRegex: /^Error: (?:CRC mismatch .*Flash NOT modified|cannot read '[^']*' for CRC check)/i,
+      failureRegex: new RegExp(`${FIRMWARE_CRC_MISMATCH.source}|${FIRMWARE_CRC_READ_REFUSAL.source}`, 'i'),
+      failureError: (line, message) =>
+        firmwareRefused(message, FIRMWARE_CRC_READ_REFUSAL.test(line) ? { kind: 'cannot_read' } : { kind: 'crc_mismatch' }),
+      // `Error: cannot read '<path>' for CRC check`: usually the card unmounted for the sleep
+      sleepRefusalRegex: FIRMWARE_CRC_READ_REFUSAL,
     }
 )
 ```
@@ -125,9 +129,10 @@ aifirmware: createSingleLineCommand<boolean>(
 - Sends `"AI firmware <filename> [crc]"` over BLE NUS (with CRC validation if provided)
 - Waits up to **120 seconds** for `/Firmware update (OK|FAILED)/i`
 - All intermediate lines (`Wake`, `Error bits`, progress) are **ignored**
-- On `OK` → returns `true`; on `FAILED` → throws with error code
+- On `OK` → resolves `{ kind: 'installed' }`; on `FAILED` → throws, and `aiFirmwareRefusal(error)` reads `{ kind: 'failed', code }` with the firmware's error code. The four replies are the type `AiFirmwareReply` in `commandRegistry.ts`, and `aiFirmwareRefusal` reads which refusal an error was from a mark the command put on it, so the update flow never matches the reply's text
 - On the CRC check's refusal, `Error: CRC mismatch - file 0x%04X, expected 0x%04X. Flash NOT modified.` or `Error: cannot read '%s' for CRC check (%d)`, it throws at once. Until #374 it waited out the 120 s, and the timeout then ran the pass again
-- **No retries** — firmware flash is never automatically retried
+- `Error: cannot read '%s' for CRC check (%d)` is a sleep refusal: an AI processor preparing for sleep has unmounted the card, and nothing was written to flash. `runCommandPipeline` sends the same command again after each Sleep, three times at most, as for every request refused that way ([BLE_Architecture.md](BLE_Architecture.md), Victor, 4 December 2026). A file that is not on the card gets the same line every time, so it fails after the third Sleep
+- **No retries** otherwise: a CRC mismatch, a `FAILED` or a timeout is never sent again
 
 ### Pipeline Execution
 
@@ -374,6 +379,7 @@ The slot selector is only updated after a successful write **and** verify, so a 
 | `TIMEOUT` | No response within 120 seconds |
 | `Firmware update failed (error X)` | HX6538 reported failure |
 | `aifirmware failed: Error: CRC mismatch ... Flash NOT modified.` | The file on the card does not match the CRC sent; refused before flash is touched |
+| `aifirmware failed: Error: cannot read '...' for CRC check (n)` | The file could not be read four times running, each after a Sleep: it is not on the card, or the card is not mounting. Nothing was written |
 | `The camera did not restart into its new image. Nothing more was written.` | The slot check before a write, or the end check, found the camera still on its previous image after a restart |
 | Device disconnects | BLE link lost during update |
 
@@ -451,6 +457,7 @@ The parser ([`useFirmwareUpdate.ts`](../../src/screens/Devices/hooks/useFirmware
 ### Failure Cases
 - [ ] Missing target image file → error -1 → app shows failure
 - [ ] CRC refusal (`Flash NOT modified`) → app shows failure at once, with no retry
+- [ ] `cannot read ... for CRC check` → `AI firmware` sent again after each Sleep, three times at most, then the failure
 - [ ] BLE disconnect during update → app shows failure, device firmware unchanged
 - [ ] 120-second timeout → app shows failure
 

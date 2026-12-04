@@ -1,12 +1,12 @@
 import { bleEventBus, BleEvent } from './eventBus';
 import { ExtendedPeripheral } from '../../redux/slices/devicesSlice';
-import { CommandContext, isAiNotResponding, SLEEP_REFUSAL } from './commandRegistry';
+import { CommandContext, isAiNotResponding, isSleepRefusal } from './commandRegistry';
 import { BLE_PROTOCOL_RETRIES, BLE_PROTOCOL_TIMINGS } from './protocolConstants';
 import { bleTransport } from './bleTransportController';
 import { writeToDevice } from '../transport';
 import { DeviceSignal } from './deviceSignals';
 import { opCache } from './opCache';
-import { SLEEP_REFUSAL_WAIT_MS, waitForNextSleep } from './deviceSleep';
+import { SLEEP_REFUSAL_WAIT_MS, sleepRefusalResends } from './deviceSleep';
 
 export { SLEEP_REFUSAL_WAIT_MS };
 
@@ -198,6 +198,13 @@ function isRetryable(error: Error): boolean {
     return false;
   }
 
+  // Refused on the way to sleep: sent again only after a Sleep, never on the
+  // retry budget's immediate resend, and the refusal stands once
+  // sleepRefusalResends has none left or no Sleep came.
+  if (isSleepRefusal(error)) {
+    return false;
+  }
+
   // Allowed to retry
   if (msg.includes('TIMEOUT') || msg.includes('DEVICE_SLEEP') || msg.includes('DEVICE_BUSY')) {
     return true;
@@ -207,9 +214,6 @@ function isRetryable(error: Error): boolean {
   return true;
 }
 
-/** A refusal that asks for the command after the next Sleep, wherever its command put it in the error message. */
-const SLEEP_REFUSAL_IN_MESSAGE = new RegExp(SLEEP_REFUSAL.source.replace(/^\^/, ''), 'i');
-
 export async function runCommandPipeline<T>(
   peripheral: ExtendedPeripheral,
   commandConstructor: () => CommandContext<T>,
@@ -218,7 +222,7 @@ export async function runCommandPipeline<T>(
   const context = commandConstructor();
   const maxRetries = options?.maxRetries ?? context.retryPolicy?.maxRetries ?? BLE_PROTOCOL_RETRIES.DEFAULT_MAX_RETRIES;
   let attempt = 0;
-  let resentAfterSleep = false;
+  const sleepRefusals = sleepRefusalResends(peripheral.id, options?.signal);
 
   let lockAcquired = false;
   let heartbeatsPaused = false;
@@ -240,6 +244,7 @@ export async function runCommandPipeline<T>(
 
     while (true) {
       try {
+        sleepRefusals.sending();
         const result = await runCommand(peripheral, commandConstructor, options?.signal);
         // One choke point for the op cache, so every caller benefits and no
         // writer can forget it: `getops` fills it, `setop` patches the value
@@ -257,22 +262,18 @@ export async function runCommandPipeline<T>(
         }
         return result;
       } catch (error: any) {
-        // A capture or light check refused between a cold boot and the first
-        // sleep (#476), or one of those or a setting (setop, setdid, setgps,
-        // md; Seeed #207) refused while the processor was going to sleep
-        // (#535). Once it has slept the same command works. Sent again once,
-        // here rather than in every screen, and outside the retry budget.
-        // Still inside this queue task, so nothing else wakes the processor
-        // in between.
-        if (!resentAfterSleep && SLEEP_REFUSAL_IN_MESSAGE.test(error?.message ?? '')) {
-          resentAfterSleep = true;
-          const slept = await waitForNextSleep(peripheral.id, SLEEP_REFUSAL_WAIT_MS, options?.signal);
+        // Refused only because the processor was on its way to sleep, or had
+        // not slept since a cold boot (isSleepRefusal: a capture or light
+        // check, #476 and #535; a setting, setop, setdid, setgps or md, Seeed
+        // #207; a `firmware` that cannot read its file). Once it has slept the
+        // same command works. Sent again after each Sleep, up to
+        // SLEEP_REFUSAL_MAX_RESENDS times, here rather than in every screen,
+        // and outside the retry budget. Still inside this queue task, so
+        // nothing else wakes the processor in between.
+        if (sleepRefusals.mayResend(error)) {
+          const slept = await sleepRefusals.waitForSleep();
           if (options?.signal?.aborted) throw new Error('COMMAND_CANCELLED');
-          if (slept) {
-            // As the transport does after a Sleep: time to enter DPD first
-            await new Promise(r => setTimeout(r, BLE_PROTOCOL_TIMINGS.SLEEP_SETTLE_MS));
-            continue;
-          }
+          if (slept) continue;
         }
 
         if (attempt >= maxRetries || !isRetryable(error)) {
@@ -294,6 +295,7 @@ export async function runCommandPipeline<T>(
       }
     }
   } finally {
+    sleepRefusals.stop();
     // ── Only release what THIS instance acquired ──
     if (heartbeatsPaused) {
       bleEventBus.emitEvent({

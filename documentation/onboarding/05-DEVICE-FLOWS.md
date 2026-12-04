@@ -256,6 +256,13 @@ AI setgps 0°0'0.00"_N_0°0'0.00"_E_0.00_Above           (if recordGpsInImages i
 underscores into spaces and needs six fields; the decimal `lat,lng,alt` sent here before #315 was
 one token it discarded, while still answering `Device GPS set`.
 
+A camera on its way to sleep refuses `setdid`, `setgps`, `setop`, `md`, `AI light` and
+`AI capture` with `Error: going to sleep, try again.` and sets nothing (Seeed #207, #296). No step
+here handles it: the command layer sends the same command again after each of the camera's
+`Sleep`s, three times at most, and only then fails the step with the refusal. The same rule
+covers ending a deployment and Update software's file transfers and `AI firmware`
+([BLE_Architecture.md](../resources/BLE_Architecture.md), "Sent again after Sleep").
+
 > [!IMPORTANT]
 > The legacy OP-based deployment ID approach (`setop 20..27` with UUID chunks) has been removed, firmware no longer supports those parameters. OP 19 and OP 20 are now image directory counters.
 
@@ -454,7 +461,7 @@ is cached, and steps 6 and 7 read it.
 > leaves op10 alone: it skips the camera enable `quiesceDevice` otherwise ends with.
 
 > [!NOTE]
-> **The camera's steps are best effort and capped** (#293), through `createEndDeploymentSession` in `src/ble/session/endDeploymentSession.ts`. The bulk fetch is a probe: one attempt, no retry. The first step the Himax does not answer gives up on the camera, and every later `AI` step is skipped without being sent. All of them together get 20 s, counted from the bulk fetch. `ping` and `dis` are exempt, because the nRF answers them itself. When the camera is given up on, the dialog says "Camera not answering" at once and ends on "Ended. The camera did not answer, so it keeps taking pictures", held for 6 s instead of 1.5 s: the record is ended, but the camera keeps this deployment's settings and goes on capturing. Before this, a camera asleep in its motion loop cost each step its full timeout and retries, about 40 s under a "Disconnecting" spinner (bench, 5 September 2026).
+> **The camera's steps are best effort and capped** (#293), through `createEndDeploymentSession` in `src/ble/session/endDeploymentSession.ts`. The bulk fetch is a probe: one attempt, no retry. The first step the Himax does not answer gives up on the camera, and every later `AI` step is skipped without being sent. All of them together get 20 s, counted from the bulk fetch. `ping` and `dis` are exempt, because the nRF answers them itself. A step the camera refuses on its way to sleep, as `setdid` did on WILD-W3CL (PR #564), is sent again on the camera's `Sleep` (see A under [Device Configuration](#device-configuration-usedeploymentconfiguration)), inside the same 20 s. When the camera is given up on, the dialog says "Camera not answering" at once and ends on "Ended. The camera did not answer, so it keeps taking pictures", held for 6 s instead of 1.5 s: the record is ended, but the camera keeps this deployment's settings and goes on capturing. Before this, a camera asleep in its motion loop cost each step its full timeout and retries, about 40 s under a "Disconnecting" spinner (bench, 5 September 2026).
 
 ### The final LoRaWAN check-in
 
