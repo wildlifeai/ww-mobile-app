@@ -433,7 +433,7 @@ The slot selector is only updated after a successful write **and** verify, so a 
 | `The camera refused <file>: the file on its SD card does not match (CRC mismatch). Nothing was written.` | The file on the card did not match the CRC sent, twice: once before the file was sent again, and once after |
 | `The camera could not read <file> from its SD card, as happens when it is going to sleep. Nothing was written. Try again.` | `Error: cannot read '<path>' for CRC check`, on a file the update had just made sure of, four times running, each after a Sleep |
 | `The camera did not restart into its new image. Nothing more was written.` | The slot check before a write, or the end check, found the camera still on its previous image after a restart |
-| Device disconnects | BLE link lost during update |
+| `BLE connection lost halfway through the update.` | The BLE link dropped during the update, outside a camera restart |
 
 ---
 

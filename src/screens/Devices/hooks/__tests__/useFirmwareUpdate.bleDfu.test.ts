@@ -247,3 +247,50 @@ describe('useFirmwareUpdate, the Bluetooth update', () => {
         expect(await finish(update)).toBe(true)
     })
 })
+
+/**
+ * #611: the DFU drops the link, so the pre-flight runs again once the camera
+ * is back. It read the new build over the one the update started from, and
+ * the result card showed the new version as Previous too, then "Versions match".
+ */
+describe('useFirmwareUpdate, the versions the Bluetooth update reports', () => {
+    /** Update with the link dropping while the DFU runs and back before it ends, then let the pre-flight read the camera again */
+    const updateAcrossTheRestart = async (startsOn: string) => {
+        const camera = fakeCamera({ holdDfu: true })
+        camera.running = startsOn
+        const hook = await open()
+
+        const { update } = await start(hook.result)
+        for (let i = 0; i < 20 && hook.result.current.phase !== 'flashing'; i++) {
+            await act(() => jest.advanceTimersByTimeAsync(500))
+        }
+        await hook.rerender({ device: { ...CAMERA, connected: false } })
+        await hook.rerender({ device: { ...CAMERA, connected: true } })
+        camera.letDfuFinish()
+        expect(await finish(update)).toBe(true)
+        await act(() => jest.advanceTimersByTimeAsync(0))
+        // The pre-flight ran again, on opening and once the camera was back
+        expect(mockBle.events.filter(event => event === 'battery')).toHaveLength(2)
+        expect(hook.result.current.isPreflightDone).toBe(true)
+        return hook
+    }
+
+    it('keeps the version it started from as Previous after the camera comes back', async () => {
+        const { result } = await updateAcrossTheRestart('00.30.63')
+
+        expect(result.current.previousVersion).toBe('0.30.63')
+        expect(result.current.newVersion).toBe('0.30.64')
+
+        // Update software's retry reads the camera afresh
+        await act(async () => { result.current.rerunPreflight() })
+        await act(() => jest.advanceTimersByTimeAsync(0))
+        expect(result.current.previousVersion).toBe('0.30.64')
+    })
+
+    it('reports the same version twice when the same build is installed again', async () => {
+        const { result } = await updateAcrossTheRestart('00.30.64')
+
+        expect(result.current.previousVersion).toBe('0.30.64')
+        expect(result.current.newVersion).toBe('0.30.64')
+    })
+})
