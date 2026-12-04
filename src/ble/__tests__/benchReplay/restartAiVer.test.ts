@@ -1,5 +1,5 @@
 import { createBleSession, BleSession } from '../../session/createBleSession'
-import { commandRegistry } from '../../protocol/commandRegistry'
+import { AI_REPLY_BACKSTOP_MS, commandRegistry } from '../../protocol/commandRegistry'
 import { benchFixture, replayCamera } from '../../../../tests/setup/helpers/bleReplay'
 
 jest.mock('../../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(), logError: jest.fn() }))
@@ -21,9 +21,10 @@ const restartAndRead = async (session: BleSession) => {
 
 /**
  * ww-hardware #88: the app's `AI ver` reaches the nRF while it is still setting
- * the AI processor's clock after the wake. BLE 0.30.63 dropped it, and only the
- * app's retry 8 s later was answered; 0.30.64 holds it and answers it first
- * time. The app reads the right line out of both: the version comes after the
+ * the AI processor's clock after the wake. BLE 0.30.63 dropped it without a
+ * word, and only the app's resend was answered: 8 s later on the bench, 40 s
+ * since #615, which waits for the BLE processor's reply or "AI processor not
+ * responding" first. 0.30.64 holds it and answers it first time. The app reads the right line out of both: the version comes after the
  * wake's own self-test line, never instead of it.
  */
 describe("Update software's restart and read, replayed from the bench (ww-hardware #88)", () => {
@@ -36,12 +37,12 @@ describe("Update software's restart and read, replayed from the bench (ww-hardwa
         expect(camera.timeline.filter(e => e.text === 'AI ver')).toHaveLength(1)
     })
 
-    it('on BLE 0.30.63, which drops it, reads the version from the retry 8 s on', async () => {
+    it('on BLE 0.30.63, which drops it, reads the version from the resend past the backstop', async () => {
         const camera = replayCamera(benchFixture(__dirname, 'restart-ai-ver-dropped-ble-0.30.63-cnkw.txt'))
 
         const read = await camera.play(() => restartAndRead(createBleSession(camera.peripheral)))
 
         expect(read).toEqual({ restarted: true, version: 'WW500_C02 01:36:22 Nov 28 2026', running: 'HM0360 (night/IR)' })
-        expect(camera.at('> AI ver', 2) - camera.at('> AI ver')).toBe(8_000)
+        expect(camera.at('> AI ver', 2) - camera.at('> AI ver')).toBe(AI_REPLY_BACKSTOP_MS)
     })
 })

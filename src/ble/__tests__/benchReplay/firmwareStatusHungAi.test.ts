@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react-native'
 
-import { AI_NOT_ANSWERING_MSG, useFirmwareStatus } from '../../../screens/Devices/hooks/useFirmwareStatus'
+import { useFirmwareStatus } from '../../../screens/Devices/hooks/useFirmwareStatus'
+import { AI_NOT_ANSWERING_MSG } from '../../protocol/commandRegistry'
 import ReferenceDataService from '../../../services/ReferenceDataService'
 import { benchFixture, replayCamera } from '../../../../tests/setup/helpers/bleReplay'
 
@@ -19,7 +20,9 @@ const NIGHT = build('HM0360', 'WW500_C02 01:36:22 Nov 28 2026')
  * 2026. The Bluetooth row stayed on "Checking…" although `ver` had answered,
  * two checks ran at once, and after 30 s the screen said the camera may have
  * gone to sleep, while the BLE processor had twice said the AI processor was
- * not responding. Now the first of those lines ends the check.
+ * not responding. Now the app waits for the line rather than resending at
+ * 8 s, sends `AI ver` once more on the first (#615), and the second ends the
+ * check.
  */
 describe('Firmware Status with a hung AI processor, replayed from the bench (#613)', () => {
     beforeEach(() => {
@@ -29,7 +32,7 @@ describe('Firmware Status with a hung AI processor, replayed from the bench (#61
             (variant === 'RP3' ? COLOUR : NIGHT))
     })
 
-    it('ends on the first "AI processor not responding", keeps the Bluetooth version and says to restart', async () => {
+    it('ends on the second "AI processor not responding", keeps the Bluetooth version and says to restart', async () => {
         const camera = replayCamera(benchFixture(__dirname, 'firmware-status-hung-ai-ble-0.30.64-jei5.txt'))
         // Mounting on a connected camera starts the check, as on the bench
         const { result } = await renderHook(() => useFirmwareStatus({ device: camera.peripheral }))
@@ -39,17 +42,14 @@ describe('Firmware Status with a hung AI processor, replayed from the bench (#61
             await camera.play(async () => {
                 const startedAt = Date.now()
                 // The screen's own call on focus, while the hook's check runs: it
-                // joins that check, so `ver` and `AI ver` go out once each
+                // joins that check, so `ver` goes out once and `AI ver` twice
                 await result.current.checkStatus()
                 endedAt = Date.now() - startedAt
-                // The second line, for the `AI ver` the BLE processor held, comes
-                // 10 s on, to a check that is over
-                await new Promise(resolve => setTimeout(resolve, 12_000))
             })
         })
 
-        expect(endedAt - camera.at('< AI processor not responding')).toBeLessThan(100)
-        expect(camera.at('< AI processor not responding', 2)).toBeLessThan(endedAt + 12_000)
+        expect(camera.at('> AI ver', 2) - camera.at('< AI processor not responding')).toBeLessThan(100)
+        expect(endedAt - camera.at('< AI processor not responding', 2)).toBeLessThan(100)
         expect(camera.timeline.filter(e => e.dir === '>').map(e => e.text)).toEqual(['ver', 'AI ver', 'AI ver'])
         expect(result.current.isChecking).toBe(false)
         expect(result.current.errorMsg).toBe(AI_NOT_ANSWERING_MSG)

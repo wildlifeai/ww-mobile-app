@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 
 import { createBleSession } from '../../../ble/session/createBleSession'
-import { commandRegistry, endOnAiNotResponding, isAiNotResponding } from '../../../ble/protocol/commandRegistry'
+import { AI_NOT_ANSWERING_MSG, commandRegistry, isAiNotResponding } from '../../../ble/protocol/commandRegistry'
 import ReferenceDataService from '../../../services/ReferenceDataService'
 import Firmware from '../../../database/models/Firmware'
 import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
@@ -49,15 +49,6 @@ export interface UseFirmwareStatusReturn {
     checkStatus: () => Promise<void>
     errorMsg: string | null
 }
-
-/**
- * The check's word when the BLE processor says the AI processor is not
- * responding (#613). A hung AI processor is awake, so waking it does nothing:
- * the BLE processor's `reset` restarts the camera once the link drops, and the
- * camera then advertises again only after its middle button.
- */
-export const AI_NOT_ANSWERING_MSG =
-    'The AI processor is not answering. Restart the camera: send reset in the Engineer Console and disconnect, or power cycle it. Then press its middle button to reconnect.'
 
 /** The Bluetooth row for the version `ver` gave, null when it gave none, against the catalogue's latest */
 const bleRow = (currentVersion: string | null, latest: Firmware | null): FirmwareComponentStatus => ({
@@ -151,13 +142,14 @@ export function useFirmwareStatus({ device, initialBleVersion, initialHimaxVersi
             }
 
             // Both AI queries end on the BLE processor's "AI processor not
-            // responding" (#613). Without that, `AI ver` and `AI slots` each
-            // waited 8 s twice on a hung AI processor, past the deadline.
+            // responding", as every AI command does (#613, #615). Without that,
+            // `AI ver` and `AI slots` each waited 8 s twice on a hung AI
+            // processor, past the deadline.
             try {
                 // Query Himax version. The nRF wakes the Himax for any `AI` command,
                 // so no separate wake is needed; `aiver` already allows for the
                 // DPD wake in its timeout.
-                const rawHimaxVer = await session.execute(() => endOnAiNotResponding(commandRegistry.aiver())) as string
+                const rawHimaxVer = await session.execute(() => commandRegistry.aiver()) as string
                 currentHimaxVersion = himaxVersionOf(rawHimaxVer)
             } catch (e) {
                 // Not heard, and no `AI slots` either: the catch below judges
@@ -171,7 +163,7 @@ export function useFirmwareStatus({ device, initialBleVersion, initialHimaxVersi
             let slots: SlotsReply | null = null
             let aiStoppedAnswering = false
             try {
-                slots = await session.execute(() => endOnAiNotResponding(commandRegistry.slots()))
+                slots = await session.execute(() => commandRegistry.slots())
             } catch (e) {
                 // A version heard is judged without the slots, none as above
                 aiStoppedAnswering = isAiNotResponding(e)

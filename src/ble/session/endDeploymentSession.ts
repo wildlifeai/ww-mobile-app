@@ -1,4 +1,5 @@
 import type { CommandContext } from '../protocol/commandRegistry'
+import { isAiNotResponding } from '../protocol/commandRegistry'
 import { ExtendedPeripheral } from '../../redux/slices/devicesSlice'
 import { createBleSession } from './createBleSession'
 import { logWarn } from '../../utils/logger'
@@ -29,7 +30,8 @@ export const CAMERA_NOT_ANSWERING = 'SKIPPED: the camera is not answering'
  * of what was happening. So:
  *
  * - **The first command is a probe:** one attempt, no retry.
- * - **The first timeout gives up on the camera.** Every later step for the
+ * - **The first timeout gives up on the camera**, and so does the BLE
+ *   processor's "AI processor not responding" (#615). Every later step for the
  *   Himax fails at once with `CAMERA_NOT_ANSWERING`, sending nothing.
  * - **All the Himax steps together get `END_DEPLOYMENT_BUDGET_MS`.** A command
  *   still queued or waiting for its reply when it runs out is cancelled, and
@@ -83,7 +85,7 @@ export function createEndDeploymentSession(
         } catch (err) {
             if (budget.signal.aborted) {
                 giveUp(`No answer within the ${budgetMs / 1000} s budget`)
-            } else if (/TIMEOUT/i.test((err as Error)?.message ?? '')) {
+            } else if (/TIMEOUT/i.test((err as Error)?.message ?? '') || isAiNotResponding(err)) {
                 giveUp('The camera did not answer')
             }
             throw err

@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { act, renderHook } from '@testing-library/react-native'
 
-import { AI_NOT_ANSWERING_MSG, useFirmwareStatus } from '../useFirmwareStatus'
+import { useFirmwareStatus } from '../useFirmwareStatus'
+import { AI_NOT_ANSWERING_MSG } from '../../../../ble/protocol/commandRegistry'
 import { createBleSession } from '../../../../ble/session/createBleSession'
 import ReferenceDataService from '../../../../services/ReferenceDataService'
 import type { HimaxUpdateRecord } from '../../../../utils/himaxFirmwareState'

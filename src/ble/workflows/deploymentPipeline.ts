@@ -6,7 +6,7 @@
  */
 
 import { BleSession } from '../session/createBleSession'
-import { commandRegistry } from '../protocol/commandRegistry'
+import { AI_NOT_ANSWERING_MSG, commandRegistry, isAiNotResponding } from '../protocol/commandRegistry'
 import { awaitAeRegisters } from '../protocol/awaitAeRegisters'
 import { runFileTransferPipeline } from '../protocol/fileTransfer'
 import { crc16ccitt } from '../protocol/fileTransfer/crc16ccitt'
@@ -453,11 +453,15 @@ export async function syncAiModel(
                 // answers commands but never captures or sleeps until it is
                 // restarted. Starting the deployment anyway left a camera that
                 // recorded nothing while the app said it was (#428).
-                if (loadError instanceof Error && loadError.message === 'TIMEOUT') {
+                // The BLE processor saying the AI processor is not answering
+                // is silence too, said sooner (#615).
+                const silent = loadError instanceof Error && loadError.message === 'TIMEOUT'
+                if (silent || isAiNotResponding(loadError)) {
                     addLog(`The camera did not answer loadmodel for "${targetModel.name}", stopping`)
-                    throw new ModelStopError(
-                        `The camera did not confirm it loaded this project's AI model "${targetModel.name}", and may have stopped working. ` +
-                        'Power cycle the camera (unplug it or remove the battery), reconnect and start again.'
+                    throw new ModelStopError(silent
+                        ? `The camera did not confirm it loaded this project's AI model "${targetModel.name}", and may have stopped working. ` +
+                          'Power cycle the camera (unplug it or remove the battery), reconnect and start again.'
+                        : AI_NOT_ANSWERING_MSG
                     )
                 }
                 throw loadError

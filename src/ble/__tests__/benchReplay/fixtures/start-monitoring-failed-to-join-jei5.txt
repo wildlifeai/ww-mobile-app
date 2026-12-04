@@ -1,0 +1,28 @@
+# Bench replay fixture, from scripts/bench-log-to-replay.js
+# Source: 2026-12-03_pr308-jei5/nrf.log, 12:59:44.896 to 12:59:47.959
+# What: Start Monitoring writes the deployment's settings to WILD-JEI5 (BLE 0.30.64, AI Seeed
+# PR 308 build of 3 Dec 2026, debug app on dev) while the BLE processor fails a one-off LoRaWAN
+# join. On the bench its "Failed to join." lines came at 12:58:42, 12:58:53, 12:59:10, 12:59:37
+# and 13:00:25, the nearest 7.7 s before these writes (#615).
+# Edits: two of those lines are moved into the writes, one inside `AI setop 0 1` and one inside
+# `AI setop 17 1`, where each reply took over 60 ms. The deployment ID is a made-up one.
+#
+# Seconds from the first step; ">" the app writes, "<" the camera sends.
+   0.000 > AI setop 0 1
+   0.030 < Failed to join.
+   0.065 < Set OpParam 0 = 1
+   0.493 > AI setop 6 500
+   0.493 < Set OpParam 6 = 500
+   0.876 > AI setop 8 1000
+   0.876 < Set OpParam 8 = 1000
+   1.256 > AI setop 16 60
+   1.256 < Set OpParam 16 = 60
+   1.557 > AI setop 17 1
+   1.620 < Failed to join.
+   1.684 < Set OpParam 17 = 1
+   2.066 > AI setop 32 720
+   2.066 < Set OpParam 32 = 720
+   2.682 > AI setdid 11111111-2222-3333-4444-555555555555
+   2.682 < Deployment ID set to 11111111-2222-3333-4444-555555555555
+   3.063 > AI setgps *
+   3.063 < Device GPS set
