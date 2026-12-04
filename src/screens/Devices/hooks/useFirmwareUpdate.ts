@@ -503,6 +503,9 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
     const [downloadProgress, setDownloadProgress] = useState<DownloadProgressData | null>(null)
     
     const abortControllerRef = useRef<AbortController | null>(null)
+    // Why the hook stopped the update itself. Its abort makes the running step
+    // throw "Transfer cancelled by user", which must not replace it (#606)
+    const stopReasonRef = useRef<string | null>(null)
 
     // Keep the screen awake for the WHOLE update, not just the file transfer
     // (runFileTransferPipeline holds its own per-transfer tag). The Himax
@@ -537,6 +540,11 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
     // installs - drives an honest status label instead of "pre-flight checks".
     const [interPassWait, setInterPassWait] = useState(false)
     const preflightDoneRef = useRef(false)
+    // After an update that finished, `previousVersion` stays the version it
+    // started from, for the result card. Its restart drops the link, and the
+    // pre-flight that runs when the camera is back would read the new build
+    // over it (#611). `rerunPreflight` reads it again.
+    const keepPreviousRef = useRef(false)
     // Bumped to run the pre-flight again, for Update software's retry (#529)
     const [preflightRun, setPreflightRun] = useState(0)
     // AI only: the camera's Bluetooth firmware is older than the catalogue's,
@@ -631,7 +639,7 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
                         ? await session.execute(() => commandRegistry.version())
                         : await session.execute(() => commandRegistry.aiver())
                     currentVersion = ver
-                    if (!cancelled) setPreviousVersion(ver)
+                    if (!cancelled && !keepPreviousRef.current) setPreviousVersion(ver)
                     log(`[FW Update] Current ${target} version: ${ver}`)
                 } catch (e) {
                     logWarn('[FW Update] Version query failed:', e)
@@ -731,6 +739,7 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
 
     /** Reads the camera again, as the screen does on opening */
     const rerunPreflight = useCallback(() => {
+        keepPreviousRef.current = false
         preflightDoneRef.current = false
         setIsPreflightDone(false)
         setPreflightRun(run => run + 1)
@@ -749,13 +758,14 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
 
             logError('[FW Update] Device unexpectedly disconnected during phase:', phase)
             
+            stopReasonRef.current = 'BLE connection lost halfway through the update.'
             // Abort any ongoing operations
             if (abortControllerRef.current) {
                 abortControllerRef.current.abort()
             }
 
             if (!unmountedRef.current) {
-                setErrorMsg('BLE connection lost halfway through the update.')
+                setErrorMsg(stopReasonRef.current)
                 advancePhase('failed')
             }
         }
@@ -1629,6 +1639,7 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
         setPhase('idle')
         
         abortControllerRef.current = new AbortController()
+        stopReasonRef.current = null
 
         // Mark DFU in progress so the disconnect banner is suppressed
         if (device?.id) dispatch(setDfuStatus({ id: device.id, status: true }))
@@ -1647,11 +1658,12 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
         } catch (err: any) {
             if (!unmountedRef.current) {
                 logError(`[FW Update] ${target} update failed:`, err)
-                setErrorMsg(err.message || String(err))
+                setErrorMsg(stopReasonRef.current ?? (err.message || String(err)))
                 advancePhase('failed')
             }
         } finally {
             releaseCache()
+            keepPreviousRef.current = finished
             // Clear DFU flag regardless of success/failure
             if (device?.id) dispatch(setDfuStatus({ id: device.id, status: false }))
             if (!unmountedRef.current) setIsUpdating(false)

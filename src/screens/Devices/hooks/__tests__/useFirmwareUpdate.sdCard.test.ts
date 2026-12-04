@@ -72,12 +72,14 @@ const NIGHT_OLD = 'WW500_C02 10:02:35 Oct  8 2026'
  * `dir` what `AI dir` lists, the colour image unless given.
  * `drops` fail the next `AI firmware` commands in turn, after the write when
  * `landed`, and the camera then answers no `AI ver` for `silent` polls.
+ * `holdFlash` and `holdRestart` hold each `AI firmware` and `AI dpd` until let go.
  */
 const fakeCamera = (options: {
     card?: { crc: string; sizeBytes: number } | Error
     dir?: string[]
     drops?: Array<{ error: string; landed?: boolean; silent?: number }>
     holdFlash?: boolean
+    holdRestart?: boolean
 } = {}) => {
     const cam = {
         selector: 0 as 0 | 1,
@@ -87,6 +89,7 @@ const fakeCamera = (options: {
         resetPending: false,
         silent: 0,
         letFlashFinish: () => {},
+        letRestartFinish: () => {},
     }
     const sent: string[] = []
     const files: Record<string, Image> = {
@@ -133,6 +136,7 @@ const fakeCamera = (options: {
         }
         if (line === 'AI reset') cam.resetPending = true
         if (line === 'AI dpd' && cam.resetPending) {
+            if (options.holdRestart) await new Promise<void>((resolve) => { cam.letRestartFinish = resolve })
             cam.running = cam.selector
             cam.labels[cam.selector] = NAME[cam.images[cam.selector].variant]
             cam.resetPending = false
@@ -369,17 +373,27 @@ describe('useFirmwareUpdate, what the camera says during the flash', () => {
     })
 })
 
+/**
+ * #606: the hook says the link was lost and stops the transfer, and the stop
+ * makes the transfer throw "Transfer cancelled by user", which the update
+ * used to show in its place.
+ */
 describe('useFirmwareUpdate, a link lost during the transfer', () => {
-    it('stops the transfer and fails the update', async () => {
+    let signal: AbortSignal | undefined
+
+    beforeEach(() => {
         catalogue(COLOUR)
         fakeCamera({ dir: [] })
-        let signal: AbortSignal | undefined
+        // The transfer runs until it is stopped, then throws as the pipeline does
         ;(runFileTransferPipeline as jest.Mock).mockImplementation((_device: any, options: any) => {
             signal = options.abortSignal
             return new Promise((_resolve, reject) => {
                 options.abortSignal.addEventListener('abort', () => reject(new Error('Transfer cancelled by user')))
             })
         })
+    })
+
+    it('stops the transfer and fails the update, saying the link was lost', async () => {
         const { result, rerender } = await open()
 
         const { update } = await start(result, { himaxSource: 'download' })
@@ -391,6 +405,50 @@ describe('useFirmwareUpdate, a link lost during the transfer', () => {
         expect(signal?.aborted).toBe(true)
         expect(result.current.isFailed).toBe(true)
         expect(await finish(update)).toBe(false)
+        expect(result.current.errorMsg).toBe('BLE connection lost halfway through the update.')
+    })
+
+    it('says the transfer was cancelled when the person cancels it', async () => {
+        const { result } = await open()
+
+        const { update } = await start(result, { himaxSource: 'download' })
+        await act(() => jest.advanceTimersByTimeAsync(0))
+        expect(result.current.phase).toBe('transferring')
+
+        await act(async () => { result.current.cancelUpdate() })
+
+        expect(await finish(update)).toBe(false)
+        expect(result.current.isFailed).toBe(true)
+        expect(result.current.errorMsg).toBe('Transfer cancelled by user')
+    })
+})
+
+/**
+ * #611 on the AI update: a link that drops while the camera restarts, and
+ * comes back, runs the pre-flight again once the update ends, and it read
+ * the new build over the one the update started from.
+ */
+describe('useFirmwareUpdate, the versions the AI update reports', () => {
+    it('keeps the version it started from as Previous after the link drops during the restart and comes back', async () => {
+        catalogue(COLOUR)
+        const camera = fakeCamera({ holdRestart: true })
+        const { result, rerender } = await open()
+        expect(result.current.previousVersion).toBe(COLOUR_OLD)
+
+        const { update } = await start(result, { himaxSource: 'download' })
+        await act(() => jest.advanceTimersByTimeAsync(0))
+        expect(result.current.phase).toBe('rebooting')
+        await rerender({ device: { ...device, connected: false } })
+        await rerender({ device: { ...device, connected: true } })
+        camera.cam.letRestartFinish()
+        expect(await finish(update)).toBe(true)
+        await act(() => jest.advanceTimersByTimeAsync(0))
+
+        // The pre-flight ran again, on opening and once the update ended
+        expect(camera.sent.filter((line) => line === 'battery')).toHaveLength(2)
+        expect(result.current.isPreflightDone).toBe(true)
+        expect(result.current.previousVersion).toBe(COLOUR_OLD)
+        expect(result.current.newVersion).toBe(COLOUR.version)
     })
 })
 
