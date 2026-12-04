@@ -89,7 +89,7 @@ plugins: [
    | Build | Package Name | SHA-1 |
    |-------|-------------|-------|
    | Development | `com.wildlife.wildlifewatcher.expo` | `5E:8F:16:06:2E:A3:CD:2C:4A:0D:54:78:76:BA:A6:F3:8C:AB:F6:25` |
-   | Production | `com.wildlife.wildlifewatcher` | Get from release keystore |
+   | Production | `com.wildlife.wildlifewatcher` | `7C:44:45:EB:DD:A7:E7:01:E8:98:64:42:18:69:73:71:E7:8E:C4:3D` |
 
    > [!NOTE]
    > On **iOS** the bundle ID switches on `APP_VARIANT` in `app.config.ts`. On **Android**
@@ -100,8 +100,8 @@ plugins: [
    >
    > That entry therefore covers **local debug builds only**. EAS `preview` and `staging`
    > builds are release-type: they keep the production package name and are signed with the
-   > EAS keystore, so maps in those builds depend on the Production row, whose SHA-1 is
-   > still recorded here as "Get from release keystore".
+   > EAS keystore, so maps in those builds depend on the Production row. The EAS keystore
+   > and Play App Signing use the same key, so that one SHA-1 covers Play installs too.
 
 3. **Restrict API access** to Maps SDK for Android, Maps SDK for iOS, and Geolocation API only.
 
