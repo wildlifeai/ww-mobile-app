@@ -378,7 +378,7 @@ export const StartMonitoringDetailsStep = () => {
                 {/* Motion projects only: test the detector where the camera points */}
                 <MotionTestAction device={connectedCamera} project={project} onShowHelp={showHelp} />
 
-                {project?.lorawan_required ? <LoRaWANAction device={connectedCamera} onShowHelp={showHelp} /> : null}
+                {project?.lorawan_required ? <LoRaWANAction device={connectedCamera} deviceEui={device?.deviceEui} onShowHelp={showHelp} /> : null}
                 </FieldGroup>
 
                 {/* What the person records about the site */}

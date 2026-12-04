@@ -2,7 +2,7 @@ import {
     testLorawan, lorawanTestWords, requestLorawanCheckIn, describeLorawanCheckIn, sendFinalLorawanCheckIn, describeFinalLorawanCheckIn,
     LorawanFinalCheckIn, lorawanRequiredWarning, lorawanRegistrationWarning, LorawanTestResult,
     LORAWAN_REQUIRED_WARNING, LORAWAN_REGISTRATION_WARNING, LORAWAN_SILENCE_GIVE_UP_MS, LORAWAN_SIGNAL_GIVE_UP_MS,
-    LORAWAN_RETRY_GIVE_UP_MS, lorawanRetryWords, lorawanRetryingWarning,
+    LORAWAN_RETRY_GIVE_UP_MS, lorawanRetryWords, lorawanRetryingWarning, LORAWAN_OFF_NO_DEVEUI,
 } from '../lorawanPing'
 import { bleEventBus } from '../../protocol/eventBus'
 import { parseLorawanRadioLine } from '../../protocol/commandRegistry'
@@ -14,6 +14,8 @@ jest.mock('../../../utils/logger', () => ({
 }))
 
 const CAMERA = 'F5:3F:88:C6:81:06'
+/** The DevEUI on the camera's record: the test runs only for a camera with one (#619) */
+const EUI = '3B4AFAFEFFDA68D8'
 
 /** The camera sends a line over Bluetooth. */
 const say = (line: string, deviceId = CAMERA) => bleEventBus.emitEvent({ type: 'TEXT_LINE', line, ts: Date.now(), deviceId })
@@ -69,32 +71,32 @@ const resultSoon = async (test: Promise<LorawanTestResult>) => {
 describe('testLorawan', () => {
     it('is heard, with the signal, when the network acknowledges the test message', async () => {
         const { session, sent } = camera([{ reply: 'OK', then: [ACK, downlink(-85, 7)] }])
-        expect(await resultSoon(testLorawan(session, CAMERA))).toEqual({ outcome: 'heard', signal: { rssi: -85, snr: 7 } })
+        expect(await resultSoon(testLorawan(session, CAMERA, EUI))).toEqual({ outcome: 'heard', signal: { rssi: -85, snr: 7 } })
         expect(sent).toEqual(['ping'])
     })
 
     it('takes the signal from a downlink line that came just before the acknowledgement', async () => {
         const { session } = camera([{ reply: 'OK', then: [downlink(-90, 4), ACK] }])
-        expect(await resultSoon(testLorawan(session, CAMERA))).toEqual({ outcome: 'heard', signal: { rssi: -90, snr: 4 } })
+        expect(await resultSoon(testLorawan(session, CAMERA, EUI))).toEqual({ outcome: 'heard', signal: { rssi: -90, snr: 4 } })
     })
 
     it('is not heard when the camera stops trying without an acknowledgement', async () => {
         const { session } = camera([{ reply: 'OK', then: [NACK, RETRY, NACK, UPLINK_GAVE_UP] }])
-        expect(await resultSoon(testLorawan(session, CAMERA))).toEqual({ outcome: 'not_heard' })
+        expect(await resultSoon(testLorawan(session, CAMERA, EUI))).toEqual({ outcome: 'not_heard' })
     })
 
     // #560: each NOT acknowledged is one attempt; the camera tries again by itself
     it('follows the camera to an acknowledgement on a later attempt, and tells each attempt', async () => {
         const { session } = camera([{ reply: 'OK', then: [NACK, RETRY, ACK, downlink(-69, 9)] }])
         const onRetry = jest.fn()
-        expect(await resultSoon(testLorawan(session, CAMERA, onRetry))).toEqual({ outcome: 'heard', signal: { rssi: -69, snr: 9 } })
+        expect(await resultSoon(testLorawan(session, CAMERA, EUI, onRetry))).toEqual({ outcome: 'heard', signal: { rssi: -69, snr: 9 } })
         expect(onRetry).toHaveBeenCalledWith(2)
     })
 
     it('waits out the camera\'s retry interval after a failed attempt, not the 30 s for silence', async () => {
         const { session } = camera([{ reply: 'OK', then: [NACK] }])
         let result: LorawanTestResult | undefined
-        testLorawan(session, CAMERA).then(r => { result = r })
+        testLorawan(session, CAMERA, EUI).then(r => { result = r })
         await jest.advanceTimersByTimeAsync(LORAWAN_SILENCE_GIVE_UP_MS + 1000)
         expect(result).toBeUndefined()
         say(RETRY)
@@ -105,7 +107,7 @@ describe('testLorawan', () => {
 
     it('is not heard when the camera says nothing more after a failed attempt', async () => {
         const { session } = camera([{ reply: 'OK', then: [NACK] }])
-        const test = testLorawan(session, CAMERA)
+        const test = testLorawan(session, CAMERA, EUI)
         await jest.advanceTimersByTimeAsync(LORAWAN_RETRY_GIVE_UP_MS + 1)
         expect(await test).toEqual({ outcome: 'not_heard' })
     })
@@ -115,13 +117,13 @@ describe('testLorawan', () => {
             { reply: OFF },
             { reply: 'OK (one-off join, LoRaWAN is off)', then: ['Joined.', ACK, downlink(-100, -2)] },
         ])
-        expect(await resultSoon(testLorawan(session, CAMERA))).toEqual({ outcome: 'heard', signal: { rssi: -100, snr: -2 } })
+        expect(await resultSoon(testLorawan(session, CAMERA, EUI))).toEqual({ outcome: 'heard', signal: { rssi: -100, snr: -2 } })
         expect(sent).toEqual(['ping', 'join'])
     })
 
     it('says no gateway answered when the camera stops trying to join', async () => {
         const { session } = camera([{ reply: 'Not joined yet.' }, { reply: 'OK', then: ['Failed to join.', JOIN_GAVE_UP] }])
-        expect(await resultSoon(testLorawan(session, CAMERA))).toEqual({ outcome: 'no_gateway' })
+        expect(await resultSoon(testLorawan(session, CAMERA, EUI))).toEqual({ outcome: 'no_gateway' })
     })
 
     it('is heard when the camera joins on a later attempt (#560)', async () => {
@@ -130,13 +132,13 @@ describe('testLorawan', () => {
             { reply: 'OK (one-off join, LoRaWAN is off)', then: ['Failed to join.', RETRY, 'Joined.', ACK, downlink(-68, 9)] },
         ])
         const onRetry = jest.fn()
-        expect(await resultSoon(testLorawan(session, CAMERA, onRetry))).toEqual({ outcome: 'heard', signal: { rssi: -68, snr: 9 } })
+        expect(await resultSoon(testLorawan(session, CAMERA, EUI, onRetry))).toEqual({ outcome: 'heard', signal: { rssi: -68, snr: 9 } })
         expect(onRetry).toHaveBeenCalledWith(2)
     })
 
     it('waits for a join already under way', async () => {
         const { session } = camera([{ reply: 'Not joined yet.' }, { reply: 'Wrong state: JOINING', then: ['Joined.', ACK, downlink(-70, 9)] }])
-        expect(await resultSoon(testLorawan(session, CAMERA))).toEqual({ outcome: 'heard', signal: { rssi: -70, snr: 9 } })
+        expect(await resultSoon(testLorawan(session, CAMERA, EUI))).toEqual({ outcome: 'heard', signal: { rssi: -70, snr: 9 } })
     })
 
     it('pings once more when the join says the camera has already joined', async () => {
@@ -145,34 +147,34 @@ describe('testLorawan', () => {
             { reply: 'Already joined' },
             { reply: 'OK', then: [ACK, downlink(-80, 6)] },
         ])
-        expect(await resultSoon(testLorawan(session, CAMERA))).toEqual({ outcome: 'heard', signal: { rssi: -80, snr: 6 } })
+        expect(await resultSoon(testLorawan(session, CAMERA, EUI))).toEqual({ outcome: 'heard', signal: { rssi: -80, snr: 6 } })
         expect(sent).toEqual(['ping', 'join', 'ping'])
     })
 
     it('is heard without a signal when the camera joins and then says nothing more', async () => {
         const { session } = camera([{ reply: OFF }, { reply: 'OK (one-off join, LoRaWAN is off)', then: ['Joined.'] }])
-        const test = testLorawan(session, CAMERA)
+        const test = testLorawan(session, CAMERA, EUI)
         await jest.advanceTimersByTimeAsync(LORAWAN_SILENCE_GIVE_UP_MS + 1)
         expect(await test).toEqual({ outcome: 'heard', signal: undefined })
     })
 
     it('is heard without a signal when no downlink line follows the acknowledgement', async () => {
         const { session } = camera([{ reply: 'OK', then: [ACK] }])
-        const test = testLorawan(session, CAMERA)
+        const test = testLorawan(session, CAMERA, EUI)
         await jest.advanceTimersByTimeAsync(LORAWAN_SIGNAL_GIVE_UP_MS + 1)
         expect(await test).toEqual({ outcome: 'heard', signal: undefined })
     })
 
     it('says no gateway answered when nothing comes of the join', async () => {
         const { session } = camera([{ reply: 'Not joined yet.' }, { reply: 'OK' }])
-        const test = testLorawan(session, CAMERA)
+        const test = testLorawan(session, CAMERA, EUI)
         await jest.advanceTimersByTimeAsync(LORAWAN_SILENCE_GIVE_UP_MS + 1)
         expect(await test).toEqual({ outcome: 'no_gateway' })
     })
 
     it("reads only this camera's lines, and gives up when its own never come", async () => {
         const { session } = camera([{ reply: 'OK' }])
-        const test = testLorawan(session, CAMERA)
+        const test = testLorawan(session, CAMERA, EUI)
         say(ACK, 'another camera')
         await jest.advanceTimersByTimeAsync(LORAWAN_SILENCE_GIVE_UP_MS + 1)
         expect(await test).toEqual({ outcome: 'no_answer' })
@@ -180,18 +182,18 @@ describe('testLorawan', () => {
 
     it('reports busy as the camera said it', async () => {
         const { session } = camera([{ reply: 'Busy' }])
-        expect(await resultSoon(testLorawan(session, CAMERA))).toEqual({ outcome: 'busy' })
+        expect(await resultSoon(testLorawan(session, CAMERA, EUI))).toEqual({ outcome: 'busy' })
     })
 
     it('reports no answer when the camera does not answer the ping, or the join', async () => {
-        expect(await resultSoon(testLorawan(camera([{ reply: new Error('TIMEOUT') }]).session, CAMERA))).toEqual({ outcome: 'no_answer' })
-        expect(await resultSoon(testLorawan(camera([{ reply: OFF }, { reply: new Error('TIMEOUT') }]).session, CAMERA))).toEqual({ outcome: 'no_answer' })
+        expect(await resultSoon(testLorawan(camera([{ reply: new Error('TIMEOUT') }]).session, CAMERA, EUI))).toEqual({ outcome: 'no_answer' })
+        expect(await resultSoon(testLorawan(camera([{ reply: OFF }, { reply: new Error('TIMEOUT') }]).session, CAMERA, EUI))).toEqual({ outcome: 'no_answer' })
     })
 
     it('shares a test already under way for the camera, so the camera is asked once', async () => {
         const { session, sent } = camera([{ reply: 'OK', then: [ACK, downlink(-85, 7)] }])
-        const first = testLorawan(session, CAMERA)
-        const second = testLorawan(session, CAMERA)
+        const first = testLorawan(session, CAMERA, EUI)
+        const second = testLorawan(session, CAMERA, EUI)
         expect(second).toBe(first)
         expect(await resultSoon(first)).toEqual({ outcome: 'heard', signal: { rssi: -85, snr: 7 } })
         expect(sent).toEqual(['ping'])
@@ -199,10 +201,10 @@ describe('testLorawan', () => {
 
     it('tells a second caller the attempts of the test it shares', async () => {
         const { session } = camera([{ reply: 'OK', then: [NACK, RETRY] }])
-        const first = testLorawan(session, CAMERA)
+        const first = testLorawan(session, CAMERA, EUI)
         await jest.advanceTimersByTimeAsync(10)
         const lateCaller = jest.fn()
-        expect(testLorawan(session, CAMERA, lateCaller)).toBe(first)
+        expect(testLorawan(session, CAMERA, EUI, lateCaller)).toBe(first)
         expect(lateCaller).toHaveBeenCalledWith(2)
         say(ACK)
         await jest.advanceTimersByTimeAsync(LORAWAN_SIGNAL_GIVE_UP_MS + 1)
@@ -211,8 +213,26 @@ describe('testLorawan', () => {
 
     it('stops listening when the test ends', async () => {
         const before = bleEventBus.listenerCount('textLine')
-        expect(await resultSoon(testLorawan(camera([{ reply: 'OK', then: [NACK, UPLINK_GAVE_UP] }]).session, CAMERA))).toEqual({ outcome: 'not_heard' })
+        expect(await resultSoon(testLorawan(camera([{ reply: 'OK', then: [NACK, UPLINK_GAVE_UP] }]).session, CAMERA, EUI))).toEqual({ outcome: 'not_heard' })
         expect(bleEventBus.listenerCount('textLine')).toBe(before)
+    })
+
+    // #619: a join left WILD-JEI5's BLE processor deaf until a power cycle (3 Dec 2026)
+    it('sends nothing, neither ping nor join, to a camera with no DevEUI on its record', async () => {
+        for (const deviceEui of [undefined, null, '']) {
+            const { session, sent } = camera([{ reply: OFF }, { reply: 'OK (one-off join, LoRaWAN is off)', then: ['Joined.'] }])
+            const onRetry = jest.fn()
+            expect(await resultSoon(testLorawan(session, CAMERA, deviceEui, onRetry))).toEqual({ outcome: 'not_registered' })
+            expect(sent).toEqual([])
+            expect(session.execute).not.toHaveBeenCalled()
+            expect(onRetry).not.toHaveBeenCalled()
+        }
+    })
+
+    it('still tests a camera with a DevEUI on its record, joining it when its LoRaWAN is off', async () => {
+        const { session, sent } = camera([{ reply: OFF }, { reply: 'OK (one-off join, LoRaWAN is off)', then: ['Joined.', ACK, downlink(-90, 5)] }])
+        expect(await resultSoon(testLorawan(session, CAMERA, EUI))).toEqual({ outcome: 'heard', signal: { rssi: -90, snr: 5 } })
+        expect(sent).toEqual(['ping', 'join'])
     })
 })
 
@@ -221,6 +241,7 @@ describe('what each result tells the operator', () => {
     const weak: LorawanTestResult = { outcome: 'heard', signal: { rssi: -118, snr: -9 } }
     const results: LorawanTestResult[] = [
         good, weak, { outcome: 'no_gateway' }, { outcome: 'not_heard' }, { outcome: 'busy' }, { outcome: 'no_answer' },
+        { outcome: 'not_registered' },
     ]
 
     it('gives every result its own status on the LoRaWAN Signal row', () => {
@@ -242,10 +263,21 @@ describe('what each result tells the operator', () => {
         expect(lorawanRequiredWarning(good)).toBeNull()
         expect(lorawanRequiredWarning({ outcome: 'heard' })).toBeNull()
         expect(lorawanRequiredWarning({ outcome: 'busy' })).toBeNull()
-        const warnings = [weak, { outcome: 'no_gateway' }, { outcome: 'not_heard' }, { outcome: 'no_answer' }]
+        const warnings = [weak, { outcome: 'no_gateway' }, { outcome: 'not_heard' }, { outcome: 'no_answer' }, { outcome: 'not_registered' }]
             .map(result => lorawanRequiredWarning(result as LorawanTestResult))
         for (const warning of warnings) expect(warning?.startsWith(LORAWAN_REQUIRED_WARNING)).toBe(true)
-        expect(new Set(warnings).size).toBe(4)
+        expect(new Set(warnings).size).toBe(5)
+    })
+
+    // #619: a camera with no DevEUI on its record is not tested, and the words say why
+    it('says the test was skipped for a camera with no DevEUI on its record', () => {
+        expect(lorawanTestWords({ outcome: 'not_registered' })).toEqual({
+            status: 'Not tested',
+            detail: 'Test skipped: the camera has no DevEUI on its record, so it is not registered in Wildlife Watcher. Contact wildlife.ai.',
+        })
+        expect(lorawanRequiredWarning({ outcome: 'not_registered' }))
+            .toBe('LoRaWAN is required but the network test was skipped: the camera has no DevEUI on its record.')
+        expect(LORAWAN_OFF_NO_DEVEUI).toBe('LoRaWAN: off for this deployment, the camera has no DevEUI on its record')
     })
 
     it('says the camera is trying again, and the warning is replaced by the result (#560)', () => {
@@ -265,6 +297,8 @@ describe('what each result tells the operator', () => {
         expect(lorawanRegistrationWarning(undefined)?.startsWith(LORAWAN_REGISTRATION_WARNING)).toBe(true)
         expect(lorawanRegistrationWarning('')?.startsWith(LORAWAN_REGISTRATION_WARNING)).toBe(true)
         expect(lorawanRegistrationWarning('3B4AFAFEFFDA68D8')).toBeNull()
+        expect(lorawanRegistrationWarning(null))
+            .toBe('This camera has no DevEUI on its record, so its LoRaWAN messages will not reach the project. Contact wildlife.ai.')
     })
 })
 

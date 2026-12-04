@@ -8,11 +8,13 @@ import { testLorawan, LorawanTestResult, lorawanTestWords, lorawanRetryWords } f
 
 interface Props {
     device?: ExtendedPeripheral
+    /** The DevEUI on the camera's record: with none the camera is sent nothing and the row says why (#619) */
+    deviceEui: string | null | undefined
     onShowHelp: (title: string, content: string) => void
 }
 
 /** LoRaWAN Signal, for projects that require LoRaWAN: opening the popup tests whether the network hears the camera. */
-export const LoRaWANAction = ({ device, onShowHelp }: Props) => {
+export const LoRaWANAction = ({ device, deviceEui, onShowHelp }: Props) => {
     const theme = useTheme()
     const [open, setOpen] = useState(false)
     const [status, setStatus] = useState<'idle' | 'testing' | LorawanTestResult>('idle')
@@ -23,8 +25,8 @@ export const LoRaWANAction = ({ device, onShowHelp }: Props) => {
         if (!device) return
         setStatus('testing')
         setAttempt(1)
-        setStatus(await testLorawan(createBleSession(device), device.id, setAttempt))
-    }, [device])
+        setStatus(await testLorawan(createBleSession(device), device.id, deviceEui, setAttempt))
+    }, [device, deviceEui])
 
     const words = typeof status === 'object'
         ? lorawanTestWords(status)

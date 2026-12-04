@@ -15,7 +15,8 @@ describe('LoRaWAN Signal test, replayed from the bench (#560)', () => {
         const session = createBleSession(camera.peripheral)
         const attempts: number[] = []
 
-        const result = await camera.play(() => testLorawan(session, camera.peripheral.id, attempt => attempts.push(attempt)))
+        // W3CL's record has a DevEUI; any one does, the test only checks there is one (#619)
+        const result = await camera.play(() => testLorawan(session, camera.peripheral.id, '0000000000000001', attempt => attempts.push(attempt)))
 
         expect(result.outcome).toBe('heard')
         expect(attempts).toEqual([2])

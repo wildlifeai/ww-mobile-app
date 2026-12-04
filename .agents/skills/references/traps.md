@@ -122,6 +122,15 @@ file is the list of things that look like an app bug and are not, and the revers
   `utils/deviceSelfTest.ts`; a new one should use it too. Bit 9 is the same story: an HM0360
   that did not start at power-on (Seeed #57) survives an AI restart, since the sensor stays
   powered, so every bit 9 message leads with the power cycle (`HM0360_POWER_CYCLE_HINT`, #477).
+- **A `join` can leave the BLE processor deaf until a power cycle.** WILD-JEI5, 3 December
+  2026: Start Monitoring's LoRaWAN test sent `join`, the camera joined The Things Network, the
+  credentials request that follows got no answer from the server's webhook, and the nRF ended in
+  its RESET state (ww-hardware `stateMachine.c`, `handleEventsForReset`, ww-hardware #97). There
+  it drops `ping`, `join`, the LoRaWAN config and `reset`: the next deployment's `setop 32 240`
+  set no LoRaWAN and nothing said so. The app's side (#619): a camera with no DevEUI on its
+  record is sent no `ping` or `join` (`testLorawan` takes the record's DevEUI) and is deployed
+  with op32 0 (`deploymentLorawanOn`). A new path that sends `join` or turns op32 on goes
+  through those two. A camera with a DevEUI can still end up there; that is the firmware's.
 - **Ignore the battery percentage on a bench unit, it is reading the USB rail.** A WW500 powered
   over USB on the bench reports numbers like `Battery = 3076mV 2%` that say nothing about any
   cell, so a low reading there is not a reason to stop, charge anything or doubt a result.
