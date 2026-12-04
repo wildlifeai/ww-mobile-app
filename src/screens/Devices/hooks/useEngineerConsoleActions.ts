@@ -3,27 +3,9 @@ import { BackHandler } from 'react-native'
 import { useBle } from '../../../hooks/useBle'
 import { log, logWarn } from '../../../utils/logger'
 import { CommandNames, COMMANDS } from '../../../ble/types'
-import { bleEventBus, BleEvent } from '../../../ble/protocol/eventBus'
+import { createBleSession } from '../../../ble/session/createBleSession'
+import { formatSdCard } from '../../../ble/workflows/formatSdCard'
 import { ConsoleEntry } from '../../../components/BleConsoleOutput'
-
-/** How long the console waits for the camera to ask for the second `format`. */
-export const FORMAT_CONFIRM_TIMEOUT_MS = 10000
-
-/** Resolves true when the device sends a line matching `pattern`, false after `timeoutMs`. */
-const waitForLine = (deviceId: string, pattern: RegExp, timeoutMs: number): Promise<boolean> =>
-    new Promise(resolve => {
-        const listener = (event: BleEvent & { type: 'TEXT_LINE' }) => {
-            if (event.deviceId !== deviceId || !pattern.test(event.line)) return
-            clearTimeout(timer)
-            bleEventBus.removeListener('textLine', listener)
-            resolve(true)
-        }
-        const timer = setTimeout(() => {
-            bleEventBus.removeListener('textLine', listener)
-            resolve(false)
-        }, timeoutMs)
-        bleEventBus.on('textLine', listener)
-    })
 
 export const useEngineerConsoleActions = ({
     device,
@@ -190,22 +172,21 @@ export const useEngineerConsoleActions = ({
         // The firmware formats only on a second `format` before the Himax
         // sleeps: the first arms it and asks again, and the arm is lost at
         // the next sleep, about a second later. Two taps cannot land in that
-        // window, so Run sends the second itself once the camera asks for it.
-        // The console is for people who know what a format does.
+        // window, so Run sends the second itself once the camera asks for it,
+        // the same `formatSdCard` as Start Monitoring's offer (#630). The
+        // console is for people who know what a format does.
         if (cmdName === CommandNames.format) {
             if (!device) return
-            const asked = waitForLine(device.id, /Run 'format' again/i, FORMAT_CONFIRM_TIMEOUT_MS)
-            await handleSend('AI format')
-            if (await asked) {
-                await handleSend('AI format')
-            } else {
+            try {
+                await formatSdCard(createBleSession(device))
+            } catch (error) {
                 dispatch({
                     type: 'APPEND_HISTORY',
                     payload: {
                         id: Date.now().toString(),
                         timestamp: new Date(),
                         type: 'error',
-                        content: 'format not confirmed: the camera did not ask for the second format, so the card was not erased',
+                        content: `format not confirmed, the card may not be erased: ${error instanceof Error ? error.message : error}`,
                     } as ConsoleEntry,
                 })
             }

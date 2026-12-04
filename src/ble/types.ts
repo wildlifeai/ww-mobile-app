@@ -325,7 +325,7 @@ export const COMMANDS: {
 	[CommandNames.format]: {
 		name: CommandNames.format,
 		writeCommand: () => 'AI format',
-		description: "Erases the SD card and formats it as FAT32, confirming on the camera by itself. Reboot the camera afterwards",
+		description: "Erases the SD card and formats it as FAT32, confirming on the camera by itself. The camera reads the card again from its next wake",
 		type: 'command',
 	},
 	// One tap, one photo, and nothing else (#300): no keep-awake or flash hold,

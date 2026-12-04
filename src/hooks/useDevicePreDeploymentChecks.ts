@@ -6,8 +6,12 @@ import { commandRegistry } from '../ble/protocol/commandRegistry'
 import { selfTestCache } from '../ble/protocol/selfTestCache'
 import { log, logWarn } from '../utils/logger'
 import { InitPayload } from '../navigation/types'
-import { CRITICAL_AI_MASK, formatSelfTestBits, isProvisional, parseSelfTestBits, PROVISIONAL_BIT, SD_CARD_NOT_CHECKED_WARNING, selfTestWarnings } from '../utils/deviceSelfTest'
+import { CRITICAL_AI_MASK, formatSelfTestBits, isProvisional, parseSelfTestBits, PROVISIONAL_BIT, SD_CARD_NOT_CHECKED_WARNING, SelfTestBit, selfTestWarnings } from '../utils/deviceSelfTest'
 import { batteryLowWarning, sdCardAlmostFullWarning } from '../utils/initWarnings'
+
+/** Self-test bit 11's line, which `AI info` answering `Unrecognised` also means */
+// eslint-disable-next-line no-bitwise
+const CARD_UNREADABLE_WARNING = selfTestWarnings(1 << SelfTestBit.AI_NO_SD_CARD)[0]
 
 /**
  * Pre-deployment checks: what the Scanner runs between "connected" and the Start
@@ -96,7 +100,13 @@ export const useDevicePreDeploymentChecks = () => {
                     } else if (sdStatus?.error) {
                         // AI responded but with an error — it IS awake
                         aiAwake = true
-                        if (sdStatus.error.includes('NACK')) {
+                        if (sdStatus.error === 'AI UNRECOGNISED') {
+                            // The AI processor adds `info` and its other card commands
+                            // only once it mounts its card (Seeed fatfs_task.c), so
+                            // this is a card it cannot read, not a fault of its own:
+                            // the words of self-test bit 11 (#630, WILD-RKDD 5 Dec 2026)
+                            newErrors.deviceHealth.push(CARD_UNREADABLE_WARNING)
+                        } else if (sdStatus.error.includes('NACK')) {
                             newErrors.deviceHealth.push('No SD Card detected or SD Card check failed')
                         } else {
                             newErrors.deviceHealth.push(`AI Processor check failed: ${sdStatus.error}`)
@@ -152,7 +162,9 @@ export const useDevicePreDeploymentChecks = () => {
             // warning, not a block, since that firmware never sends the final.
             if (bits !== null && isProvisional(bits)) {
                 logWarn(`[Pre-Deployment] Only a provisional self-test arrived (${formatSelfTestBits(bits)}), so bit 11 is unknown`)
-                if (!(payload.sdCardStatus?.total) && !newErrors.deviceHealth.includes(SD_CARD_NOT_CHECKED_WARNING)) {
+                if (!(payload.sdCardStatus?.total)
+                    && !newErrors.deviceHealth.includes(SD_CARD_NOT_CHECKED_WARNING)
+                    && !newErrors.deviceHealth.includes(CARD_UNREADABLE_WARNING)) {
                     newErrors.deviceHealth.push(SD_CARD_NOT_CHECKED_WARNING)
                 }
             }

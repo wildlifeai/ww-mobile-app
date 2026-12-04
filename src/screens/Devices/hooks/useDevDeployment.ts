@@ -41,7 +41,7 @@ import { useCameraSwitch, CAMERA_VARIANT_LABELS, type CameraVariant } from '../.
 import { useDeviceSelfTest } from '../../../hooks/useDeviceSelfTest'
 import { checkSdCard } from '../../../ble/workflows/checkSdCard'
 import { selfTestCache } from '../../../ble/protocol/selfTestCache'
-import { SelfTestBit, parseSelfTestBits, isBootPreset, formatSelfTestBits, SD_CARD_POWER_CYCLE_HINT } from '../../../utils/deviceSelfTest'
+import { SelfTestBit, parseSelfTestBits, isBootPreset, formatSelfTestBits, SD_CARD_POWER_CYCLE_HINT, SD_CARD_UNREADABLE } from '../../../utils/deviceSelfTest'
 import {
     resolveProjectFlash, formatUtcMinutes, describeProjectFlash, flashColumnsFromFields,
     flashWindowFromLocal, flashWindowToLocal, localUtcOffsetMinutes,
@@ -583,7 +583,7 @@ export const useDevDeployment = ({
             return
         }
         if (sdCardMissing) {
-            Alert.alert('No SD Card', `The device reports no SD card. Every image and setting a deployment writes goes to the card, so it cannot start without one. ${SD_CARD_POWER_CYCLE_HINT}`)
+            Alert.alert('SD Card Missing or Unreadable', `${SD_CARD_UNREADABLE} Every image and setting a deployment writes goes to the card, so it cannot start without one. ${SD_CARD_POWER_CYCLE_HINT}`)
             return
         }
         // A viewer's deployment is refused by the server, so it stops here,
