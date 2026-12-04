@@ -494,6 +494,9 @@ stateDiagram-v2
     Timeout --> Retry: retryPolicy.maxRetries > 0
     Retry --> Running: re-send command
     Timeout --> Rejected: no retries left
+    Failed --> WaitingForSleep: sleep refusal, a resend left (of 3)
+    WaitingForSleep --> Running: Sleep, then SLEEP_SETTLE_MS
+    WaitingForSleep --> Rejected: no Sleep within 15 s
 
     Resolved --> [*]
     Failed --> [*]
@@ -507,6 +510,7 @@ stateDiagram-v2
 **Key features:**
 - **No echo dependency:** Unlike the legacy manager, there is no echo-waiting phase. The command matches against `successMatcher` / `failureMatcher` directly.
 - **Retry with policy:** Each command defines its own `retryPolicy` (max retries and optional delay). `DEVICE_DISCONNECTED`, `CONFIG_ERROR` and `COMMAND_CANCELLED` are non-retryable.
+- **Sent again after Sleep, apart from the retries:** a reply that refuses a request only because the AI processor is on its way to sleep (`isSleepRefusal` in `commandRegistry.ts`: `Error: going to sleep, try again.`, `Error: no captures until after the first sleep.`, `aifirmware`'s `Error: cannot read '<path>' for CRC check`, and `ftx err 6` to a file transfer's `FILE_START`, unless the camera's last final self-test reported no SD card) is answered by `sleepRefusalResends` in [deviceSleep.ts](../../src/ble/protocol/deviceSleep.ts), which `runCommandPipeline` and `runFileTransferPipeline` share. It waits for a Sleep, one that came with the refusal or the next within `SLEEP_REFUSAL_WAIT_MS` (15 s), then `SLEEP_SETTLE_MS`, and sends the same request, at most `SLEEP_REFUSAL_MAX_RESENDS` (3) times, inside the same queue task. Never on a timer: with no Sleep the refusal stands, and the retry budget never resends a refusal. The processor does not queue a refused request and handles the message after its Sleep normally (Charles Palmer's update advice, Seeed `dev` 9a217a24; Victor, 4 December 2026).
 - **Queue state broadcasting:** Emits `QUEUE_STATE_CHANGED` events so UI can show busy/idle state.
 - **Disconnect fail-fast:** On `DEVICE_SIGNAL(DISCONNECT)`, calls `clearAll()` — rejecting every queued and active command instantly instead of letting each time out.
 - **Cancellation reaches the command:** the transport hands each task an `AbortSignal` and aborts it wherever the task becomes `CANCELLED`: `clearAll()`, which `session.reset()` and the Motion Detection stream also call, and the caller's own `signal`. `runCommand` then rejects with `COMMAND_CANCELLED`, removing its listeners and its timeout at once. Until #257 only the caller's promise was rejected; the command kept its listeners and timeout for up to its full timeout, two minutes for `aifirmware`, and a retryable one could write again after the cancel. A dropped task that settles late also no longer frees the queue slot of the command that started after it.

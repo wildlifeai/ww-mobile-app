@@ -172,7 +172,9 @@ describe('Simulated Transport Resiliency', () => {
       await sleep(20);
       expect(batteryWrites()).toHaveLength(1);
       expect(bleEventBus.listenerCount('textLine')).toBe(1);
-      expect(bleEventBus.listenerCount('deviceSignal')).toBe(1);
+      // The command's own, and the pipeline's watch for a Sleep that would
+      // answer a sleep refusal (sleepRefusalResends)
+      expect(bleEventBus.listenerCount('deviceSignal')).toBe(2);
 
       cancel(ac);
       await expect(promise).rejects.toThrow(message);

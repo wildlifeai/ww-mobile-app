@@ -230,19 +230,37 @@ day are in [traps.md](traps.md).
   `Error: no captures until after the first sleep.`, and once it is on its way to sleep, with
   `Error: going to sleep, try again.` (Seeed #296's fix). Since Seeed #207 `setop`, `setdid`,
   `setgps` and `md` give the second one too, and their `^Error:` patterns catch it. Both are
-  `SLEEP_REFUSAL`: `runCommandPipeline` waits for the next Sleep and sends the command once
-  more, so no flow handles it again. A new command that captures, or that changes a saved
-  setting, adds both to its `failureRegex` (`^Error:` does), and a flow that follows the text
-  stream instead, as the motion test does, ends on the failure line itself.
-  A file transfer gets the same treatment without the words: a `FILE_START` reaching an AI
-  processor on its way to sleep finds the card unmounted and comes back `ftx err 6`, so
-  `runFileTransferPipeline` starts the file once more after the next Sleep (`deviceSleep.ts`,
-  #555). A second `ftx err 6` is shown, but it is not always a card problem: a resend that
-  crosses the camera's final self-test is refused by the sleep too (Seeed #305). It blames the
-  card only when the last final self-test reading (`selfTestCache.getLastFinal`) has bit 11
-  set, otherwise it says the camera went to sleep (#602). Not the latest reading: the resend
-  wakes the camera, which sends its provisional reading before the refusal and its final one
-  after it.
+  `SLEEP_REFUSAL`. A new command that captures, or that changes a saved setting, adds both to
+  its `failureRegex` (`^Error:` does), and a flow that follows the text stream instead, as the
+  motion test does, ends on the failure line itself.
+- **A request refused on the way to sleep is sent again after each Sleep, three times at most,
+  and nowhere but in `deviceSleep.ts` (Victor, 4 December 2026).** The AI processor refuses
+  some requests between starting to prepare for sleep and sending `Sleep`, queues none of
+  them, and handles the next message normally once it has slept (Charles Palmer's update
+  advice, Seeed `dev` 9a217a24). `isSleepRefusal` in `commandRegistry.ts` names the refusals:
+  a command that ended on `SLEEP_REFUSAL`, `aifirmware`'s
+  `Error: cannot read '<path>' for CRC check (<n>)` (its `sleepRefusalRegex`, the card
+  unmounted for the sleep, nothing written to flash), and a `FILE_START` answered
+  `ftx err 6`. `sleepRefusalResends` does the rest for both `runCommandPipeline` and
+  `runFileTransferPipeline`: a Sleep heard since the request went out, which can arrive with
+  the refusal, or the next one within `SLEEP_REFUSAL_WAIT_MS`, then `SLEEP_SETTLE_MS`, then the
+  same request; up to `SLEEP_REFUSAL_MAX_RESENDS` (3), outside the retry budget and the file
+  transfer's session retries. Never on a timer: with no Sleep the refusal stands, and a
+  refusal is never retried by the budget either. Any other reply to a resend ends it as before.
+  Once more was not enough, because the resend wakes the processor and can meet the same window
+  again, and a resend that crosses the camera's final self-test is refused too (Seeed #305).
+  An `ftx err 6` is not always a card problem. It blames the card only when the last final
+  self-test reading (`selfTestCache.getLastFinal`) has bit 11 set, and then the transfer fails
+  at once, with no restart, because a missing card refuses every time: the error is
+  `noSdCard`, which `isSleepRefusal` leaves out. Otherwise it is a sleep refusal, and the last
+  one says the camera went to sleep (#602). Not the latest reading: each restart wakes the
+  camera, which sends its provisional reading before the refusal and its final one after it.
+- **`AI firmware`'s replies are read in `commandRegistry.ts`, never by the update flow.**
+  `aifirmware` resolves `{ kind: 'installed' }` and ends on the other kinds of
+  `AiFirmwareReply`, `crc_mismatch`, `failed` with the firmware's error code, and
+  `cannot_read`, which comes only once the resends after Sleep are used up.
+  `aiFirmwareRefusal(error)` reads which from a mark the command puts on its error, so a
+  caller never matches the error's text (Victor, 4 December 2026).
 - **The focus lens forgets its position when the AI processor sleeps.** `AI vcm` only holds
   while the processor is awake, because the camera powers off with it, so a photo at a lens
   position must follow its `vcm` inside one keepAwake hold. Below about 256 the lens does not

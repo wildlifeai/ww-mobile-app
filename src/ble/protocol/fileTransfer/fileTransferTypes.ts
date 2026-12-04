@@ -114,6 +114,12 @@ export class FileTransferError extends Error {
     public readonly reason: FileTransferFailureReason,
     message: string,
     public readonly errorCode?: number,
+    /**
+     * An `ftx err 6` from a camera whose last final self-test reported no SD
+     * card (bit 11). Worded as the card, and never started again after a
+     * Sleep: a missing card refuses every time (`isSleepRefusal`, #602).
+     */
+    public readonly noSdCard: boolean = false,
   ) {
     super(message)
     this.name = 'FileTransferError'

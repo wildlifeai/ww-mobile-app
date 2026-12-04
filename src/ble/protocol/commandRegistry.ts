@@ -1,4 +1,4 @@
-
+import { FileTransferError, FileTxErrorCode } from './fileTransfer/fileTransferTypes';
 
 export interface CommandContext<T = any> {
   id: string;
@@ -63,6 +63,18 @@ export interface CommandDefinitionOptions {
    failureRegex?: RegExp;
    /** The error message for a line `failureRegex` matched; `<name> failed: <line>` by default */
    failureMessage?: (line: string) => string;
+   /**
+    * The error for a line `failureRegex` matched, given its message, when a
+    * caller acts on which failure it was: `aifirmware` marks its refusals for
+    * `aiFirmwareRefusal`, so no caller reads the error's text.
+    */
+   failureError?: (line: string, message: string) => Error;
+   /**
+    * A failure line of this command's own, besides SLEEP_REFUSAL, that asks for
+    * the command again after the AI processor's next Sleep (`isSleepRefusal`).
+    * `failureRegex` must match it too.
+    */
+   sleepRefusalRegex?: RegExp;
    responseMode?: 'single_line' | 'multi_line' | 'fire_and_forget' | 'stream';
    idempotent?: boolean;
    safeDuringStreaming?: boolean;
@@ -80,22 +92,125 @@ export interface CommandDefinitionOptions {
 export const CAPTURE_FAILED_LINE = /^Capture failed after \d+ of \d+ images/i;
 
 /**
- * The replies of `AI capture` and `AI light` that ask for the command again
- * after the processor's next Sleep:
- * - `Error: no captures until after the first sleep.`, between a cold boot and
- *   the first sleep. A cold boot follows power-on, RESET, `AI reset`,
- *   `AI switchslot`, a firmware update, and the AI processor resetting itself
- *   after a fault (#476).
+ * The replies that ask for the command again after the AI processor's next
+ * Sleep:
+ * - `Error: no captures until after the first sleep.`, to `AI capture` and
+ *   `AI light` between a cold boot and the first sleep. A cold boot follows
+ *   power-on, RESET, `AI reset`, `AI switchslot`, a firmware update, and the
+ *   AI processor resetting itself after a fault (#476).
  * - `Error: going to sleep, try again.`, while the processor is already on
- *   its way to sleep (Seeed #296; #535). Since Seeed #207 `setop`, `setdid`,
- *   `setgps` and `md` give it too, and their `^Error:` patterns catch it.
- * runCommandPipeline waits for that Sleep and sends the command once more, so
- * no screen has to.
+ *   its way to sleep: `capture` and `light` (Seeed #296; #535), and since
+ *   Seeed #207 `setop`, `setdid`, `setgps` and `md`, whose `^Error:` patterns
+ *   catch it.
+ * Any command whose `failureRegex` matches one of these ends on it as a sleep
+ * refusal (`isSleepRefusal`), and runCommandPipeline sends it again after the
+ * next Sleep, up to SLEEP_REFUSAL_MAX_RESENDS times (deviceSleep.ts), so no
+ * screen has to.
  */
-export const SLEEP_REFUSAL = /^Error: (?:no captures until after the first sleep|going to sleep, try again)/i;
+const SLEEP_REFUSAL = /^Error: (?:no captures until after the first sleep|going to sleep, try again)/i;
 
 /** Either of the two, for the commands that capture. */
 const CAPTURE_REFUSED = new RegExp(`${CAPTURE_FAILED_LINE.source}|${SLEEP_REFUSAL.source}`, 'i');
+
+/**
+ * `AI firmware <file> 0xCRC`'s refusal when it cannot read the file for its
+ * CRC check, `Error: cannot read '<path>' for CRC check (<n>)`, from
+ * prvFirmwareCommand in the Seeed repo's CLI-FATFS-commands.c. It comes before
+ * flash is touched, so nothing was written. Its usual cause is the card
+ * unmounted for the sleep, so it is a sleep refusal for `aifirmware` (Charles
+ * Palmer's update advice, Seeed `dev` 9a217a24). A file that is not on the
+ * card gets the same line, after every Sleep.
+ */
+const FIRMWARE_CRC_READ_REFUSAL = /^Error: cannot read '[^']*' for CRC check/i;
+
+/** The mark a command's error carries when it ended on a sleep refusal. */
+interface SleepRefusalMark {
+  sleepRefusal?: true;
+}
+
+/**
+ * Whether `error` refused a request only because the AI processor was on its
+ * way to sleep, or had not slept since a cold boot, so the same request works
+ * once the processor has said Sleep. The processor does not queue a refused
+ * request, and the message after its Sleep wakes it and is handled normally
+ * (Charles Palmer's update advice, Seeed `dev` 9a217a24). Three kinds:
+ * - a command that ended on SLEEP_REFUSAL, or on its own `sleepRefusalRegex`
+ *   (`aifirmware`'s FIRMWARE_CRC_READ_REFUSAL);
+ * - a FILE_START refused with `ftx err 6` (FILE_OPEN_FAIL): the card is
+ *   unmounted for the sleep. Since Seeed PR #312 it comes at once, before that
+ *   about 4 s after the FILE_START (Seeed #305). A missing card gives the same
+ *   code, so an `ftx err 6` from a camera whose last final self-test reported
+ *   no card (`noSdCard`, set by the file transfer) is not one (#602).
+ * runCommandPipeline and runFileTransferPipeline send the request again after
+ * each Sleep (`sleepRefusalResends`, deviceSleep.ts).
+ */
+export function isSleepRefusal(error: unknown): boolean {
+  if (error instanceof FileTransferError) {
+    return error.reason === 'DEVICE_ERROR' && error.errorCode === FileTxErrorCode.FILE_OPEN_FAIL && !error.noSdCard;
+  }
+  return error instanceof Error && (error as Error & SleepRefusalMark).sleepRefusal === true;
+}
+
+/** The error a command ends with on `line`, its failure line, marked when it is a sleep refusal. */
+function commandFailure(name: string, line: string, options?: CommandDefinitionOptions): Error {
+  const message = options?.failureMessage?.(line) ?? `${name} failed: ${line}`;
+  const error: Error & SleepRefusalMark = options?.failureError?.(line, message) ?? new Error(message);
+  if (SLEEP_REFUSAL.test(line) || options?.sleepRefusalRegex?.test(line)) error.sleepRefusal = true;
+  return error;
+}
+
+/**
+ * What `AI firmware <file> 0xCRC` answered, from prvFirmwareCommand in the
+ * Seeed repo's CLI-FATFS-commands.c. It checks the file's CRC before it
+ * touches flash, so only `installed` changed anything:
+ * - `installed`: `Firmware CRC 0xNNNN matched. Firmware update OK. Executes at
+ *   next reset.` (or `Firmware update OK` without a CRC). The image is in the
+ *   inactive slot and runs from the next boot of any kind. `aifirmware`
+ *   resolves with it.
+ * - `crc_mismatch`: `Error: CRC mismatch - file 0x..., expected 0x.... Flash
+ *   NOT modified.` The card holds an old or partial file of that name.
+ * - `cannot_read`: `Error: cannot read '<path>' for CRC check (<n>)`, still
+ *   after the SLEEP_REFUSAL_MAX_RESENDS resends that follow each Sleep: the
+ *   file is not on the card, or the card keeps being unmounted. Nothing was
+ *   written.
+ * - `failed`: `Firmware update FAILED (error n). Existing firmware unchanged.`,
+ *   `code` being n (FIRMWARE_ERROR_CODES), null when the line has none.
+ * `aifirmware` ends on the last three, and `aiFirmwareRefusal` reads which.
+ */
+export type AiFirmwareReply =
+  | { kind: 'installed' }
+  | { kind: 'crc_mismatch' }
+  | { kind: 'cannot_read' }
+  | { kind: 'failed'; code: number | null };
+
+/** The replies `aifirmware` ends on instead of resolving. */
+export type AiFirmwareRefusal = Exclude<AiFirmwareReply, { kind: 'installed' }>;
+
+/** `AI firmware`'s CRC check: the file on the card does not have the CRC it was sent with. */
+const FIRMWARE_CRC_MISMATCH = /^Error: CRC mismatch .*Flash NOT modified/i;
+
+/** The mark the error of an `aifirmware` refusal carries. */
+interface FirmwareRefusalMark {
+  aiFirmwareRefusal?: AiFirmwareRefusal;
+}
+
+/** An `aifirmware` error with `message`, marked as `refusal`. */
+const firmwareRefused = (message: string, refusal: AiFirmwareRefusal): Error => {
+  const error: Error & FirmwareRefusalMark = new Error(message);
+  error.aiFirmwareRefusal = refusal;
+  return error;
+};
+
+/**
+ * Which refusal an `aifirmware` ended on (`AiFirmwareReply`), or null for
+ * anything else: a timeout, a dropped link, a cancel, which the caller's own
+ * retry decides about. Read from the mark the command put on its error, never
+ * from the error's text. `cannot_read` comes only once the resends after
+ * Sleep are used up.
+ */
+export function aiFirmwareRefusal(error: unknown): AiFirmwareRefusal | null {
+  return error instanceof Error ? (error as Error & FirmwareRefusalMark).aiFirmwareRefusal ?? null : null;
+}
 
 /**
  * The BLE processor's word that the AI processor did not answer: an AI command
@@ -155,7 +270,7 @@ export function createSingleLineCommand<T>(
       },
       isComplete: () => matchedString !== null || failedString !== null,
       parser: () => {
-        if (failedString) throw new Error(options?.failureMessage?.(failedString) ?? `${name} failed: ${failedString}`);
+        if (failedString) throw commandFailure(name, failedString, options);
         if (!matchedString) throw new Error(`${name}: Result accessed before complete`);
         const match = matchedString.match(regex);
         if (!match) throw new Error(`${name}: Parse failure on getResult`);
@@ -209,7 +324,7 @@ export function createMultiLineCommand<T>(
       },
       isComplete: () => isDone,
       parser: () => {
-        if (failedString) throw new Error(options?.failureMessage?.(failedString) ?? `${name} failed: ${failedString}`);
+        if (failedString) throw commandFailure(name, failedString, options);
         if (!isDone) throw new Error(`${name}: Result accessed before complete`);
         return parseResult(lines);
       },
@@ -504,7 +619,9 @@ export const commandRegistry = {
     },
     { timeoutMs: 3000, retryPolicy: { maxRetries: 0 }, failureRegex: /^Unrecogni[sz]ed|^Unknown command/i }
   ),
-  aifirmware: createSingleLineCommand<boolean>(
+  // Resolves `installed`; ends on the other three AiFirmwareReply kinds, which
+  // `aiFirmwareRefusal` reads from its error.
+  aifirmware: createSingleLineCommand<AiFirmwareReply>(
     'aifirmware',
     (filename: string, crc?: string) => crc ? `AI firmware ${filename} ${crc}` : `AI firmware ${filename}`,
     /Firmware update (OK|FAILED)(?: \(error (-?\d+)\))?/i,
@@ -512,9 +629,9 @@ export const commandRegistry = {
       if (match[1].toUpperCase() === 'FAILED') {
          const errorCode = match[2] ? parseInt(match[2], 10) : NaN;
          const errorMsg = FIRMWARE_ERROR_CODES[errorCode] ?? `unknown error (${match[2] ?? '?'})`;
-         throw new Error(`Firmware update failed: ${errorMsg}`);
+         throw firmwareRefused(`Firmware update failed: ${errorMsg}`, { kind: 'failed', code: Number.isNaN(errorCode) ? null : errorCode });
       }
-      return true;
+      return { kind: 'installed' };
     },
     {
       timeoutMs: 120000,
@@ -525,7 +642,13 @@ export const commandRegistry = {
       // The CRC check before flash is touched (CLI-FATFS-commands.c in the
       // Seeed repo). Without it a refusal waited out the 120 s, then counted
       // as a timeout and the pass ran again.
-      failureRegex: /^Error: (?:CRC mismatch .*Flash NOT modified|cannot read '[^']*' for CRC check)/i,
+      failureRegex: new RegExp(`${FIRMWARE_CRC_MISMATCH.source}|${FIRMWARE_CRC_READ_REFUSAL.source}`, 'i'),
+      failureError: (line, message) =>
+        firmwareRefused(message, FIRMWARE_CRC_READ_REFUSAL.test(line) ? { kind: 'cannot_read' } : { kind: 'crc_mismatch' }),
+      // A file it cannot read is usually a card unmounted for the sleep:
+      // nothing was written, so runCommandPipeline sends the same command
+      // again after the next Sleep. A CRC mismatch is never sent again.
+      sleepRefusalRegex: FIRMWARE_CRC_READ_REFUSAL,
     }
   ),
   aireset: createSingleLineCommand<boolean>(
