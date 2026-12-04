@@ -1,4 +1,4 @@
-import { commandRegistry, parseLorawanRadioLine } from '../commandRegistry'
+import { AI_NOT_ANSWERING_MSG, commandRegistry, parseLorawanRadioLine } from '../commandRegistry'
 
 /**
  * Golden wire-format tests: one row per command in the registry.
@@ -15,9 +15,13 @@ import { commandRegistry, parseLorawanRadioLine } from '../commandRegistry'
  * on the wire. Now something does: change a builder and the row fails, and
  * the change has to say why the device still accepts it.
  *
- * Reply lines are taken from bench captures where one exists, so a row that
- * fails after a firmware change is telling you the firmware moved, which is
- * exactly when the app has to move with it.
+ * Reply lines are taken from bench captures where one exists, and otherwise
+ * word for word from the firmware source (ww-hardware ble_commands.c, Seeed
+ * CLI-commands.c and CLI-FATFS-commands.c, both `dev` on 4 December 2026), so
+ * a row that fails after a firmware change is telling you the firmware moved,
+ * which is exactly when the app has to move with it. Every pattern is anchored
+ * to the start of its line, so no line the camera sends unasked ends a
+ * command (#615).
  *
  * Adding a command means adding a row. The last test enforces that.
  */
@@ -35,7 +39,8 @@ type Row = {
 
 const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
     // -- nRF-answered --
-    battery: { wire: 'battery', accepts: 'battery 82%' },
+    // WILD-JEI5, BLE 0.30.64, bench of 3 December 2026
+    battery: { wire: 'battery', accepts: 'Battery = 3158mV 4%' },
     version: { wire: 'ver', accepts: 'WW500-C02 V 00.30.50 02:56:03 Sep 15 2026' },
     dfu: { wire: 'dfu', accepts: 'Device will enter DFU mode after disconnecting.' },
     reset: { wire: 'reset', accepts: 'Device will reset after disconnecting.' },
@@ -44,18 +49,19 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
     // bench on 1 October 2026 (#348); `OK` and `Busy` from the source only.
     ping: { wire: 'ping', accepts: ['OK', 'Not joined yet.', 'Busy'] },
     join: { wire: 'join', accepts: ['OK (one-off join, LoRaWAN is off)', 'OK', 'Already joined', 'Wrong state: JOINING'] },
-    network: { wire: 'network', accepts: ['RSSI: -80dB, SNR: 5dB', 'No network comms yet'] },
+    network: { wire: 'network', accepts: ['RSSI: -80dB, SNR: 5dB, PER: 0%. Last seen 3 minutes ago.', 'No network comms yet.'] },
     setutc: {
         args: ['2026-09-20T05:17:54.123Z'],
         wire: 'setutc 2026-09-20T05:17:54Z',
-        accepts: ['UTC is: 2026-09-20T04:43:38Z', 'RTC set to 2026-09-20T05:17:54Z'],
+        accepts: 'UTC is: 2026-09-20T04:43:38Z',
     },
-    disconnect: { wire: 'dis', accepts: 'Disconnect' },
+    disconnect: { wire: 'dis', accepts: 'Disconnecting' },
+    // No firmware answers `flashh` or `camera_type`; the BLE processor says `Unrecognised`
     flashh: { wire: 'flashh', accepts: 'Flash header ok', rejects: 'Flash error' },
     // Word for word from getKey() and acutetech_utils_make_key() in ww-hardware (#536)
     deveui: { wire: 'get deveui', accepts: 'DevEui: 70:B3:D5:7E:D0:07:00:01', rejects: 'Failed 2' },
-    appeui: { wire: 'get appeui', accepts: 'AppEui 0000000000000000' },
-    appkey: { wire: 'get appkey', accepts: 'AppKey 00000000000000000000000000000000' },
+    appeui: { wire: 'get appeui', accepts: 'AppEui: 00:00:00:00:00:00:00:00' },
+    appkey: { wire: 'get appkey', accepts: 'AppKey: 00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00' },
     selftest: { wire: 'selftest', accepts: 'Error bits = 0x0000' },
     // processSelfTestAck() and ble_commands_process() in ww-hardware
     // ble_commands.c (dev 88d0d31b, BLE 0.30.64, #589); `Unrecognised` from
@@ -83,9 +89,10 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
     boardLed: { args: ['g', 2, 300], wire: 'flashg 2 300', accepts: 'Flashing 300ms 2 times' },
 
     // -- relayed to the Himax with the `AI ` prefix --
-    aiinfo: { wire: 'AI info', accepts: '30000K total, 29000K available' },
-    aiver: { wire: 'AI ver', accepts: 'WW500_C02 05:31:26 Sep 15 2026' },
-    aireset: { wire: 'AI reset', accepts: 'Forcing reset' },
+    // The end of the reply; WILD-JEI5, bench of 3 December 2026
+    aiinfo: { wire: 'AI info', accepts: ['30514512 K available.', 'AI NACK', 'Unrecognised', 'Sleep'] },
+    aiver: { wire: 'AI ver', accepts: ['WW500_C02 05:31:26 Sep 15 2026', 'WW500_C02 11:04:05 Dec  3 2026'] },
+    aireset: { wire: 'AI reset', accepts: 'Forcing reset soon.' },
     aidpd: { wire: 'AI dpd', accepts: 'Forcing DPD by clearing inactivity period', rejects: 'Unrecognised command' },
     // The OK with its CRC from WILD-7VQI on the bench, 1 October 2026 (#374).
     // The refusals word for word from prvFirmwareCommand, CLI-FATFS-commands.c
@@ -99,12 +106,12 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
             "Error: cannot read '/MANIFEST/OUTPUT.IMG' for CRC check (4)",
         ],
     },
-    enableCamera: { wire: 'AI enable', accepts: ['Enabled Camera System', 'Camera Enabled'], rejects: 'already enabled' },
+    enableCamera: { wire: 'AI enable', accepts: 'Enabled Camera System' },
     setdid: {
         args: ['e5b9721d-1959-48e4-8385-6c2c8d837cb9'],
         wire: 'AI setdid e5b9721d-1959-48e4-8385-6c2c8d837cb9',
         accepts: 'Deployment ID set to e5b9721d-1959-48e4-8385-6c2c8d837cb9',
-        rejects: 'invalid deployment id',
+        rejects: ['Error: UUID must be 36 characters (got 35).', 'Error: going to sleep, try again.'],
     },
     // The firmware parses six whitespace-separated fields after underscores are
     // turned into spaces. Decimal CSV is one token and is silently discarded (#315).
@@ -112,14 +119,14 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
         args: ["0°0'0.00\"_N_0°0'0.00\"_E_0.00_Above"],
         wire: "AI setgps 0°0'0.00\"_N_0°0'0.00\"_E_0.00_Above",
         accepts: 'Device GPS set',
-        rejects: 'GPS format error',
+        rejects: ['Error: GPS string too long.', 'Error: going to sleep, try again.'],
     },
     setop: {
         args: [{ index: 26, value: 0 }],
         wire: 'AI setop 26 0',
         accepts: 'Set OpParam 26 = 0',
         // The last is prvSetOpParam on Seeed PR #276 refusing op33 = 0.
-        rejects: ['Failed to set parameter', 'Error: value required.', 'Error: 0 is not a valid value for op 33.'],
+        rejects: ['Error: index must be between 0 and 38.', 'Error: value required.', 'Error: 0 is not a valid value for op 33.'],
     },
     getops: {
         wire: 'AI getop -1',
@@ -151,18 +158,19 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
     aiSetutc: {
         args: ['2026-10-06T04:12:33.123Z'],
         wire: 'AI setutc 2026-10-06T04:12:33Z',
-        accepts: 'RTC set to 2026-10-06T04:12:33Z (this took 1012ms)',
-        rejects: 'Error -2 setting RTC',
+        accepts: ['RTC set to 2026-10-06T04:12:33Z', 'RTC set to 2026-10-06T04:12:33Z (was out by 2s)'],
+        rejects: 'Error -2',
     },
     aiGetutc: { wire: 'AI getutc', accepts: ['2026-10-06T04:12:33Z', '2026:10:06 04:12:33'], rejects: 'Error -3' },
-    captureBurst: { args: [10, 300], wire: 'AI capture 10 300', accepts: 'Captured 10 images.' },
+    // Test mode bit 3 writes no file, so no name (WILD-CAAE, bench of 1 December 2026)
+    captureBurst: { args: [10, 300], wire: 'AI capture 10 300', accepts: 'Captured 10 images. Last is  (File write 0ms avg.)' },
     aiflash: {
         args: [50, 500],
         wire: 'AI flash 50 500',
         accepts: 'Sleep',
         rejects: ['Unrecognised command', 'Must supply brightness in range 0-100'],
     },
-    txfile: { args: ['AAF67400.JPG'], wire: 'AI txfile AAF67400.JPG', accepts: '251568 bytes in 34 packets' },
+    txfile: { args: ['AAF67400.JPG'], wire: 'AI txfile AAF67400.JPG', accepts: ['251568 bytes in AAF67400.JPG', "Failed to open 'AAF67400.JPG'. (4)"] },
     // `Unrecognised` is the RP3 build's answer, bench 4 September 2026 (Seeed #211).
     md: {
         args: [2],
@@ -176,27 +184,29 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
             'Error: Sensitivity must be 1, 2 or 3 (op 11 = 0 switches MD off).',
         ],
     },
-    erasemodel: { wire: 'AI erasemodel', accepts: 'Model Erased' },
+    erasemodel: { wire: 'AI erasemodel', accepts: ['Requested NN model is erased', 'Erased OK'] },
+    // The image task's word once the model is read (image_task.c)
     loadmodel: {
         args: [1, 1],
         wire: 'AI loadmodel 1 1',
-        accepts: ['Updated OK', 'Loaded model 1 v1'],
-        rejects: 'Error loading model',
+        accepts: 'Updated OK',
+        rejects: ['Update failed', 'Failed to send model update request'],
     },
     slots: {
         wire: 'AI slots',
         accepts: "Active slot 1 running 'RP3 (day/colour)'. Slot A: 'HM0360 (night/IR)', Slot B: 'RP3 (day/colour)'. Auto-switch: off",
-        rejects: 'Slots error: unlabelled',
+        rejects: 'Slots error: cannot read slot selector',
     },
     switchslot: {
         wire: 'AI switchslot',
         accepts: "Switched to slot 0 ('HM0360 (night/IR)'). Reset scheduled.",
-        rejects: 'Slot switch failed',
+        rejects: ['Slot switch failed: cannot read slot selector', 'Slot switch failed (-3)'],
     },
     dir: { wire: 'AI dir', accepts: '2 dirs, 5 files.' },
-    crc: { args: ['1V1.TFL'], wire: 'AI crc 1V1.TFL', accepts: 'CRC 0x35D1 (251568 bytes)', rejects: 'Error: file not found' },
-    inithm0360: { wire: 'AI inithm0360', accepts: 'OK', rejects: 'Error: init failed' },
-    format: { wire: 'AI format', accepts: 'Formatted OK' },
+    crc: { args: ['1V1.TFL'], wire: 'AI crc 1V1.TFL', accepts: 'CRC 0x35D1 (251568 bytes)', rejects: "Error: cannot open '1V1.TFL' (4)" },
+    inithm0360: { wire: 'AI inithm0360', accepts: 'OK', rejects: 'Error.' },
+    // The first `format` and the confirming one (prvFormatCommand)
+    format: { wire: 'AI format', accepts: ['WARNING: all data on the SD card will be erased.', 'Formatted OK. Reboot to remount.'] },
 }
 
 describe('commandRegistry golden wire format', () => {
@@ -232,6 +242,42 @@ describe('commandRegistry golden wire format', () => {
             }
         })
     }
+
+    // The camera's own lines, sent whatever the app is waiting for: the BLE
+    // processor's LoRaWAN news (lorawan_actions.c, stateMachine.c), and the AI
+    // processor's photos and readings
+    const UNASKED = [
+        'Failed to join.', 'Joined.', 'Retrying transmission now.', 'Uplink message acknowledged.',
+        'Uplink message NOT acknowledged.', 'Unconfirmed uplink message sent.', 'Downlink message. RSSI=-68dBm SNR=7dB. Rx 0 bytes.',
+        'Join failed after 6 retries. Ping timer will try again in 4 hours.', 'Empty packet failed after 6 retries. Sending a ping in 5s.',
+        'ftx err 4', 'AI CRC error', 'NN+', 'NN-', 'HM0360 motion in 22 blocks:', 'HM0360 AE regs:', 'AE Mean = 76',
+        'AE light check: AGain = 0, conv=Y -> BRIGHT', 'Set OpParam 32 = 240', 'Format failed (FRESULT 1).',
+    ]
+
+    it.each(Object.keys(GOLDEN))('%s ends on no line the camera sends unasked (#615)', (name) => {
+        const row = GOLDEN[name as keyof typeof commandRegistry]
+        const make = () => (commandRegistry[name as keyof typeof commandRegistry] as (...a: any[]) => any)(...(row.args ?? []))
+        // `format`'s own refusal is the one line here meant for a command
+        for (const line of UNASKED.filter(l => !(name === 'format' && l.startsWith('Format failed')))) {
+            const cmd = make()
+            // `dir` keeps every line of the listing until its last
+            if (cmd.match(line)) cmd.collect(line)
+            expect(`${line}: ${cmd.isComplete()}`).toBe(`${line}: false`)
+        }
+    })
+
+    it.each(Object.keys(GOLDEN))('%s ends on "AI processor not responding" when it is an AI command (#615)', (name) => {
+        const row = GOLDEN[name as keyof typeof commandRegistry]
+        const cmd = (commandRegistry[name as keyof typeof commandRegistry] as (...a: any[]) => any)(...(row.args ?? []))
+        const line = 'AI processor not responding'
+        // The confirming `AI format` replies after the BLE processor's 10 s on a healthy camera
+        const ends = cmd.build().startsWith('AI ') && name !== 'format'
+        expect(cmd.match(line)).toBe(ends)
+        if (!ends) return
+        cmd.collect(line)
+        expect(cmd.isComplete()).toBe(true)
+        expect(() => cmd.getResult()).toThrow(AI_NOT_ANSWERING_MSG)
+    })
 
     it('sends both clocks whole seconds, given a time with or without milliseconds', () => {
         // Cutting the string at the `.` sent `...54ZZ` for one without.

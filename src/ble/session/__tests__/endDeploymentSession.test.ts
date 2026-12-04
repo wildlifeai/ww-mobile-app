@@ -1,5 +1,5 @@
-import { createEndDeploymentSession, CAMERA_NOT_ANSWERING } from '../endDeploymentSession'
-import { commandRegistry } from '../../protocol/commandRegistry'
+import { createEndDeploymentSession, CAMERA_NOT_ANSWERING, END_DEPLOYMENT_BUDGET_MS } from '../endDeploymentSession'
+import { AI_NOT_ANSWERING_MSG, commandRegistry } from '../../protocol/commandRegistry'
 import { bleTransport } from '../../protocol/bleTransportController'
 import { bleEventBus } from '../../protocol/eventBus'
 import { rxRouter } from '../../protocol/rxRouter'
@@ -62,8 +62,11 @@ describe('createEndDeploymentSession', () => {
         const onGiveUp = jest.fn()
         const session = createEndDeploymentSession(peripheral, { onGiveUp })
 
-        const probe = await settle(session.execute(commandRegistry.getops), 8_000)
-        expect(probe).toMatchObject({ ok: false, e: expect.objectContaining({ message: 'TIMEOUT' }) })
+        // Silent, with not even the BLE processor's "AI processor not
+        // responding": an AI command waits for that past its old 8 s (#615),
+        // so the budget is what ends the probe
+        const probe = await settle(session.execute(commandRegistry.getops), END_DEPLOYMENT_BUDGET_MS)
+        expect(probe).toMatchObject({ ok: false, e: expect.objectContaining({ message: 'Command cancelled' }) })
         expect(writes('AI getop -1')).toBe(1)   // no retry
         expect(onGiveUp).toHaveBeenCalledTimes(1)
         expect(session.cameraNotAnswering()).toBe(true)
@@ -77,18 +80,30 @@ describe('createEndDeploymentSession', () => {
         expect(onGiveUp).toHaveBeenCalledTimes(1)
     })
 
-    it('a camera that answers is not cut short, and later steps keep their own retries', async () => {
-        // setdid is lost once and answered on its retry, 8 s later.
-        device((payload, attempt) => {
+    it('gives up on the camera when the BLE processor says the AI processor is not responding (#615)', async () => {
+        device(payload => (payload === 'AI getop -1' ? 'AI processor not responding' : null))
+        const onGiveUp = jest.fn()
+        const session = createEndDeploymentSession(peripheral, { onGiveUp })
+
+        const probe = await settle(session.execute(commandRegistry.getops), 20)
+        expect(probe).toMatchObject({ ok: false, e: expect.objectContaining({ message: AI_NOT_ANSWERING_MSG }) })
+        expect(onGiveUp).toHaveBeenCalledTimes(1)
+        expect(session.cameraNotAnswering()).toBe(true)
+    })
+
+    it('a camera that answers is not cut short, even past the old 8 s', async () => {
+        // setdid answers 9 s on, which the old 8 s timer would have resent
+        device((payload) => {
             if (payload === 'AI getop -1') return 'OpParams 1 2 3'
-            if (payload.startsWith('AI setdid')) return attempt >= 2 ? 'Deployment ID set to 00000000' : null
+            if (payload.startsWith('AI setdid')) setTimeout(() => reply('Deployment ID set to 00000000'), 9_000)
             return null
         })
         const onGiveUp = jest.fn()
         const session = createEndDeploymentSession(peripheral, { onGiveUp })
 
         expect(await settle(session.execute(commandRegistry.getops), 20)).toEqual({ ok: true, v: ['1', '2', '3'] })
-        expect(await settle(session.execute(() => commandRegistry.setdid(null)), 8_020)).toEqual({ ok: true, v: true })
+        expect(await settle(session.execute(() => commandRegistry.setdid(null)), 9_020)).toEqual({ ok: true, v: true })
+        expect(writes('AI setdid 00000000-0000-0000-0000-000000000000')).toBe(1)
         expect(onGiveUp).not.toHaveBeenCalled()
         expect(session.cameraNotAnswering()).toBe(false)
     })

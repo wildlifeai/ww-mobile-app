@@ -41,11 +41,11 @@ describe('bench replay harness', () => {
     })
 
     it('fails the retry of a command the camera never answered, with the steps played', async () => {
-        const camera = replayCamera('> AI ver')
+        const camera = replayCamera('> battery')
         const session = createBleSession(camera.peripheral)
 
-        await expect(camera.play(() => session.execute(commandRegistry.aiver)))
-            .rejects.toThrow(/the app wrote "AI ver" after the fixture's last write[\s\S]*0\.000 > AI ver\n\s+8\.000 > AI ver/)
+        await expect(camera.play(() => session.execute(commandRegistry.battery)))
+            .rejects.toThrow(/the app wrote "battery" after the fixture's last write[\s\S]*0\.000 > battery\n\s+6\.000 > battery/)
     })
 
     it('fails a flow left waiting on nothing', async () => {

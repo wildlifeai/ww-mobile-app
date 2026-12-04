@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 
 import { runDeviceCheck, overallVerdict, describeSelfTest, CheckStepId, CheckStepState, DeviceCheckDeps, DeviceCheckSession } from '../deviceCheck'
 import { bleEventBus } from '../../protocol/eventBus'
-import { commandRegistry } from '../../protocol/commandRegistry'
+import { AI_NOT_ANSWERING_MSG, commandRegistry } from '../../protocol/commandRegistry'
 import type { CommandContext } from '../../protocol/commandRegistry'
 import { keepAwake } from '../../session/keepAwake'
 import { flashHold } from '../../session/flashHold'
@@ -54,6 +54,8 @@ interface FakeOptions {
     burstAckOn?: number
     /** The burst starts, then the camera abandons it with this line (#476) */
     burstFails?: string
+    /** The BLE processor answers the burst "AI processor not responding" (#615) */
+    burstNotAnswering?: boolean
     /** The AI processor's clock ignores setutc */
     aiClockStuck?: boolean
     /** The AI processor's clock reads back this far off, as after a sleep (negative is behind) */
@@ -154,6 +156,10 @@ const fakeDevice = (opts: FakeOptions = {}) => {
         if (cmd.startsWith('AI capture ')) {
             const count = +words[2]
             if (ctx.name === 'captureBurst') {
+                if (opts.burstNotAnswering) {
+                    ctx.collect('AI processor not responding')
+                    return ctx.getResult()
+                }
                 if (++bursts < (opts.burstAckOn ?? 1)) {
                     return new Promise<T>((_, reject) => options?.signal?.addEventListener('abort', () => reject(new Error('aborted'))))
                 }
@@ -346,11 +352,11 @@ describe('runDeviceCheck', () => {
         expect(steps.colour?.status).toBe('pass')
     })
 
-    it('sends the motion burst again when the camera does not start it', async () => {
-        const device = fakeDevice({ burstAckOn: 3 })
+    it('sends the motion burst again, once, when the camera does not start it', async () => {
+        const device = fakeDevice({ burstAckOn: 2 })
         const { steps } = await run(device)
 
-        expect(device.sent.filter(c => c === 'AI capture 10 500')).toHaveLength(3)
+        expect(device.sent.filter(c => c === 'AI capture 10 500')).toHaveLength(2)
         expect(steps.motion?.status).toBe('pass')
     })
 
@@ -364,11 +370,34 @@ describe('runDeviceCheck', () => {
         expect(device.ops[18]).toBe('0')
     })
 
-    it('gives up on the burst after four tries', async () => {
+    it('ends the motion step at the first "AI processor not responding", without sending the burst again (#615)', async () => {
+        const device = fakeDevice({ burstNotAnswering: true })
+        const { steps } = await run(device)
+
+        expect(device.sent.filter(c => c === 'AI capture 10 500')).toHaveLength(1)
+        expect(steps.motion?.status).toBe('fail')
+        expect(steps.motion?.summary).toBe(AI_NOT_ANSWERING_MSG)
+        expect(device.ops[18]).toBe('0')
+    })
+
+    it('skips every step after the first "AI processor not responding", which only a restart clears (#615)', async () => {
+        const device = fakeDevice({ burstNotAnswering: true })
+        const { steps } = await run(device)
+
+        for (const id of ['mono', 'ir', 'framing'] as const) {
+            expect(steps[id]).toEqual({ status: 'skipped', summary: expect.stringMatching(/^Skipped: the AI processor is not answering\. Restart the camera/) })
+        }
+        // Nothing for those steps went out: after the burst, only the motion
+        // step's own clean-up and the check's restores
+        const afterBurst = device.sent.slice(device.sent.indexOf('AI capture 10 500') + 1)
+        expect(afterBurst.some(c => /^AI (capture|switchslot|vcm|flash)/.test(c))).toBe(false)
+    })
+
+    it('gives up on the burst after two tries (#615)', async () => {
         const device = fakeDevice({ burstAckOn: 99 })
         const { steps } = await run(device)
 
-        expect(device.sent.filter(c => c === 'AI capture 10 500')).toHaveLength(4)
+        expect(device.sent.filter(c => c === 'AI capture 10 500')).toHaveLength(2)
         expect(steps.motion?.summary).toMatch(/did not start the motion burst/)
         expect(device.ops[18]).toBe('0')
     })

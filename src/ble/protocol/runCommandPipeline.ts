@@ -1,6 +1,7 @@
 import { bleEventBus, BleEvent } from './eventBus';
 import { ExtendedPeripheral } from '../../redux/slices/devicesSlice';
-import { CommandContext, isAiNotResponding, isSleepRefusal } from './commandRegistry';
+import { AI_REPLY_BACKSTOP_MS, CommandContext, isAiNoAnswerTimeout, isAiNotResponding, isSleepRefusal } from './commandRegistry';
+import { logWarn } from '../../utils/logger';
 import { BLE_PROTOCOL_RETRIES, BLE_PROTOCOL_TIMINGS } from './protocolConstants';
 import { bleTransport } from './bleTransportController';
 import { writeToDevice } from '../transport';
@@ -191,13 +192,6 @@ function isRetryable(error: Error): boolean {
     return false;
   }
 
-  // The BLE processor said the AI processor did not answer, and the command
-  // asked to end on that (`aiinfo`, `endOnAiNotResponding`; #613). A resend is
-  // another 10 s of silence.
-  if (isAiNotResponding(error)) {
-    return false;
-  }
-
   // Refused on the way to sleep: sent again only after a Sleep, never on the
   // retry budget's immediate resend, and the refusal stands once
   // sleepRefusalResends has none left or no Sleep came.
@@ -276,7 +270,27 @@ export async function runCommandPipeline<T>(
           if (slept) continue;
         }
 
-        if (attempt >= maxRetries || !isRetryable(error)) {
+        // An `AI ` command the camera did not answer (#615), sent again once at
+        // most, if the command retries at all:
+        // - "AI processor not responding" is not always a hang until
+        //   ww-hardware issues 98 and 99 are in production. It also ends the
+        //   BLE processor's own `sdused`, with ours queued behind it, an AI
+        //   processor still booting after a reset, or an unprompted line taken
+        //   as the reply. A second one ends the command.
+        // - Neither the reply nor the line by AI_REPLY_BACKSTOP_MS: the camera
+        //   dropped the write without a word. The BLE processor drops one that
+        //   lands while it handles the one before, and 0.30.63 and older drop
+        //   one that crosses Sleep.
+        const noAnswer = isAiNoAnswerTimeout(error);
+        const notResponding = isAiNotResponding(error);
+        const resendsAllowed = noAnswer || notResponding ? Math.min(maxRetries, 1) : maxRetries;
+        if (noAnswer) {
+          logWarn(`[BLE] ${context.name}: no reply and no "AI processor not responding" from the camera in ${AI_REPLY_BACKSTOP_MS / 1000} s`);
+        } else if (notResponding) {
+          logWarn(`[BLE] ${context.name}: "AI processor not responding"${attempt < resendsAllowed ? ', sending it once more' : ''}`);
+        }
+
+        if (attempt >= resendsAllowed || !isRetryable(error)) {
           throw error;
         }
 

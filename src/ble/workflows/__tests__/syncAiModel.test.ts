@@ -4,6 +4,7 @@ import ReferenceDataService from '../../../services/ReferenceDataService'
 import { runFileTransferPipeline } from '../../protocol/fileTransfer'
 import { crc16ccitt } from '../../protocol/fileTransfer/crc16ccitt'
 import { FileTransferError } from '../../protocol/fileTransfer/fileTransferTypes'
+import { AI_NOT_ANSWERING_MSG, commandRegistry } from '../../protocol/commandRegistry'
 
 jest.mock('../../../utils/logger', () => ({
     log: jest.fn(),
@@ -327,6 +328,19 @@ describe('syncAiModel with a model the camera cannot load', () => {
         expect(cb.addLog).toHaveBeenCalledWith('The camera did not answer loadmodel for "Rat Detection", stopping')
         expect(cb.addLog).not.toHaveBeenCalledWith('AI model loaded successfully')
         expect(cb.addLog).not.toHaveBeenCalledWith(expect.stringMatching(/update FAILED/))
+    })
+
+    it('stops on "AI processor not responding" to loadmodel, with the way out (#615)', async () => {
+        const { session } = device([], async () => {
+            const command = commandRegistry.loadmodel(7, 1)
+            command.collect('AI processor not responding')
+            return command.getResult()
+        })
+        const cb = callbacks()
+
+        await expect(syncAiModel({} as any, session as any, MODEL_ID, cb, true, ops)).rejects.toThrow(AI_NOT_ANSWERING_MSG)
+
+        expect(cb.addLog).toHaveBeenCalledWith('The camera did not answer loadmodel for "Rat Detection", stopping')
     })
 
     it('keeps a loadmodel the camera refuses a warning, since a camera that replies is still running', async () => {

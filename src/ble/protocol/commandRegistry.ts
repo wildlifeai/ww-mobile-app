@@ -75,6 +75,13 @@ export interface CommandDefinitionOptions {
     * `failureRegex` must match it too.
     */
    sleepRefusalRegex?: RegExp;
+   /**
+    * An `AI ` command whose reply can come after the BLE processor's "AI
+    * processor not responding" on a healthy camera, so the line does not end
+    * it (#615). Only `format`: the confirming one replies once the card is
+    * formatted, which can take longer than the BLE processor's 10 s.
+    */
+   repliesAfterAiNotResponding?: boolean;
    responseMode?: 'single_line' | 'multi_line' | 'fire_and_forget' | 'stream';
    idempotent?: boolean;
    safeDuringStreaming?: boolean;
@@ -219,16 +226,49 @@ export function aiFirmwareRefusal(error: unknown): AiFirmwareRefusal | null {
  * Exactly this text, with no count and no reason (ww-hardware aiStateMachine.c,
  * BLE 0.30.64). It can arrive with no app command outstanding, since the BLE
  * processor sends `AI sdused` of its own, and a late reply can still follow it.
- * `aiinfo` ends on it; any other AI command only through `endOnAiNotResponding`.
+ * The BLE processor sets self-test bit 1 with it (aiMonitor.c), so the next
+ * self-test reading puts it on the health banner. Every `AI ` command but
+ * `format` ends on it (`endOnAiNotResponding`).
  */
-const AI_NOT_RESPONDING_LINE = /^AI processor not responding/i;
+const AI_NOT_RESPONDING_LINE = /^AI processor not responding$/;
 
-/** The line anywhere in an error message, as a command that ended on it words it. */
-const AI_NOT_RESPONDING_IN_MESSAGE = new RegExp(AI_NOT_RESPONDING_LINE.source.replace(/^\^/, ''), 'i');
+/**
+ * What a command that ended on AI_NOT_RESPONDING_LINE says, as its error's
+ * message (#613, #615). A hung AI processor is awake, so waking it does
+ * nothing: the BLE processor's `reset` restarts the camera once the link
+ * drops, and the camera then advertises again only after its middle button.
+ */
+export const AI_NOT_ANSWERING_MSG =
+  'The AI processor is not answering. Restart the camera: send reset in the Engineer Console and disconnect, or power cycle it. Then press its middle button to reconnect.';
 
-/** Whether `error` is a command that AI_NOT_RESPONDING_LINE ended. runCommandPipeline never retries one. */
+/** The mark the error of a command that ended on AI_NOT_RESPONDING_LINE carries. */
+interface AiNotRespondingMark {
+  aiNotResponding?: true;
+}
+
+/** Whether `error` is a command that AI_NOT_RESPONDING_LINE ended. runCommandPipeline sends one once more at most. */
 export const isAiNotResponding = (error: unknown): boolean =>
-  error instanceof Error && AI_NOT_RESPONDING_IN_MESSAGE.test(error.message);
+  error instanceof Error && (error as Error & AiNotRespondingMark).aiNotResponding === true;
+
+/**
+ * How long an `AI ` command waits before the app gives up on it (#615). The
+ * BLE processor ends every one it takes with its reply or
+ * AI_NOT_RESPONDING_LINE, about 30 s at worst (ww-hardware Fault_Handling.md,
+ * "What the app sees"), and its own `sdused` can hold ours back by up to 10 s
+ * more. So the app's timer never races that message. It fires only when the
+ * camera dropped the write without a word, or the app did not recognise the
+ * reply, and runCommandPipeline sends the command again once at most.
+ */
+export const AI_REPLY_BACKSTOP_MS = 40000;
+
+/** The mark an `AI ` command's TIMEOUT carries: nothing ended it within AI_REPLY_BACKSTOP_MS. */
+interface AiNoAnswerMark {
+  aiNoAnswer?: true;
+}
+
+/** Whether `error` is an `AI ` command's TIMEOUT, past AI_REPLY_BACKSTOP_MS. runCommandPipeline retries one once at most. */
+export const isAiNoAnswerTimeout = (error: unknown): boolean =>
+  error instanceof Error && (error as Error & AiNoAnswerMark).aiNoAnswer === true;
 
 /**
  * Helper to create a simple single-line matching command.
@@ -247,7 +287,7 @@ export function createSingleLineCommand<T>(
     let matchedString: string | null = null;
     let failedString: string | null = null;
 
-    return {
+    return endOnAiNotResponding<T>({
       id: `${name}_${Date.now()}`,
       name,
       timeoutMs: options?.timeoutMs,
@@ -277,7 +317,7 @@ export function createSingleLineCommand<T>(
         return _parseResult(match, matchedString);
       },
       getResult: function() { return this.parser(); }
-    };
+    }, options);
   };
 }
 
@@ -297,7 +337,7 @@ export function createMultiLineCommand<T>(
     let isDone = false;
     let failedString: string | null = null;
 
-    return {
+    return endOnAiNotResponding<T>({
       id: `${name}_${Date.now()}`,
       name,
       timeoutMs: options?.timeoutMs,
@@ -334,40 +374,66 @@ export function createMultiLineCommand<T>(
           isDone = true;
         }
       }
-    };
+    }, options);
   };
 }
 
 /**
- * `command`, ended at once by AI_NOT_RESPONDING_LINE as a failure that is not
- * retried, `<name> failed: AI processor not responding`. Opt-in, per call:
+ * `command`, ended at once by AI_NOT_RESPONDING_LINE when it is an `AI `
+ * command, with an error that says AI_NOT_ANSWERING_MSG (`isAiNotResponding`).
+ * No normal reply takes the BLE processor's 10 s, so the line means the AI
+ * processor is hung, or the command was dropped (#615). Until ww-hardware
+ * issues 98 and 99 are in production it can also be the end of the BLE
+ * processor's own `sdused`, so runCommandPipeline sends a command that retries
+ * at all once more on it. A late reply changes nothing once the line has
+ * ended the command. A command the BLE processor answers itself never takes
+ * the line, and neither does one with `repliesAfterAiNotResponding`.
  *
- *     session.execute(() => endOnAiNotResponding(commandRegistry.aiver()))
- *
- * Firmware Status asks it of `AI ver` and `AI slots` (#613). Every other caller
- * of an AI command waits out its timeout and retry as before, until the app
- * decides what the line means for each of them. Once the line has ended the
- * command, a late reply changes nothing.
+ * The app's own timer for an `AI ` command is AI_REPLY_BACKSTOP_MS at least,
+ * so the line always comes first; on a hung AI processor the bench saw the
+ * old 8 s timer resend `AI ver` 2 s before the line (5 Dec 2026).
  */
-export function endOnAiNotResponding<T>(command: CommandContext<T>): CommandContext<T> {
-  let notResponding: string | null = null;
+function endOnAiNotResponding<T>(command: CommandContext<T>, options?: CommandDefinitionOptions): CommandContext<T> {
+  if (options?.repliesAfterAiNotResponding) return command;
+  // Read from the bytes the command sends, once they are known
+  let forAi: boolean | undefined;
+  const isAi = (): boolean => {
+    if (forAi === undefined) forAi = command.build().startsWith('AI ');
+    return forAi;
+  };
+  const isNotResponding = (line: string): boolean => AI_NOT_RESPONDING_LINE.test(line) && isAi();
+  let notResponding = false;
   const parser = (): T => {
-    if (notResponding !== null) throw new Error(`${command.name} failed: ${notResponding}`);
+    if (notResponding) {
+      const error: Error & AiNotRespondingMark = new Error(AI_NOT_ANSWERING_MSG);
+      error.aiNotResponding = true;
+      throw error;
+    }
     return command.parser();
   };
   return {
     ...command,
-    failureMatcher: (line: string) => AI_NOT_RESPONDING_LINE.test(line) || command.failureMatcher(line),
-    match: (line: string) => AI_NOT_RESPONDING_LINE.test(line) || command.match(line),
+    get timeoutMs() {
+      return isAi() ? Math.max(command.timeoutMs ?? 0, AI_REPLY_BACKSTOP_MS) : command.timeoutMs;
+    },
+    onTimeout: () => {
+      command.onTimeout?.();
+      if (!isAi() || command.isComplete()) return;
+      const error: Error & AiNoAnswerMark = new Error('TIMEOUT');
+      error.aiNoAnswer = true;
+      throw error;
+    },
+    failureMatcher: (line: string) => isNotResponding(line) || command.failureMatcher(line),
+    match: (line: string) => isNotResponding(line) || command.match(line),
     collect: (line: string) => {
-      if (notResponding !== null) return;
-      if (AI_NOT_RESPONDING_LINE.test(line)) {
-        notResponding = line;
+      if (notResponding) return;
+      if (isNotResponding(line)) {
+        notResponding = true;
       } else {
         command.collect(line);
       }
     },
-    isComplete: () => notResponding !== null || command.isComplete(),
+    isComplete: () => notResponding || command.isComplete(),
     parser,
     getResult: parser,
   };
@@ -546,19 +612,28 @@ const FAULT_LINE = /^fault\s+(?:none\s*$|(\S+)\s+(0x[0-9a-fA-F]+)\s+(\S+:\d+)\s+
 
 /**
  * Exported registry of constructed commands.
+ *
+ * Every reply and failure pattern starts at the start of the line, `^`, and
+ * names the line the firmware sends for that command (#615): processX() in
+ * ww-hardware ble_commands.c for a command the BLE processor answers, prvX()
+ * in the Seeed repo's CLI-commands.c and CLI-FATFS-commands.c for an `AI `
+ * one. Lines the camera sends unasked, such as the BLE processor's `Failed to
+ * join.` while LoRaWAN cannot join, must never end a command. The golden test
+ * holds one firmware line per pattern.
  */
 export const commandRegistry = {
   battery: createSingleLineCommand<number>(
     'battery',
     () => 'battery',
-    /battery.*?(\d+)%/i,
+    /^Battery = \d+mV (\d+)%$/,
     (match) => parseInt(match[1], 10)
   ),
   aiinfo: createMultiLineCommand<{ total?: number; free?: number; error?: string }>(
     'aiinfo',
     () => 'AI info',
-    /(?:Label|Serial|drive space)/i,
-    /(?:available|NACK|Unrecogni[sz]ed|Sleep)/i,
+    /^(?:Label:|Serial No:|\s*\d+ K total drive space\.)/,
+    // `AI NACK` is the BLE processor's, when the AI processor NACKs it on I2C
+    /^(?:\s*\d+ K available\.|AI NACK$|Unrecogni[sz]ed$|Sleep)/,
     (lines) => {
       const full = lines.join(' ');
       const upper = full.toUpperCase();
@@ -572,7 +647,7 @@ export const commandRegistry = {
         free: freeMatch ? parseInt(freeMatch[1], 10) : undefined,
       };
     },
-    { timeoutMs: 12000, retryPolicy: { maxRetries: 0 }, failureRegex: AI_NOT_RESPONDING_LINE }
+    { timeoutMs: 12000, retryPolicy: { maxRetries: 0 } }
   ),
   wake: createSingleLineCommand<boolean>(
     'wake',
@@ -624,7 +699,7 @@ export const commandRegistry = {
   aifirmware: createSingleLineCommand<AiFirmwareReply>(
     'aifirmware',
     (filename: string, crc?: string) => crc ? `AI firmware ${filename} ${crc}` : `AI firmware ${filename}`,
-    /Firmware update (OK|FAILED)(?: \(error (-?\d+)\))?/i,
+    /^(?:Firmware CRC 0x[0-9A-F]{4} matched\. )?Firmware update (OK|FAILED)(?: \(error (-?\d+)\))?/i,
     (match) => {
       if (match[1].toUpperCase() === 'FAILED') {
          const errorCode = match[2] ? parseInt(match[2], 10) : NaN;
@@ -654,7 +729,7 @@ export const commandRegistry = {
   aireset: createSingleLineCommand<boolean>(
     'aireset',
     () => 'AI reset',
-    /Forcing reset/i,
+    /^Forcing reset soon\.$/,
     () => true,
     { timeoutMs: 8000, retryPolicy: { maxRetries: 0 } }
   ),
@@ -667,20 +742,24 @@ export const commandRegistry = {
   aidpd: createSingleLineCommand<boolean>(
     'aidpd',
     () => 'AI dpd',
-    /Forcing DPD/i,
+    /^Forcing DPD by clearing inactivity period$/,
     () => true,
     { timeoutMs: 8000, retryPolicy: { maxRetries: 0 }, failureRegex: /^Unrecogni[sz]ed/i }
   ),
+  // `<board> V <version> <__TIME__> <__DATE__>`, processVer():
+  // `WW500-C02 V 00.30.64 08:21:46 Nov 29 2026`
   version: createSingleLineCommand<string>(
     'version',
     () => 'ver',
-    /V\s+(\d+\.\d+\.\d+(?:-[\w.-]+)?)/i,
+    /^\S+ V (\d+\.\d+\.\d+(?:-[\w.-]+)?) \d{2}:\d{2}:\d{2} /,
     (match) => match[1]
   ),
+  // `<board> <__TIME__> <__DATE__>`, prvVer() and initVersionString():
+  // `WW500_C02 11:04:05 Dec  3 2026`, a one-digit day space-padded
   aiver: createSingleLineCommand<string>(
     'aiver',
     () => 'AI ver',
-    /((?:WW500_[A-Z0-9_]+.+)|(?:V\s*\d+\.\d+\.\d+(?:-[\w.-]+)?))/i,
+    /^(WW500_[A-Z0-9_]+ \d{2}:\d{2}:\d{2} [A-Z][a-z]{2} [ \d]\d \d{4})$/,
     (match) => match[1],
     // 8s: AI processor may need DPD wake cycle (3-5s)
     { timeoutMs: 8000 }
@@ -688,34 +767,34 @@ export const commandRegistry = {
   dfu: createSingleLineCommand<boolean>(
     'dfu',
     () => 'dfu',
-    /(Device will enter DFU mode after disconnecting.)\s*/,
+    /^Device will enter DFU mode after disconnecting\.$/,
     () => true
   ),
   reset: createSingleLineCommand<boolean>(
     'reset',
     () => 'reset',
-    /(Device will reset after disconnecting.)\s*/,
+    /^Device will reset after disconnecting\.$/,
     () => true
   ),
   /** The BLE chip's own die temperature, in degrees C. */
   temp: createSingleLineCommand<number>(
     'temp',
     () => 'temp',
-    /Temperature: (-?\d+)\.(\d+)C/,
+    /^Temperature: (-?\d+)\.(\d+)C$/,
     (match) => parseFloat(`${match[1]}.${match[2]}`)
   ),
   /** The BLE processor's clock, as the ISO time it reports. */
   getutc: createSingleLineCommand<string>(
     'getutc',
     () => 'getutc',
-    /UTC is: (\S+)/i,
+    /^UTC is: (\S+)$/,
     (match) => match[1]
   ),
   /** Flash one of the BLE board's own LEDs: `r`, `g` or `b`, `count` times for `ms` each. */
   boardLed: createSingleLineCommand<boolean>(
     'boardLed',
     (colour: 'r' | 'g' | 'b', count: number, ms: number) => `flash${colour} ${count} ${ms}`,
-    /Flashing\s+\d+ms\s+\d+\s+times/i,
+    /^Flashing \d+ms \d+ times$/,
     () => true,
     { retryPolicy: { maxRetries: 0 } }
   ),
@@ -749,7 +828,7 @@ export const commandRegistry = {
   network: createSingleLineCommand<{ rssi: number; snr: number; joined: boolean }>(
     'network',
     () => 'network',
-    /RSSI: (-?\d+)dB, SNR: (-?\d+)dB|No network comms yet/i,
+    /^(?:RSSI: (-?\d+)dB, SNR: (-?\d+)dB, |No network comms yet\.$)/,
     (match) => {
       if (match[0].toLowerCase().includes('no network')) {
         return { rssi: 0, snr: 0, joined: false };
@@ -760,47 +839,49 @@ export const commandRegistry = {
   setutc: createSingleLineCommand<boolean>(
     'setutc',
     (isoDateStr?: string) => `setutc ${utcSeconds(isoDateStr)}`,
-    /(RTC\s+set\s+to|System\s+time\s+set\s+successfully|UTC\s+is:)/i,
+    /^UTC is: \S+$/,
     () => true
   ),
   disconnect: createSingleLineCommand<boolean>(
     'disconnect',
     () => 'dis',
-    /Disconnect/i,
+    /^Disconnecting$/,
     () => true,
     { timeoutMs: 2000, retryPolicy: { maxRetries: 0 } }
   ),
   enableCamera: createSingleLineCommand<boolean>(
     'enableCamera',
     () => 'AI enable',
-    // Firmware replies "Enabled Camera System" (CLI-commands.c prvEnable);
-    // older builds said "Camera Enabled" - accept both.
-    /Enabled Camera System|Camera Enabled/i,
+    // prvEnable() has no refusal
+    /^Enabled Camera System$/,
     () => true,
-    { timeoutMs: 10000, failureRegex: /already enabled/i }
+    { timeoutMs: 10000 }
   ),
 
   // -- Deployment & Operations --
   //
-  // `^Error:` on setdid and setgps, as on setop and md: since Seeed #207 all
+  // `^Error: ` on setdid and setgps, as on setop and md, is every refusal
+  // prvSetdid(), prvSetgps() and prvSetOpParam() send. Since Seeed #207 all
   // four reply `Error: going to sleep, try again.` while the camera saves its
   // settings for sleep, and set nothing. runCommandPipeline waits for that
   // Sleep and sends the command again. Without the pattern the refusal matched
-  // nothing and the command sat out its 8 s before a retry.
+  // nothing and the command sat out its 8 s before a retry. Nothing else: the
+  // BLE processor's `Failed to join.`, every 11 to 27 s on a camera that cannot
+  // join, failed `setop` on its old `/Failed/` (#615).
   setdid: createSingleLineCommand<boolean>(
     'setdid',
     (uuid: string | null) => `AI setdid ${uuid || '00000000-0000-0000-0000-000000000000'}`,
-    /^Deployment ID set to/i,
+    /^Deployment ID set to /,
     () => true,
-    { timeoutMs: 8000, failureRegex: /invalid|^Error:/i, retryPolicy: { maxRetries: 3 } }
+    { timeoutMs: 8000, failureRegex: /^Error: /, retryPolicy: { maxRetries: 3 } }
   ),
 
   setgps: createSingleLineCommand<boolean>(
     'setgps',
     (gpsString: string) => `AI setgps ${gpsString}`,
-    /^Device GPS set/i,
+    /^Device GPS set$/,
     () => true,
-    { timeoutMs: 8000, failureRegex: /format error|^Error:/i }
+    { timeoutMs: 8000, failureRegex: /^Error: / }
   ),
 
   setop: createSingleLineCommand<boolean>(
@@ -819,7 +900,7 @@ export const commandRegistry = {
     // used to match neither pattern, so a refusal sat out the 8 s twice and
     // ended in TIMEOUT. Nothing is saved, and runCommandPipeline does not
     // retry it.
-    { timeoutMs: 8000, failureRegex: /Failed|Invalid|^Error:/i, retryPolicy: { maxRetries: 2 } }
+    { timeoutMs: 8000, failureRegex: /^Error: /, retryPolicy: { maxRetries: 2 } }
   ),
 
   getops: createSingleLineCommand<string[]>(
@@ -854,7 +935,7 @@ export const commandRegistry = {
   capture: createSingleLineCommand<string | boolean>(
     'capture',
     (count: number, interval: number) => `AI capture ${count} ${interval}`,
-    /Captured.*?Last is ([\w.]+)/i,
+    /^Captured \d+ images\. Last is ([\w.]+)/,
     (match) => match[1] || true,
     // A failed capture ends the command with the camera's own words, which
     // name the reason, rather than 30 s later with TIMEOUT (#476)
@@ -974,7 +1055,7 @@ export const commandRegistry = {
   txfile: createSingleLineCommand<boolean>(
     'txfile',
     (filename: string = '.') => `AI txfile ${filename}`,
-    /(\d+\s+bytes\s+in|Failed to open)/i, 
+    /^(?:\d+ bytes in |Failed to open ')/,
     (match) => {
       if (match[0].toLowerCase().includes('failed')) {
         throw new Error('No files found on device to download');
@@ -1001,17 +1082,18 @@ export const commandRegistry = {
     { timeoutMs: 3000, retryPolicy: { maxRetries: 0 }, failureRegex: /^Failed -?\d+\s*$/ }
   ),
   
+  // getKey() in ww-hardware ble_commands.c, as for deveui
   appeui: createSingleLineCommand<string>(
     'appeui',
     () => 'get appeui',
-    /AppEui\s+(.+)/i,
+    /^AppEui: (.+)$/,
     (match) => match[1].trim()
   ),
   
   appkey: createSingleLineCommand<string>(
     'appkey',
     () => 'get appkey',
-    /AppKey\s+(.+)/i,
+    /^AppKey: (.+)$/,
     (match) => match[1].trim()
   ),
 
@@ -1038,26 +1120,30 @@ export const commandRegistry = {
     { timeoutMs: 2000, retryPolicy: { maxRetries: 0 }, failureRegex: /^Sleep|^Unrecogni[sz]ed|^Error:/i }
   ),
 
+  // prvEraseModel()'s reply; the image task's `Erased OK` follows unasked
   erasemodel: createSingleLineCommand<boolean>(
     'erasemodel',
     () => 'AI erasemodel',
-    /Erased/i,
+    /^(?:Requested NN model is erased|Erased OK)$/,
     () => true,
     { timeoutMs: 15000 }
   ),
 
+  // prvLoadModel() answers `Requested model update to <id>V<ver>.TFL` at once,
+  // and the image task `Updated OK` or `Update failed` once the model is read
   loadmodel: createSingleLineCommand<boolean>(
     'loadmodel',
     (id: number, ver: number) => `AI loadmodel ${id} ${ver}`,
-    /(Loaded|Updated OK)/i,
+    /^Updated OK$/,
     () => true,
-    { timeoutMs: 30000, failureRegex: /Error loading|Update failed/i }
+    { timeoutMs: 30000, failureRegex: /^(?:Update failed|Failed to send model update request)$/ }
   ),
 
+  // No firmware answers `camera_type`: the BLE processor says `Unrecognised`
   camera_type: createSingleLineCommand<string>(
     'camera_type',
     () => 'camera_type',
-    /Camera type: (.*)/i,
+    /^Camera type: (.*)$/,
     (match) => match[1].trim()
   ),
 
@@ -1073,7 +1159,7 @@ export const commandRegistry = {
     // The '. Auto-switch: on/off' suffix only exists on op26-capable firmware;
     // older (but still slots-capable) images omit it, so keep that group
     // optional or the whole command fails to parse on them.
-    /Active slot (\d) running '([^']*)'\. Slot A: '([^']*)', Slot B: '([^']*)'(?:\. Auto-switch: (on|off))?/i,
+    /^Active slot (\d) running '([^']*)'\. Slot A: '([^']*)', Slot B: '([^']*)'(?:\. Auto-switch: (on|off))?/,
     (match) => ({
       activeSlot: parseInt(match[1], 10),
       running: match[2],
@@ -1082,7 +1168,7 @@ export const commandRegistry = {
       autoSwitch: match[5] ? match[5].toLowerCase() === 'on' : false,
     }),
     // 8s: AI processor may need DPD wake cycle (3-5s)
-    { timeoutMs: 8000, failureRegex: /Slots error/i }
+    { timeoutMs: 8000, failureRegex: /^Slots error: / }
   ),
 
   /**
@@ -1093,28 +1179,28 @@ export const commandRegistry = {
   switchslot: createSingleLineCommand<{ newSlot: number; variant: string }>(
     'switchslot',
     () => 'AI switchslot',
-    /Switched to slot (\d) \('([^']*)'\)\. Reset scheduled\./i,
+    /^Switched to slot (\d) \('([^']*)'\)\. Reset scheduled\.$/,
     (match) => ({ newSlot: parseInt(match[1], 10), variant: match[2] }),
     {
       timeoutMs: 10000,
       retryPolicy: { maxRetries: 0 },
       idempotent: false,
-      failureRegex: /Slot switch failed/i,
+      failureRegex: /^Slot switch failed/,
     }
   ),
   
   flashh: createSingleLineCommand<boolean>(
     'flashh',
     () => 'flashh',
-    /Flash header ok/i,
+    /^Flash header ok/i,
     () => true,
-    { failureRegex: /Flash error/i }
+    { failureRegex: /^Flash error/i }
   ),
   dir: createMultiLineCommand<string[]>(
     'dir',
     () => 'AI dir',
     /.+/, // Matches any non-empty line to ensure all directory entries are collected
-    /End of directory|\d+\s+dirs?,\s+\d+\s+files?\.?/i,
+    /^\d+ dirs, \d+ files\.$/,
     (lines) => lines,
     { timeoutMs: 10000 }
   ),
@@ -1128,30 +1214,33 @@ export const commandRegistry = {
   crc: createSingleLineCommand<{ crc: string; sizeBytes: number }>(
     'crc',
     (filename: string) => `AI crc ${filename}`,
-    /CRC\s+0x([0-9a-fA-F]{1,4})\s+\((\d+)\s+bytes\)/i,
+    /^CRC 0x([0-9A-F]{4}) \((\d+) bytes\)$/,
     (match) => ({
       crc: `0x${match[1].toUpperCase().padStart(4, '0')}`,
       sizeBytes: parseInt(match[2], 10),
     }),
-    { timeoutMs: 30000, failureRegex: /Error:/i }
+    { timeoutMs: 30000, failureRegex: /^Error: / }
   ),
   inithm0360: createSingleLineCommand<boolean>(
     'inithm0360',
     () => 'AI inithm0360',
     /^OK$/i,
     () => true,
-    { timeoutMs: 10000, retryPolicy: { maxRetries: 0 }, failureRegex: /^Error/i }
+    { timeoutMs: 10000, retryPolicy: { maxRetries: 0 }, failureRegex: /^Error\.$/ }
   ),
+  // prvFormatCommand(): the first `AI format` answers the warning at once, and
+  // the second, the confirmation, only once the card is formatted, which can
+  // pass the BLE processor's 10 s, so "AI processor not responding" ends neither
   format: createSingleLineCommand<boolean>(
     'format',
     () => 'AI format',
-    /(WARNING|Formatted OK|Format failed)/i,
+    /^(WARNING: all data on the SD card|Formatted OK|Format failed)/,
     (match) => {
       if (match[0].toUpperCase().includes('FAILED')) {
          throw new Error('Format failed');
       }
       return true;
     },
-    { timeoutMs: 25000, retryPolicy: { maxRetries: 0 } }
+    { timeoutMs: 25000, retryPolicy: { maxRetries: 0 }, repliesAfterAiNotResponding: true }
   ),
 };

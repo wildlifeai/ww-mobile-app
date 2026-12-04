@@ -45,18 +45,38 @@ day are in [traps.md](traps.md).
   one could write again after a disconnect. The flip side: a cancelled command that was already
   sent no longer holds the queue, so the next one can reach the nRF while the Himax is still
   answering. Cancel when giving up on the device, not to tidy away a poll about to finish.
-- **"AI processor not responding" ends a command only when the caller asks (#613).** The BLE
+- **"AI processor not responding" ends every `AI ` command but `format` (#613, #615).** The BLE
   processor sends exactly that line, no count and no reason, when an AI command it passed on had
-  no reply in 10 s or could not be delivered, then sends on the next AI command it holds: the
-  app's 8 s retry of `AI ver` earned a second line 10 s after the first. The line can also come
-  with no app command outstanding, after the BLE processor's own `AI sdused`, and a late reply
-  can follow it. `aiinfo` fails on it; any other AI command only inside
-  `endOnAiNotResponding(...)`, which ends it at once, and `runCommandPipeline` never retries it
-  (`isAiNotResponding`). Firmware Status asks it of `AI ver` and `AI slots`; every other flow
-  still waits out its timeouts until the app decides what the line means for each. A hung AI
-  processor is awake, so a wake does nothing: the BLE processor's `reset`, then a disconnect,
-  pulses /RST and cold-boots it, and the camera advertises again only after its middle button
-  (firmware session, 3 December 2026).
+  no reply in 10 s or could not be delivered, sets self-test bit 1 with it (`aiMonitor.c`), then
+  sends on the next AI command it holds: the app's old 8 s retry of `AI ver` earned a second line
+  10 s after the first. The registry's factories end any waiting `AI ` command on it at once with
+  `AI_NOT_ANSWERING_MSG`, the way out in words, marked so `isAiNotResponding` knows it without
+  matching text. `runCommandPipeline` sends a command that retries at all once more on it, and
+  ends it on the second: until ww-hardware issues 98 and 99 are in production the line is not
+  always a hang (the BLE's own `sdused`, an AI still booting after a reset, an unprompted line
+  taken as the reply; Victor, 5 December 2026). Captures and other `maxRetries: 0` commands end on
+  the first. Until it comes an `AI ` command waits:
+  the BLE processor promises the reply or the line within 30 s, plus up to 10 s behind its own
+  `sdused`, so `AI_REPLY_BACKSTOP_MS` (40 s) is the floor on every `AI ` timeout. Past it the write
+  was dropped without a word (a busy nRF, a Sleep crossing on 0.30.63), and `runCommandPipeline`
+  sends it again once at most (`isAiNoAnswerTimeout`). Never shorten it to "recover faster": a
+  resend inside the BLE's own wait crosses the line. Known hole until ww-hardware issue 98: the
+  line that ends the BLE's own `sdused` also ends the app's command queued behind it, which the
+  nRF then sends anyway. A command the nRF answers itself
+  never takes it. `format` opts out (`repliesAfterAiNotResponding`): the confirming one answers
+  only once the card is formatted, which can pass 10 s on a healthy camera. With no AI command
+  waiting the line is nobody's reply, as after the BLE processor's own `AI sdused`, and a late
+  reply can follow it; the next self-test reading carries bit 1 to the health banner. Device
+  Check (which then skips its remaining steps), Firmware Status, Stop Monitoring
+  (`endDeploymentSession` gives up on the camera) and the model load in Start Monitoring stop on it. A hung AI processor is awake, so a
+  wake does nothing: the BLE processor's `reset`, then a disconnect, pulses /RST and cold-boots
+  it, and the camera advertises again only after its middle button (firmware session,
+  3 December 2026).
+- **Reply patterns start with `^` and match the firmware's own line (#615).** The camera sends
+  lines nobody asked for at any time, `Failed to join.` every 11 to 27 s from a camera that
+  cannot join, and `setop` used to fail on `/Failed/` anywhere in a line. The lines each pattern
+  matches are in [cross-repo-contracts.md](cross-repo-contracts.md); the golden test feeds every
+  command the unasked lines and holds one firmware line per pattern.
 
 ## Connecting, sleeping, waking
 

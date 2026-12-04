@@ -25,7 +25,7 @@
  * and the camera that was running when the check started.
  */
 import type { CommandContext } from '../protocol/commandRegistry'
-import { commandRegistry, CAPTURE_FAILED_LINE } from '../protocol/commandRegistry'
+import { AI_NOT_ANSWERING_MSG, AI_REPLY_BACKSTOP_MS, commandRegistry, CAPTURE_FAILED_LINE, isAiNotResponding } from '../protocol/commandRegistry'
 import { bleEventBus, BleEvent } from '../protocol/eventBus'
 import { awaitAeRegisters } from '../protocol/awaitAeRegisters'
 import { selfTestCache } from '../protocol/selfTestCache'
@@ -139,6 +139,8 @@ export const AI_CLOCK_NOT_SET_MS = 300_000
 
 /** Long enough for three 200 ms flashes, and a gap before the next colour */
 const LED_GAP_MS = 1500
+/** A step not run because an earlier one heard "AI processor not responding" (#615) */
+const AI_NOT_ANSWERING_SKIP = 'Skipped: the AI processor is not answering. Restart the camera, then run the check again.'
 /**
  * A `flashb` period the BLE firmware takes as "on until told otherwise"
  * (LEDONFOREVER in ww-hardware), the call it makes itself on connecting: the
@@ -148,9 +150,15 @@ const LED_ON_FOR_GOOD_MS = 65535
 /** How long the operator has to tap while waving, about the length of the burst */
 const WAVE_TAP_MS = 5000
 const MOTION_FRAMES = 10
-/** How long the burst has to say `About to capture` before it is sent again, and how many times */
-const BURST_ACK_MS = 10000
-const BURST_ATTEMPTS = 4
+/**
+ * How long the burst has to say `About to capture` before it is sent again,
+ * and how many times it is sent. Past the BLE processor's own "AI processor not
+ * responding", so on a hung AI processor that line ends the step rather than a
+ * resend racing it; one resend, as for any AI command the camera dropped
+ * without a word (#615).
+ */
+const BURST_ACK_MS = AI_REPLY_BACKSTOP_MS
+const BURST_ATTEMPTS = 2
 /** The burst itself: 10 frames at 500 ms plus the light check and the wake, with headroom */
 const BURST_DONE_MS = 40000
 const MOTION_INTERVAL_MS = 500
@@ -278,10 +286,20 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
 
     /** Set by the first step: a camera did not answer, so the photo steps would only time out. */
     let cameraFault = false
+    /**
+     * Set by the first "AI processor not responding" (#615). The AI processor
+     * is hung until the camera restarts, so every later step would only wait
+     * 10 s for the same line.
+     */
+    let aiNotAnswering = false
 
     const step = async (id: CheckStepId, body: () => Promise<CheckStepState>, opts: { needsCameras?: boolean } = {}) => {
         if (deps.cancelled()) {
             set(id, { status: 'skipped', summary: 'Stopped before this step' })
+            return
+        }
+        if (aiNotAnswering) {
+            set(id, { status: 'skipped', summary: AI_NOT_ANSWERING_SKIP })
             return
         }
         if (opts.needsCameras && cameraFault) {
@@ -293,6 +311,8 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
             set(id, await body())
         } catch (e) {
             logWarn(`[DeviceCheck] ${id} failed:`, e)
+            // The motion step words its own failure with the same text
+            if (isAiNotResponding(e) || messageOf(e) === AI_NOT_ANSWERING_MSG) aiNotAnswering = true
             set(id, { status: 'fail', summary: messageOf(e) })
         } finally {
             deps.instruct(null)
@@ -357,9 +377,18 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
             const done = listenFor(deviceId, finished)
             const abort = new AbortController()
             const burst = session.execute(() => commandRegistry.captureBurst(MOTION_FRAMES, MOTION_INTERVAL_MS), { signal: abort.signal })
-            burst.catch(() => undefined)
-            const acked = await Promise.race([ack.seen, pause(BURST_ACK_MS).then(() => false)])
+            // The BLE processor saying the AI processor is not answering ends
+            // the step: sending the burst again only met the same line, on
+            // WILD-CAAE on 1 December 2026 (#615)
+            const hung = new Promise<'hung'>((resolve) => {
+                burst.catch((e) => { if (isAiNotResponding(e)) resolve('hung') })
+            })
+            const acked = await Promise.race([ack.seen, pause(BURST_ACK_MS).then(() => false), hung])
             ack.cancel()
+            if (acked === 'hung') {
+                done.cancel()
+                throw new StepFailure(AI_NOT_ANSWERING_MSG)
+            }
             if (acked) {
                 // The registry resolves on any `Captured N images`; a capture of
                 // the camera's own could end it early, so wait for this count.
@@ -620,9 +649,11 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
             }
             // Setting the RTC holds the AI processor's interrupts off for about
             // a second, and its reply was lost on the bench while the clock did
-            // change. So a timeout is not a failure; the read-back decides.
+            // change. So no reply is not a failure, whether the app timed out or
+            // the BLE processor said the AI processor did not answer (#615);
+            // the read-back decides.
             await session.execute(() => commandRegistry.aiSetutc())
-                .catch((e) => { if (messageOf(e) !== 'TIMEOUT') throw e })
+                .catch((e) => { if (messageOf(e) !== 'TIMEOUT' && !isAiNotResponding(e)) throw e })
             const ai = offBy(await session.execute(() => commandRegistry.aiGetutc()))
             if (isNaN(ai) || Math.abs(ai) > AI_CLOCK_NOT_SET_MS) {
                 return { status: 'fail', summary: "The AI processor's clock did not keep the time it was just given, so photos would carry the wrong time." }

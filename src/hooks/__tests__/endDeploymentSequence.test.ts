@@ -1,4 +1,5 @@
 import { endDeploymentSequence, END_DEPLOYMENT_CAMERA_COPY } from '../useMonitoringActions'
+import { END_DEPLOYMENT_BUDGET_MS } from '../../ble/session/endDeploymentSession'
 import { commandRegistry } from '../../ble/protocol/commandRegistry'
 import { bleTransport } from '../../ble/protocol/bleTransportController'
 import { rxRouter } from '../../ble/protocol/rxRouter'
@@ -77,14 +78,14 @@ describe('endDeploymentSequence against a camera that does not answer', () => {
         let result: { cameraAnswered: boolean } | undefined
         const ending = run(progress).then(r => { result = r })
 
-        await jest.advanceTimersByTimeAsync(8_100)
+        await jest.advanceTimersByTimeAsync(END_DEPLOYMENT_BUDGET_MS + 100)
         await ending
 
         expect(result).toEqual({ cameraAnswered: false })
         // One probe, then nothing more for the Himax; `dis` still went.
         const sent = mockWrite.mock.calls.map((c: any[]) => c[1])
         expect(sent).toEqual(['ping', 'AI getop -1', 'dis'])
-        expect(Date.now() - started).toBeLessThanOrEqual(8_100)
+        expect(Date.now() - started).toBeLessThanOrEqual(END_DEPLOYMENT_BUDGET_MS + 100)
 
         expect(endDeployment).toHaveBeenCalledWith('dep-1', 'user-1', '')
         expect(progress.steps).toContain(END_DEPLOYMENT_CAMERA_COPY.step)
