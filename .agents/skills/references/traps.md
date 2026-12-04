@@ -189,6 +189,13 @@ file is the list of things that look like an app bug and are not, and the revers
   `services/connectivityWatch.ts` at that moment instead of following the connection. A storage
   download has no time limit, so code deciding whether to try one asks `isKnownWithoutInternet()`,
   which also counts a connection NetInfo found reaches nothing.
+- **A `KeyboardAvoidingView` under the header pads too little unless it is told where it
+  starts.** It compares its frame, measured against its parent, with the keyboard's top in the
+  window, so below the header (and offline, the banner too) it misses by their height. The end
+  notes page lifted its buttons over 100 points short and the keyboard hid Confirm Stop on iOS,
+  where Return in a multiline box adds a line and nothing closed it (#610, December 2026). Use
+  `WWScreenView`, or give the avoider its top in the window as `keyboardVerticalOffset`
+  (`measureInWindow`, as `DeploymentMonitorView` does) and close the keyboard on a tap outside.
 - **A paper `Menu` that re-opens with the arrow up and nothing drawn is
   `patches/react-native-paper+5.14.5.patch`, not the screen.** Every `WWSelect` is a
   `react-native-paper-dropdown` over paper's `Menu`, and on Android (Fabric) the Menu's close

@@ -436,7 +436,8 @@ flowchart TD
 ```
 
 Stop Monitoring asks for end notes first: one **Notes** box, its examples behind its question
-mark, then Cancel or Confirm Stop (26 October 2026).
+mark, then Cancel or Confirm Stop (26 October 2026). Return adds a line, so a tap outside the box
+closes the keyboard, and on iOS the buttons sit above the keyboard while it is open (#610).
 
 ### Who may end it
 
