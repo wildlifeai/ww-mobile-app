@@ -302,6 +302,17 @@ describe('ReferenceDataService, the AI model a deployment loads', () => {
 		await expect(ReferenceDataService.getFirmwareIds(model)).rejects.toThrow(message)
 	})
 
+	// WatermelonDB's find rejects on a missing row rather than returning null,
+	// so Start Monitoring showed "Record ai_model_families#fam-2 not found" (#605)
+	it('refuses a model whose family is not on the phone, saying a sync may be stale', async () => {
+		mockServer.rows = { ai_model_families: [family('fam-1', 7)], ai_models: [aiModel('model-1', { model_family_id: 'fam-2' })] }
+		await syncModels()
+
+		const [model] = await aiModels()
+
+		await expect(ReferenceDataService.getFirmwareIds(model)).rejects.toThrow('AI model family fam-2 not found locally. Sync may be stale.')
+	})
+
 	it('refuses a model whose family has no firmware id', async () => {
 		mockServer.rows = { ai_model_families: [family('fam-1', 0)], ai_models: [aiModel('model-1')] }
 		await syncModels()
