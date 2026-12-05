@@ -21,7 +21,6 @@ export { SLEEP_REFUSAL_WAIT_MS };
  * Resolution:
  *   - `successMatcher(line)` → `collect(line)` → `isComplete()` → `parser()` → resolve
  *   - `failureMatcher(line)` → reject
- *   - `DEVICE_BUSY` signal → reject (retried by the pipeline)
  *   - `DEVICE_DISCONNECTED` signal → reject (non-retryable)
  *   - timeout → reject (retried by the pipeline if eligible)
  *   - `signal` aborted → reject with COMMAND_CANCELLED (non-retryable). The
@@ -92,12 +91,10 @@ function runCommand<T>(
 
     const handleDeviceSignal = (event: BleEvent & { type: 'DEVICE_SIGNAL' }) => {
       if (event.deviceId !== peripheral.id) return;
-      if (event.signal === DeviceSignal.BUSY) {
-        idempotentReject(new Error('DEVICE_BUSY'));
-      } else if (event.signal === DeviceSignal.CONFIG_ERROR) {
+      if (event.signal === DeviceSignal.CONFIG_ERROR) {
         // Non-retryable: device is in an invalid state (e.g. camera disabled).
-        // Retrying would just waste 1000ms per attempt on something that
-        // requires user/app intervention to fix.
+        // Retrying would just waste an attempt on something that requires
+        // user/app intervention to fix.
         idempotentReject(new Error('CONFIG_ERROR: Camera system not enabled'));
       } else if (event.signal === DeviceSignal.DISCONNECT) {
         idempotentReject(new Error('DEVICE_DISCONNECTED'));
@@ -200,7 +197,7 @@ function isRetryable(error: Error): boolean {
   }
 
   // Allowed to retry
-  if (msg.includes('TIMEOUT') || msg.includes('DEVICE_SLEEP') || msg.includes('DEVICE_BUSY')) {
+  if (msg.includes('TIMEOUT') || msg.includes('DEVICE_SLEEP')) {
     return true;
   }
 
@@ -295,13 +292,6 @@ export async function runCommandPipeline<T>(
         }
 
         attempt++;
-
-        // If the error was DEVICE_BUSY, we inject a delay via the Constant
-        if (error.message.includes('DEVICE_BUSY')) {
-          await new Promise(r => setTimeout(r, BLE_PROTOCOL_TIMINGS.BUSY_RETRY_DELAY_MS));
-          // Also manually tell the queue it can unpause from BUSY
-          bleTransport.resumeFromBusy();
-        }
 
         // If the error was DEVICE_SLEEP, the transport controller itself will be paused 
         // waiting for a WAKE signal. We just loop around, and the queue processor
