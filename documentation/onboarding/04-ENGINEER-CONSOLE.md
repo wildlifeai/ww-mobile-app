@@ -124,7 +124,6 @@ Commands prefixed with `AI`, routed via BLE to the Himax chip. These interact wi
 | Command | Response | Purpose |
 |---------|----------|---------|
 | `AI dir` | One line per file | List the files in the SD card's current directory |
-| `AI format` | `WARNING: all data on the SD card will be erased. Run 'format' again to confirm...`, then `Formatted OK. Reboot to remount.` / `Format failed (FRESULT N).` | Erase the SD card and format it FAT32. The firmware formats only on a second `format` before the Himax next sleeps, about a second later, too soon for a second tap, so Run sends the second itself once the warning arrives (`formatSdCard`, the same as Start Monitoring's Format SD card, #630). The reply comes about 12.5 to 16 s later, after the BLE processor's `AI processor not responding`. No reboot is needed: the camera mounts the card at its next wake (bench, 4 December 2026) |
 
 #### Operational Parameters
 

@@ -76,12 +76,10 @@ export interface CommandDefinitionOptions {
     */
    sleepRefusalRegex?: RegExp;
    /**
-    * An `AI ` command whose reply can come after the BLE processor's "AI
-    * processor not responding" on a healthy camera, so the line does not end
-    * it (#615). Only `format`, the confirming one (#630): it replies once the card is
-    * formatted, which can take longer than the BLE processor's 10 s.
+    * A command for which `Busy` is a reply of its own, not BUSY_LINE: only
+    * `ping`, whose `Busy` means the LoRaWAN radio is already in use.
     */
-   repliesAfterAiNotResponding?: boolean;
+   busyIsReply?: boolean;
    responseMode?: 'single_line' | 'multi_line' | 'fire_and_forget' | 'stream';
    idempotent?: boolean;
    safeDuringStreaming?: boolean;
@@ -227,8 +225,8 @@ export function aiFirmwareRefusal(error: unknown): AiFirmwareRefusal | null {
  * BLE 0.30.64). It can arrive with no app command outstanding, since the BLE
  * processor sends `AI sdused` of its own, and a late reply can still follow it.
  * The BLE processor sets self-test bit 1 with it (aiMonitor.c), so the next
- * self-test reading puts it on the health banner. Every `AI ` command but the
- * confirming `format` ends on it (`endOnAiNotResponding`).
+ * self-test reading puts it on the health banner. Every `AI ` command ends on
+ * it (`endOnBleEndings`).
  */
 const AI_NOT_RESPONDING_LINE = /^AI processor not responding$/;
 
@@ -240,6 +238,30 @@ const AI_NOT_RESPONDING_LINE = /^AI processor not responding$/;
  */
 export const AI_NOT_ANSWERING_MSG =
   'The AI processor is not answering. Restart the camera: send reset in the Engineer Console and disconnect, or power cycle it. Then press its middle button to reconnect.';
+
+/**
+ * The BLE processor's word that it did not take a write: a second command
+ * while one is still waiting for the AI processor, or a write that came
+ * before the one ahead of it was read. The whole line, and nothing was sent
+ * on or changed (ww-hardware issue 98, BLE 0.30.65). The app sends one
+ * command at a time, so it should not come; a server op request held by the
+ * BLE processor is the likely cause. The command ends on it and is not sent
+ * again: "no timed resend", agreed on ww-hardware issue 98 (5 December 2026).
+ * `ping` keeps its own `Busy`, the LoRaWAN radio's (`busyIsReply`).
+ */
+const BUSY_LINE = /^Busy$/;
+
+/** What a command that ended on BUSY_LINE says, as its error's message. */
+export const CAMERA_BUSY_MSG = 'The camera is busy with another request. Try again.';
+
+/** The mark the error of a command that ended on BUSY_LINE carries. */
+interface CameraBusyMark {
+  cameraBusy?: true;
+}
+
+/** Whether `error` is a command that BUSY_LINE ended. runCommandPipeline never sends one again. */
+export const isCameraBusy = (error: unknown): boolean =>
+  error instanceof Error && (error as Error & CameraBusyMark).cameraBusy === true;
 
 /** The mark the error of a command that ended on AI_NOT_RESPONDING_LINE carries. */
 interface AiNotRespondingMark {
@@ -287,7 +309,7 @@ export function createSingleLineCommand<T>(
     let matchedString: string | null = null;
     let failedString: string | null = null;
 
-    return endOnAiNotResponding<T>({
+    return endOnBleEndings<T>({
       id: `${name}_${Date.now()}`,
       name,
       timeoutMs: options?.timeoutMs,
@@ -337,7 +359,7 @@ export function createMultiLineCommand<T>(
     let isDone = false;
     let failedString: string | null = null;
 
-    return endOnAiNotResponding<T>({
+    return endOnBleEndings<T>({
       id: `${name}_${Date.now()}`,
       name,
       timeoutMs: options?.timeoutMs,
@@ -379,7 +401,9 @@ export function createMultiLineCommand<T>(
 }
 
 /**
- * `command`, ended at once by AI_NOT_RESPONDING_LINE when it is an `AI `
+ * `command`, ended at once by the BLE processor's two lines that are not its
+ * reply. BUSY_LINE ends any command but `ping`, with an error that says
+ * CAMERA_BUSY_MSG (`isCameraBusy`). AI_NOT_RESPONDING_LINE ends an `AI `
  * command, with an error that says AI_NOT_ANSWERING_MSG (`isAiNotResponding`).
  * No normal reply takes the BLE processor's 10 s, so the line means the AI
  * processor is hung, or the command was dropped (#615). Until ww-hardware
@@ -387,14 +411,15 @@ export function createMultiLineCommand<T>(
  * processor's own `sdused`, so runCommandPipeline sends a command that retries
  * at all once more on it. A late reply changes nothing once the line has
  * ended the command. A command the BLE processor answers itself never takes
- * the line, and neither does one with `repliesAfterAiNotResponding`.
+ * the line.
  *
  * The app's own timer for an `AI ` command is AI_REPLY_BACKSTOP_MS at least,
  * so the line always comes first; on a hung AI processor the bench saw the
  * old 8 s timer resend `AI ver` 2 s before the line (5 Dec 2026).
  */
-function endOnAiNotResponding<T>(command: CommandContext<T>, options?: CommandDefinitionOptions): CommandContext<T> {
-  if (options?.repliesAfterAiNotResponding) return command;
+function endOnBleEndings<T>(command: CommandContext<T>, options?: CommandDefinitionOptions): CommandContext<T> {
+  const isBusy = (line: string): boolean => !options?.busyIsReply && BUSY_LINE.test(line);
+  let busy = false;
   // Read from the bytes the command sends, once they are known
   let forAi: boolean | undefined;
   const isAi = (): boolean => {
@@ -404,6 +429,7 @@ function endOnAiNotResponding<T>(command: CommandContext<T>, options?: CommandDe
   const isNotResponding = (line: string): boolean => AI_NOT_RESPONDING_LINE.test(line) && isAi();
   let notResponding = false;
   const parser = (): T => {
+    if (busy) throw cameraBusyError();
     if (notResponding) {
       const error: Error & AiNotRespondingMark = new Error(AI_NOT_ANSWERING_MSG);
       error.aiNotResponding = true;
@@ -423,20 +449,29 @@ function endOnAiNotResponding<T>(command: CommandContext<T>, options?: CommandDe
       error.aiNoAnswer = true;
       throw error;
     },
-    failureMatcher: (line: string) => isNotResponding(line) || command.failureMatcher(line),
-    match: (line: string) => isNotResponding(line) || command.match(line),
+    failureMatcher: (line: string) => isBusy(line) || isNotResponding(line) || command.failureMatcher(line),
+    match: (line: string) => isBusy(line) || isNotResponding(line) || command.match(line),
     collect: (line: string) => {
-      if (notResponding) return;
-      if (isNotResponding(line)) {
+      if (busy || notResponding) return;
+      if (isBusy(line)) {
+        busy = true;
+      } else if (isNotResponding(line)) {
         notResponding = true;
       } else {
         command.collect(line);
       }
     },
-    isComplete: () => notResponding || command.isComplete(),
+    isComplete: () => busy || notResponding || command.isComplete(),
     parser,
     getResult: parser,
   };
+}
+
+/** The error a command that ended on BUSY_LINE throws. */
+function cameraBusyError(): Error {
+  const error: Error & CameraBusyMark = new Error(CAMERA_BUSY_MSG);
+  error.cameraBusy = true;
+  return error;
 }
 
 /** A BLE (nRF) firmware version as numbers, from `parseBleFirmwareVersion`. */
@@ -813,7 +848,7 @@ export const commandRegistry = {
     () => 'ping',
     /^(OK$|Not joined yet\.$|Busy$|LoRaWAN is off\.)/,
     (match) => LORAWAN_PING_REPLIES[match[1]],
-    { retryPolicy: { maxRetries: 0 } }
+    { retryPolicy: { maxRetries: 0 }, busyIsReply: true }
   ),
   /**
    * Ask the nRF to join the LoRaWAN network now (`LorawanJoinReply`). While
@@ -1229,56 +1264,5 @@ export const commandRegistry = {
     /^OK$/i,
     () => true,
     { timeoutMs: 10000, retryPolicy: { maxRetries: 0 }, failureRegex: /^Error\.$/ }
-  ),
-  // `AI format` is sent twice in one wake, by `formatSdCard` (#630).
-  // prvFormatCommand in the Seeed repo's CLI-commands.c formats only on a
-  // second `format` before the AI processor sleeps. The first arms it and
-  // answers `WARNING: all data on the SD card will be erased.` then
-  // `Run 'format' again to confirm. This will take several seconds.`; the arm
-  // is lost at the next sleep. Neither is ever sent again on a timeout: a
-  // resend arms or formats once more.
-  formatArm: createSingleLineCommand<boolean>(
-    'formatArm',
-    () => 'AI format',
-    /^Run 'format' again/i,
-    () => true,
-    { timeoutMs: 10000, retryPolicy: { maxRetries: 0 } }
-  ),
-  // The second, which erases the card: `Formatted OK. Reboot to remount.` or
-  // `Format failed (FRESULT <n>).` once f_mkfs ends, 12.5 to 16 s on the bench, after
-  // the BLE processor's "AI processor not responding" at 10 s, which it waits
-  // past. It ends too on the warning again, an arm the camera lost to a sleep,
-  // and on `Sleep`, a format the AI watchdog cut short: no reply, and `Sleep`
-  // 30 s on (WILD-JEI5, 4 December 2026, Seeed #313). 60 s is a safety net.
-  format: createSingleLineCommand<boolean>(
-    'format',
-    () => 'AI format',
-    /^Formatted OK/i,
-    () => true,
-    {
-      timeoutMs: 60000,
-      retryPolicy: { maxRetries: 0 },
-      failureRegex: /^Format failed|^Run 'format' again|^Sleep\b/i,
-      failureMessage: (line) => /^Sleep/i.test(line)
-        ? 'format failed: the camera went to sleep without confirming the format'
-        : /^Run/i.test(line)
-          ? 'format failed: the camera had not been asked to format'
-          : `format failed: ${line}`,
-      repliesAfterAiNotResponding: true,
-    }
-  ),
-  // `sdused <n>`, the % of the SD card used, from prvSdUsed in the Seeed repo's
-  // CLI-commands.c: 0 to 100, or 255 when there is no card or the mount failed,
-  // which reads as null. The BLE processor asks it too, for the LoRaWAN health
-  // message, and does not pass that reply on (bench, 4 December 2026).
-  sdused: createSingleLineCommand<number | null>(
-    'sdused',
-    () => 'AI sdused',
-    /^sdused (\d+)$/i,
-    (match) => {
-      const percent = parseInt(match[1], 10);
-      return percent <= 100 ? percent : null;
-    },
-    { timeoutMs: 8000 }
   ),
 };

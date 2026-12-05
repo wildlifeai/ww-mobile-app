@@ -3,8 +3,6 @@ import { BackHandler } from 'react-native'
 import { useBle } from '../../../hooks/useBle'
 import { log, logWarn } from '../../../utils/logger'
 import { CommandNames, COMMANDS } from '../../../ble/types'
-import { createBleSession } from '../../../ble/session/createBleSession'
-import { formatSdCard } from '../../../ble/workflows/formatSdCard'
 import { ConsoleEntry } from '../../../components/BleConsoleOutput'
 
 export const useEngineerConsoleActions = ({
@@ -166,30 +164,6 @@ export const useEngineerConsoleActions = ({
                     content: `${cmd.name} not sent: it needs ${cmd.params.map(p => p.label).join(', ')}`,
                 } as ConsoleEntry,
             })
-            return
-        }
-
-        // The firmware formats only on a second `format` before the Himax
-        // sleeps: the first arms it and asks again, and the arm is lost at
-        // the next sleep, about a second later. Two taps cannot land in that
-        // window, so Run sends the second itself once the camera asks for it,
-        // the same `formatSdCard` as Start Monitoring's offer (#630). The
-        // console is for people who know what a format does.
-        if (cmdName === CommandNames.format) {
-            if (!device) return
-            try {
-                await formatSdCard(createBleSession(device))
-            } catch (error) {
-                dispatch({
-                    type: 'APPEND_HISTORY',
-                    payload: {
-                        id: Date.now().toString(),
-                        timestamp: new Date(),
-                        type: 'error',
-                        content: `format not confirmed, the card may not be erased: ${error instanceof Error ? error.message : error}`,
-                    } as ConsoleEntry,
-                })
-            }
             return
         }
 

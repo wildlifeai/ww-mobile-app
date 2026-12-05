@@ -54,7 +54,6 @@ export const StartMonitoringDetailsStep = () => {
     const {
         formState, submitting, project, availableProjects, startRefusalReason, sensitivityLabel,
         device, bleDevice, isInitializing, initProgress, initStep, initErrors, aiProcessorFailed,
-        canFormatSdCard, isFormattingSdCard, handleFormatSdCard,
         finishProgress, finishStep, finishLogs, isFinishing, isStartSuccess,
         handleImageCaptured,
         deploymentPhotoPaths, handleAddDeploymentPhoto, handleRemoveDeploymentPhoto,
@@ -250,26 +249,11 @@ export const StartMonitoringDetailsStep = () => {
                                     ? `The AI processor has reported a critical camera or hardware error. Starting monitoring is blocked. ${hasNightSensorError ? HM0360_POWER_CYCLE_HINT : 'Please check the camera module connections or hardware configuration.'}`
                                     : 'The AI processor (camera module) did not wake up after multiple attempts. The device cannot start monitoring without it. Please go back and try reconnecting to the device.'}
                         </Text>
-                        {/* A card the camera cannot mount may only need a format (#630) */}
-                        {hasSdCardError && canFormatSdCard && (
-                            <Button
-                                mode="outlined"
-                                textColor="#C62828"
-                                icon="sd"
-                                style={styles.formatSdCardButton}
-                                loading={isFormattingSdCard}
-                                disabled={isFormattingSdCard || !connectedCamera}
-                                onPress={handleFormatSdCard}
-                            >
-                                {isFormattingSdCard ? 'Formatting SD card...' : 'Format SD card'}
-                            </Button>
-                        )}
                         <Button
                             mode="contained"
                             buttonColor="#C62828"
                             textColor="#FFFFFF"
                             icon="arrow-left"
-                            disabled={isFormattingSdCard}
                             onPress={() => navigation.goBack()}
                         >
                             <Text style={{ color: '#FFFFFF' }}>Back to Scanner</Text>
@@ -479,10 +463,6 @@ export const StartMonitoringDetailsStep = () => {
 const styles = StyleSheet.create({
     screenView: {
         paddingTop: 0
-    },
-    formatSdCardButton: {
-        borderColor: '#C62828',
-        marginBottom: 8,
     },
     container: {
         flex: 1,

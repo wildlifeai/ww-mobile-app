@@ -22,9 +22,8 @@ import {
 } from '../../../ble/workflows/lorawanPing'
 import { sleep } from '../../../utils/helpers'
 import { selfTestCache } from '../../../ble/protocol/selfTestCache'
-import { parseSelfTestBits, SelfTestBit, SD_CARD_POWER_CYCLE_HINT, SD_CARD_UNREADABLE, HM0360_POWER_CYCLE_HINT, NIGHT_SENSOR_WARNING, CRITICAL_AI_MASK, reportsNoSdCard } from '../../../utils/deviceSelfTest'
+import { parseSelfTestBits, SelfTestBit, SD_CARD_POWER_CYCLE_HINT, SD_CARD_UNREADABLE, HM0360_POWER_CYCLE_HINT, NIGHT_SENSOR_WARNING } from '../../../utils/deviceSelfTest'
 import { useSelfTestAck } from '../../../hooks/useSelfTestAck'
-import { useSdCardFormat } from './useSdCardFormat'
 import { useBleActions } from '../../../providers/BleEngineProvider'
 import { deploymentPingMinutes, useDeploymentConfiguration } from '../../../hooks/useDeploymentConfiguration'
 import { deploymentLorawanOn, resolveLorawanPingMinutes } from '../../../utils/projectLorawanPing'
@@ -232,20 +231,7 @@ export const useStartDeployment = ({
     const [initProgress, _setInitProgress] = useState(1.0)
     const [initStep, _setInitStep] = useState('Complete')
     const [initErrors, setInitErrors] = useState<{ selftest?: string; setUtc?: string; deviceHealth?: string[] }>(initPayload?.initErrors || {})
-    // A final self-test with bit 11: the camera cannot read its card, and the
-    // blocker offers to format it (#630). Once a format leaves a card the
-    // camera reads, the next wake's reading decides the block instead.
-    const [bitsAfterFormat, setBitsAfterFormat] = useState<number | null>(null)
-    const canFormatSdCard = bitsAfterFormat === null && reportsNoSdCard(initPayload?.selfTestBits)
-    const aiProcessorFailed = bitsAfterFormat === null
-        ? initPayload?.aiProcessorFailed ?? false
-        // eslint-disable-next-line no-bitwise
-        : (bitsAfterFormat & CRITICAL_AI_MASK) !== 0
-    const onSdCardReadable = useCallback((bits: number) => {
-        setBitsAfterFormat(bits)
-        setInitErrors(prev => ({ ...prev, deviceHealth: (prev.deviceHealth || []).filter(w => !/no sd card/i.test(w)) }))
-    }, [])
-    const sdCardFormat = useSdCardFormat(bleSession, bleDevice?.id, onSdCardReadable)
+    const aiProcessorFailed = initPayload?.aiProcessorFailed ?? false
 
     // Shared progress dialog state
     const progress = useDeploymentProgress()
@@ -1140,8 +1126,6 @@ export const useStartDeployment = ({
     return {
         formState, submitting, project, availableProjects, startRefusalReason, sensitivityLabel,
         device, bleDevice, isInitializing, initProgress, initStep, initErrors, aiProcessorFailed,
-        // Format SD card, beside the blocker's power-cycle advice (#630)
-        canFormatSdCard, isFormattingSdCard: sdCardFormat.isFormatting, handleFormatSdCard: sdCardFormat.offerFormat,
         finishProgress: progress.finishProgress, finishStep: progress.finishStep,
         finishLogs: progress.finishLogs, isFinishing: progress.isFinishing,
         isStartSuccess: progress.isSuccess,

@@ -45,7 +45,7 @@ day are in [traps.md](traps.md).
   one could write again after a disconnect. The flip side: a cancelled command that was already
   sent no longer holds the queue, so the next one can reach the nRF while the Himax is still
   answering. Cancel when giving up on the device, not to tidy away a poll about to finish.
-- **"AI processor not responding" ends every `AI ` command but the confirming `format` (#613, #615).** The BLE
+- **"AI processor not responding" ends every `AI ` command (#613, #615).** The BLE
   processor sends exactly that line, no count and no reason, when an AI command it passed on had
   no reply in 10 s or could not be delivered, sets self-test bit 1 with it (`aiMonitor.c`), then
   sends on the next AI command it holds: the app's old 8 s retry of `AI ver` earned a second line
@@ -60,12 +60,12 @@ day are in [traps.md](traps.md).
   `sdused`, so `AI_REPLY_BACKSTOP_MS` (40 s) is the floor on every `AI ` timeout. Past it the write
   was dropped without a word (a busy nRF, a Sleep crossing on 0.30.63), and `runCommandPipeline`
   sends it again once at most (`isAiNoAnswerTimeout`). Never shorten it to "recover faster": a
-  resend inside the BLE's own wait crosses the line. Known hole until ww-hardware issue 98: the
-  line that ends the BLE's own `sdused` also ends the app's command queued behind it, which the
-  nRF then sends anyway. A command the nRF answers itself
-  never takes it. The confirming `format` opts out (`repliesAfterAiNotResponding`, #630): it
-  answers only once the card is formatted, 12.5 to 16 s on the bench, so past 10 s on a healthy
-  camera. `formatArm`, the first `AI format`, answers at once and ends on the line. With no AI command
+  resend inside the BLE's own wait crosses the line. On BLE 0.30.64 and older the line that ends
+  the BLE's own `sdused` also ends the app's command queued behind it, which the nRF then sends
+  anyway; 0.30.65 says nothing for its own `sdused` (ww-hardware issue 98). A command the nRF answers itself
+  never takes it. The app sends no `AI format`: the camera answers it only once the card is
+  formatted, 12.5 to 16 s on the bench, past the line, and it stays a bench command (ww-hardware
+  PR 100; Format SD card, #630, was taken out). With no AI command
   waiting the line is nobody's reply, as after the BLE processor's own `AI sdused`, and a late
   reply can follow it; the next self-test reading carries bit 1 to the health banner. Device
   Check (it fails the step it comes in, or the first step when it comes while the holds are
@@ -76,6 +76,17 @@ day are in [traps.md](traps.md).
   it, and the camera advertises again only after its middle button (firmware session,
   3 December 2026). Device Check's **Restart camera** does that, then connects with the
   console's own `connectDevice` (#654).
+- **`Busy` ends any command but `ping`, and is never resent (#644).** From BLE 0.30.65
+  (ww-hardware issue 98) every write ends with exactly one line: its reply, `AI processor not
+  responding`, or `Busy`, the whole line, for a write the BLE processor did not take: a second
+  command while one is waiting for the AI processor (a server op request, say), or a write that
+  came before the last was read. Nothing was changed. The registry's factories end the command on
+  it with `CAMERA_BUSY_MSG` (`isCameraBusy`) and `runCommandPipeline` never sends it again, as
+  agreed on issue 98: no timed resend. `ping` keeps its own `Busy`, the LoRaWAN radio in use
+  (`busyIsReply`). Any other command for which `Busy` is a real reply needs the same. A flow that
+  catches an AI command's failure and carries on must let `Busy` through, as it does `AI processor
+  not responding`: Firmware Status swallowed it and read "Version unknown" with an Update button
+  (bench, 5 December 2026).
 - **Reply patterns start with `^` and match the firmware's own line (#615).** The camera sends
   lines nobody asked for at any time, `Failed to join.` every 11 to 27 s from a camera that
   cannot join, and `setop` used to fail on `/Failed/` anywhere in a line. The lines each pattern

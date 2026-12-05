@@ -71,7 +71,7 @@ export interface SelfTestIssue {
  * again, which is all the messages said until #325, cannot clear it.
  */
 export const SD_CARD_POWER_CYCLE_HINT =
-    'Insert or reseat a FAT32 card, then power cycle the camera (unplug it or remove the battery) and reconnect. A card put in while the camera is on is not detected until it restarts.'
+    'Reseat the card, or format it as FAT32 on a computer, or use a new card. Then power cycle the camera (unplug it or remove the battery) and reconnect. A card put in while the camera is on is not detected until it restarts.'
 
 /**
  * What bit 11 means, for every message that reports it. The AI processor sets
@@ -218,14 +218,6 @@ export const PROVISIONAL_BIT = 1 << SelfTestBit.AI_PROVISIONAL
  * yet. The other bits it carries are real; the final reading follows unasked.
  */
 export const isProvisional = (bits: number) => (bits & PROVISIONAL_BIT) !== 0
-
-/**
- * A final reading (bit 15 clear) with bit 11: the AI processor could not mount
- * its card. The only reading Start Monitoring offers a format on, and what the
- * check after a format looks for (#630).
- */
-export const reportsNoSdCard = (bits: number | null | undefined): boolean =>
-    bits != null && !isProvisional(bits) && (bits & (1 << SelfTestBit.AI_NO_SD_CARD)) !== 0
 
 /** Every bit that names a fault or a warning. */
 export const FAULT_BITS_MASK = ISSUE_TABLE.reduce((mask, issue) => mask | (1 << issue.bit), 0)

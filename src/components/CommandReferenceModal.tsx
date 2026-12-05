@@ -127,7 +127,6 @@ export const getCommandSections = (): CommandSection[] => {
                     icon: 'folder-outline',
                     commands: pick([
                         CommandNames.dir,
-                        CommandNames.format,
                     ]),
                 },
                 {

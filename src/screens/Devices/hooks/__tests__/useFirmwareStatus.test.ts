@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { act, renderHook } from '@testing-library/react-native'
 
 import { useFirmwareStatus } from '../useFirmwareStatus'
-import { AI_NOT_ANSWERING_MSG } from '../../../../ble/protocol/commandRegistry'
+import { AI_NOT_ANSWERING_MSG, CAMERA_BUSY_MSG } from '../../../../ble/protocol/commandRegistry'
 import { createBleSession } from '../../../../ble/session/createBleSession'
 import ReferenceDataService from '../../../../services/ReferenceDataService'
 import type { HimaxUpdateRecord } from '../../../../utils/himaxFirmwareState'
@@ -301,6 +301,18 @@ describe('useFirmwareStatus with an unfinished update on this phone', () => {
                 currentVersion: 'Unknown',
                 unfinished: { endVariant: 'HM0360', done: 1, total: 2 },
             }))
+            expect(result.current.statuses.ble.currentVersion).toBe('0.30.58')
+        })
+
+        it('ends on `Busy` with the camera\'s own words, and sends no `AI slots` (ww-hardware PR 100)', async () => {
+            const sent = hungAi({ 'AI ver': 'Busy' })
+
+            const { result } = await renderHook(() => useFirmwareStatus({ device }))
+            await act(async () => { await settle() })
+
+            expect(sent).toEqual(['ver', 'AI ver'])
+            expect(result.current.isChecking).toBe(false)
+            expect(result.current.errorMsg).toBe(CAMERA_BUSY_MSG)
             expect(result.current.statuses.ble.currentVersion).toBe('0.30.58')
         })
 

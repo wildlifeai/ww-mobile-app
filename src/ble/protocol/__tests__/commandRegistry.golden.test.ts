@@ -1,4 +1,4 @@
-import { AI_NOT_ANSWERING_MSG, commandRegistry, parseLorawanRadioLine } from '../commandRegistry'
+import { AI_NOT_ANSWERING_MSG, CAMERA_BUSY_MSG, commandRegistry, parseLorawanRadioLine } from '../commandRegistry'
 
 /**
  * Golden wire-format tests: one row per command in the registry.
@@ -205,15 +205,6 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
     dir: { wire: 'AI dir', accepts: '2 dirs, 5 files.' },
     crc: { args: ['1V1.TFL'], wire: 'AI crc 1V1.TFL', accepts: 'CRC 0x35D1 (251568 bytes)', rejects: "Error: cannot open '1V1.TFL' (4)" },
     inithm0360: { wire: 'AI inithm0360', accepts: 'OK', rejects: 'Error.' },
-    // prvFormatCommand and prvSdUsed in the Seeed repo's CLI-commands.c; the
-    // replies from WILD-JEI5 on 4 December 2026 except `Format failed`, from the source (#630)
-    formatArm: { wire: 'AI format', accepts: "Run 'format' again to confirm. This will take several seconds." },
-    format: {
-        wire: 'AI format',
-        accepts: 'Formatted OK. Reboot to remount.',
-        rejects: ['Format failed (FRESULT 1).', "Run 'format' again to confirm. This will take several seconds.", 'Sleep'],
-    },
-    sdused: { wire: 'AI sdused', accepts: ['sdused 1', 'sdused 255'] },
 }
 
 describe('commandRegistry golden wire format', () => {
@@ -265,8 +256,7 @@ describe('commandRegistry golden wire format', () => {
     it.each(Object.keys(GOLDEN))('%s ends on no line the camera sends unasked (#615)', (name) => {
         const row = GOLDEN[name as keyof typeof commandRegistry]
         const make = () => (commandRegistry[name as keyof typeof commandRegistry] as (...a: any[]) => any)(...(row.args ?? []))
-        // `format`'s own refusal is the one line here meant for a command
-        for (const line of UNASKED.filter(l => !(name === 'format' && l.startsWith('Format failed')))) {
+        for (const line of UNASKED) {
             const cmd = make()
             // `dir` keeps every line of the listing until its last
             if (cmd.match(line)) cmd.collect(line)
@@ -278,13 +268,27 @@ describe('commandRegistry golden wire format', () => {
         const row = GOLDEN[name as keyof typeof commandRegistry]
         const cmd = (commandRegistry[name as keyof typeof commandRegistry] as (...a: any[]) => any)(...(row.args ?? []))
         const line = 'AI processor not responding'
-        // The confirming `AI format` replies after the BLE processor's 10 s on a healthy camera
-        const ends = cmd.build().startsWith('AI ') && name !== 'format'
+        const ends = cmd.build().startsWith('AI ')
         expect(cmd.match(line)).toBe(ends)
         if (!ends) return
         cmd.collect(line)
         expect(cmd.isComplete()).toBe(true)
         expect(() => cmd.getResult()).toThrow(AI_NOT_ANSWERING_MSG)
+    })
+
+    // The BLE processor's word for a write it did not take (ww-hardware issue 98,
+    // BLE 0.30.65, #644); `ping` alone answers `Busy` of its own
+    it.each(Object.keys(GOLDEN))('%s ends on `Busy`, unless it is `ping`', (name) => {
+        const row = GOLDEN[name as keyof typeof commandRegistry]
+        const cmd = (commandRegistry[name as keyof typeof commandRegistry] as (...a: any[]) => any)(...(row.args ?? []))
+        expect(cmd.match('Busy')).toBe(true)
+        cmd.collect('Busy')
+        expect(cmd.isComplete()).toBe(true)
+        if (name === 'ping') {
+            expect(cmd.getResult()).toBe('busy')
+        } else {
+            expect(() => cmd.getResult()).toThrow(CAMERA_BUSY_MSG)
+        }
     })
 
     it('sends both clocks whole seconds, given a time with or without milliseconds', () => {

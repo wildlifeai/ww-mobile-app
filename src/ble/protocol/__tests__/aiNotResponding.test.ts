@@ -10,8 +10,7 @@ import * as transport from '../../transport';
  * "AI processor not responding", the BLE processor's line when an AI command
  * it passed on had no reply in 10 s (#613), through the real router,
  * transport and pipeline with only the BLE write simulated. Every `AI `
- * command ends on it (#615), except `format`, whose confirmation can come
- * after it on a healthy camera. One that retries at all is sent once more
+ * command ends on it (#615). One that retries at all is sent once more
  * first, until ww-hardware issues 98 and 99 make the line mean a hang (Victor,
  * 5 December 2026). A command the BLE processor answers itself never takes it.
  */
@@ -126,9 +125,6 @@ describe('an AI command ends on "AI processor not responding" (#613, #615)', () 
     expect(commandRegistry.aiver().timeoutMs).toBe(AI_REPLY_BACKSTOP_MS);
     expect(commandRegistry.captureBurst(10, 500).timeoutMs).toBeGreaterThanOrEqual(AI_REPLY_BACKSTOP_MS);
     expect(commandRegistry.version().timeoutMs).toBeUndefined();
-    // The confirming `format` keeps its own safety net: the line never ends it (#630)
-    expect(commandRegistry.format().timeoutMs).toBe(60000);
-    expect(commandRegistry.formatArm().timeoutMs).toBe(AI_REPLY_BACKSTOP_MS);
   });
 
   it('still ends a multi-line AI command on its timeout once it has lines', async () => {
@@ -197,19 +193,6 @@ describe('an AI command ends on "AI processor not responding" (#613, #615)', () 
 
     expect(command.isComplete()).toBe(true);
     expect(() => command.getResult()).toThrow(AI_NOT_ANSWERING_MSG);
-  });
-
-  it('waits past the line for the confirming `AI format`, whose card takes longer than 10 s', async () => {
-    const outcome = run(() => commandRegistry.format());
-
-    await jest.advanceTimersByTimeAsync(10_000);
-    reply(NOT_RESPONDING);
-    await jest.advanceTimersByTimeAsync(5_000);
-    reply('Formatted OK. Reboot to remount.');
-    await jest.advanceTimersByTimeAsync(100);
-
-    await expect(outcome).resolves.toBe(true);
-    expect(mockWrite).toHaveBeenCalledTimes(1);
   });
 
   it('is no reply to a command the BLE processor answers itself', async () => {
