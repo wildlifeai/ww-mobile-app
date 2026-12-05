@@ -123,11 +123,12 @@ file is the list of things that look like an app bug and are not, and the revers
   `utils/deviceSelfTest.ts`; a new one should use it too. Bit 11 is also a card with no FAT32
   filesystem, formatted exFAT on a PC or left blank by a format the AI watchdog cut short (Seeed
   #313), which no power cycle fixes: since #630 the messages say missing, unformatted or damaged
-  (`SD_CARD_UNREADABLE`), and Start Monitoring's blocker offers Format SD card on a final
-  reading (`reportsNoSdCard`). With no card mounted the AI processor has no card commands
-  either (`info`, `dir`, `crc` are added only on a mount, Seeed `fatfs_task.c`): they answer
-  `Unrecognised`, which is the card, not an AI fault (`format` and `sdused` stay, so a format
-  needs no card commands). Bit 9 is the same story: an HM0360
+  (`SD_CARD_UNREADABLE`), and `SD_CARD_POWER_CYCLE_HINT` says to format it as FAT32 on a
+  computer or use a new card. The app does not format cards: the camera's format outlasts the
+  BLE processor's 10 s, and stays a bench command (ww-hardware PR 100). With no card mounted
+  the AI processor has no card commands either (`info`, `dir`, `crc` are added only on a mount,
+  Seeed `fatfs_task.c`): they answer `Unrecognised`, which is the card, not an AI fault. Bit 9
+  is the same story: an HM0360
   that did not start at power-on (Seeed #57) survives an AI restart, since the sensor stays
   powered, so every bit 9 message leads with the power cycle (`HM0360_POWER_CYCLE_HINT`, #477).
 - **A `join` can leave the BLE processor deaf until a power cycle.** WILD-JEI5, 3 December

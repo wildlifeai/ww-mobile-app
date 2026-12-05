@@ -35,7 +35,6 @@ export enum CommandNames {
 	light = "light",
 	inithm0360 = "inithm0360",
 	dir = "dir",
-	format = "format",
 	capture_one = "capture_one",
 	ai_getgps = "ai_getgps",
 
@@ -320,12 +319,6 @@ export const COMMANDS: {
 		name: CommandNames.dir,
 		writeCommand: () => 'AI dir',
 		description: "Lists the files in the current directory of the SD card",
-		type: 'command',
-	},
-	[CommandNames.format]: {
-		name: CommandNames.format,
-		writeCommand: () => 'AI format',
-		description: "Erases the SD card and formats it as FAT32, confirming on the camera by itself. The camera reads the card again from its next wake",
 		type: 'command',
 	},
 	// One tap, one photo, and nothing else (#300): no keep-awake or flash hold,

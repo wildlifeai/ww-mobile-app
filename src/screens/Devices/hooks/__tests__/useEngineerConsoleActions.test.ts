@@ -4,13 +4,8 @@ import { BackHandler } from 'react-native'
 import { useEngineerConsoleActions } from '../useEngineerConsoleActions'
 import { useBle } from '../../../../hooks/useBle'
 import { CommandNames } from '../../../../ble/types'
-import { createBleSession } from '../../../../ble/session/createBleSession'
-import { formatSdCard } from '../../../../ble/workflows/formatSdCard'
 
-const mockSession = { execute: jest.fn() }
 jest.mock('../../../../hooks/useBle')
-jest.mock('../../../../ble/session/createBleSession', () => ({ createBleSession: jest.fn(() => mockSession) }))
-jest.mock('../../../../ble/workflows/formatSdCard', () => ({ formatSdCard: jest.fn() }))
 jest.mock('../../../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(), logError: jest.fn() }))
 
 const device = { id: 'dev-1', name: 'WILD-TEST', connected: true } as any
@@ -69,38 +64,6 @@ describe('useEngineerConsoleActions.onRunHelpCommand', () => {
 
         expect(writeRaw).toHaveBeenCalledTimes(1)
         expect(writeRaw).toHaveBeenCalledWith(device, 'AI capture 1 500')
-    })
-})
-
-// The firmware formats only on a second `format` before the Himax sleeps, about
-// a second after the first; two taps on Run could not land in that window. Run
-// sends both through `formatSdCard`, the same as Start Monitoring's offer (#630),
-// whose replay test (benchReplay/formatSdCard.test.ts) covers the camera's side.
-describe('useEngineerConsoleActions format', () => {
-    beforeEach(() => jest.clearAllMocks())
-
-    it('formats through formatSdCard on a session for the device, not the raw line', async () => {
-        const { result, writeRaw, dispatch } = await mount()
-        ;(formatSdCard as jest.Mock).mockResolvedValueOnce(undefined)
-
-        await act(async () => { await result.current.onRunHelpCommand(CommandNames.format) })
-
-        expect(createBleSession).toHaveBeenCalledWith(device)
-        expect(formatSdCard).toHaveBeenCalledWith(mockSession)
-        expect(writeRaw).not.toHaveBeenCalled()
-        expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ payload: expect.objectContaining({ type: 'error' }) }))
-    })
-
-    it('says so when the camera does not confirm the format', async () => {
-        const { result, dispatch } = await mount()
-        ;(formatSdCard as jest.Mock).mockRejectedValueOnce(new Error('format failed: the camera went to sleep without confirming the format'))
-
-        await act(async () => { await result.current.onRunHelpCommand(CommandNames.format) })
-
-        expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({
-            type: 'APPEND_HISTORY',
-            payload: expect.objectContaining({ type: 'error', content: expect.stringMatching(/not confirmed.*went to sleep/) }),
-        }))
     })
 })
 

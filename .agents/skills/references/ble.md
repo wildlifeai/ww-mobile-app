@@ -45,7 +45,7 @@ day are in [traps.md](traps.md).
   one could write again after a disconnect. The flip side: a cancelled command that was already
   sent no longer holds the queue, so the next one can reach the nRF while the Himax is still
   answering. Cancel when giving up on the device, not to tidy away a poll about to finish.
-- **"AI processor not responding" ends every `AI ` command but the confirming `format` (#613, #615).** The BLE
+- **"AI processor not responding" ends every `AI ` command (#613, #615).** The BLE
   processor sends exactly that line, no count and no reason, when an AI command it passed on had
   no reply in 10 s or could not be delivered, sets self-test bit 1 with it (`aiMonitor.c`), then
   sends on the next AI command it holds: the app's old 8 s retry of `AI ver` earned a second line
@@ -63,9 +63,9 @@ day are in [traps.md](traps.md).
   resend inside the BLE's own wait crosses the line. On BLE 0.30.64 and older the line that ends
   the BLE's own `sdused` also ends the app's command queued behind it, which the nRF then sends
   anyway; 0.30.65 says nothing for its own `sdused` (ww-hardware issue 98). A command the nRF answers itself
-  never takes it. The confirming `format` opts out (`repliesAfterAiNotResponding`, #630): it
-  answers only once the card is formatted, 12.5 to 16 s on the bench, so past 10 s on a healthy
-  camera. `formatArm`, the first `AI format`, answers at once and ends on the line. With no AI command
+  never takes it. The app sends no `AI format`: the camera answers it only once the card is
+  formatted, 12.5 to 16 s on the bench, past the line, and it stays a bench command (ww-hardware
+  PR 100; Format SD card, #630, was taken out). With no AI command
   waiting the line is nobody's reply, as after the BLE processor's own `AI sdused`, and a late
   reply can follow it; the next self-test reading carries bit 1 to the health banner. Device
   Check (it fails the step it comes in, or the first step when it comes while the holds are
