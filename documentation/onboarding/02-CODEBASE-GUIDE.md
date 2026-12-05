@@ -280,7 +280,7 @@ ble/
 │   ├── runCommandPipeline.ts   # Multi-command sequential executor
 │   ├── bleTransportController.ts # Low-level BLE transport management
 │   ├── protocolConstants.ts    # Timing constants (MTU, timeouts)
-│   ├── deviceSignals.ts        # Sleep/Wake/Busy signals
+│   ├── deviceSignals.ts        # Sleep/Wake/ConfigError/Disconnect signals
 │   ├── textStreamScope.ts      # Text stream scoping for responses
 │   ├── selfTestCache.ts        # Latest `Error bits` per connection, from the wake broadcast
 │   ├── opCache.ts              # Op table cached per device for one wake window; dropped on Wake

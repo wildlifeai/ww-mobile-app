@@ -81,12 +81,11 @@ The `bleEventBus` emits **7 event types**. This contract is frozen. All events i
 | `RAW_RX` | `rawRx` | `{ line: string, ts: number, deviceId: string }` | Raw inbound text (for logging) |
 | `BINARY_PACKET` | `binaryPacket` | `{ data: Uint8Array, ts: number, deviceId: string, packetNum: number, length: number }` | Image binary data |
 | `QUEUE_STATE_CHANGED` | `queueStateChanged` | `{ isBusy: boolean, ts: number, deviceId?: string }` | Command queue busy/idle transitions |
-| `DEVICE_SIGNAL` | `deviceSignal` | `{ signal: DeviceSignalType, ts: number, deviceId: string }` | Sleep/Wake/Busy/ConfigError/Disconnect lifecycle signals |
+| `DEVICE_SIGNAL` | `deviceSignal` | `{ signal: DeviceSignalType, ts: number, deviceId: string }` | Sleep/Wake/ConfigError/Disconnect lifecycle signals |
 | `HEARTBEAT_PAUSE` | `heartbeatPause` | `{ isPaused: boolean, ts: number, deviceId?: string }` | Pauses/resumes heartbeat during long-running operations |
 
-`DeviceSignalType` is one of: `'SLEEP'`, `'WAKE'`, `'BUSY'`, `'CONFIG_ERROR'`, `'DISCONNECT'`.
+`DeviceSignalType` is one of: `'SLEEP'`, `'WAKE'`, `'CONFIG_ERROR'`, `'DISCONNECT'`.
 
-- **`BUSY`**: Transient. Device temporarily unavailable. Queue pauses, retries after delay.
 - **`CONFIG_ERROR`**: Persistent. Device in invalid state (e.g. `Camera system not enabled` = OP 10 is 0). Queue does NOT pause. Command rejected immediately, non-retryable.
 
 **File:** [eventBus.ts](../../src/ble/protocol/eventBus.ts), [deviceSignals.ts](../../src/ble/protocol/deviceSignals.ts)
@@ -503,7 +502,7 @@ stateDiagram-v2
     Rejected --> [*]
 ```
 
-**Transport states:** `IDLE` → `RUNNING` → `PAUSED_SLEEP` / `PAUSED_BUSY` (driven by device signals). A sleep pause lifts on a Wake or after `SLEEP_SETTLE_MS` (500 ms), whichever comes first: the Himax is woken only by a command, so a pause that waited for a Wake alone stranded everything queued behind it (found 3 September 2026).
+**Transport states:** `IDLE` → `RUNNING` → `PAUSED_SLEEP` (driven by device signals). A sleep pause lifts on a Wake or after `SLEEP_SETTLE_MS` (500 ms), whichever comes first: the Himax is woken only by a command, so a pause that waited for a Wake alone stranded everything queued behind it (found 3 September 2026).
 
 **Image stream gate:** beside those states, the queue sends nothing from the reassembler's `onImageStart` (the `N bytes in` line) to its `onImageComplete` or `onImageError` (`bleTransport.isStreaming`), with `IMAGE_STREAM_STALL_MS` (10 s of silence) as the backstop. A command sent into a stream is forwarded to the Himax at once, restarts the nRF's packet counter, and is answered only once the file has finished (found 3 September 2026: `slots` on re-entry, `AI processor not responding`, 412 phantom gaps, reply 14 s late).
 

@@ -14,7 +14,6 @@
  *   - bleTransport.clearAll()   — break-glass emergency reset
  *   - bleTransport.acquireLock() / releaseLock() — exclusive transport
  *   - bleTransport.isBusy()     — check if commands are in-flight
- *   - bleTransport.resumeFromBusy() — externally driven BUSY → RUNNING
  */
 
 import { bleEventBus, BleEvent } from './eventBus';
@@ -36,7 +35,6 @@ import { log, logWarn } from '../../utils/logger';
  *                  queued behind it (bench, 3 September 2026: a Sleep that
  *                  landed while a slow JS thread was still completing
  *                  `slots` froze Capture Picture until the link dropped).
- *   PAUSED_BUSY  — Device reported BUSY; queue blocked until resume
  *   LOCKED       — Exclusive lock held (e.g. file transfer); queue
  *                  rejects non-holder commands
  *
@@ -49,7 +47,7 @@ import { log, logWarn } from '../../utils/logger';
  * reassembler announces the stream's start and end; the queue holds between
  * them, with a stall timer so a stream that dies cannot hold it for good.
  */
-export type TransportState = 'IDLE' | 'RUNNING' | 'PAUSED_SLEEP' | 'PAUSED_BUSY';
+export type TransportState = 'IDLE' | 'RUNNING' | 'PAUSED_SLEEP';
 export type CommandState = 'CREATED' | 'ACTIVE' | 'COMPLETING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
 
 export interface CommandTask<T = any> {
@@ -240,8 +238,8 @@ class BleTransportController {
   private transitionQueue(newState: TransportState) {
     if (this.state === newState) return;
     // Prevent illegal transitions
-    if (this.state === 'IDLE' && (newState === 'PAUSED_SLEEP' || newState === 'PAUSED_BUSY')) {
-       // Ignore sleep/busy if we aren't running anything to protect from dual-wakes
+    if (this.state === 'IDLE' && newState === 'PAUSED_SLEEP') {
+       // Ignore sleep if we aren't running anything to protect from dual-wakes
        return;
     }
     this.state = newState;
@@ -266,8 +264,6 @@ class BleTransportController {
     if (event.signal === DeviceSignal.SLEEP) {
       this.transitionQueue('PAUSED_SLEEP');
       if (this.state === 'PAUSED_SLEEP') this.armSleepSettle();
-    } else if (event.signal === DeviceSignal.BUSY) {
-      this.transitionQueue('PAUSED_BUSY');
     } else if (event.signal === DeviceSignal.CONFIG_ERROR) {
       // Intentionally NO queue pause. CONFIG_ERROR is a non-retryable
       // configuration problem (e.g. "Camera system not enabled").
@@ -349,16 +345,6 @@ class BleTransportController {
     }
   }
 
-  /**
-   * Externally driven resume (e.g., from retry middleware or explicitly)
-   */
-  public resumeFromBusy() {
-    if (this.state === 'PAUSED_BUSY') {
-      this.transitionQueue('RUNNING');
-      this.processNext();
-    }
-  }
-
   private async processNext() {
     if (this.isProcessing) return;
     if (this.activeTask || this.queue.length === 0) {
@@ -367,7 +353,7 @@ class BleTransportController {
       }
       return;
     }
-    if (this.state === 'PAUSED_SLEEP' || this.state === 'PAUSED_BUSY') {
+    if (this.state === 'PAUSED_SLEEP') {
       return;
     }
     if (this.streamActive) {

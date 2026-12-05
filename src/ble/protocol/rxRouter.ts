@@ -183,9 +183,9 @@ class RxRouter {
       bleEventBus.emitEvent({ type: 'DEVICE_SIGNAL', signal: DeviceSignal.WAKE, deviceId, ts });
     }
     
-    // "Camera system not enabled" is a CONFIG_ERROR, not BUSY.
-    // It means OP 10 = 0 in CONFIG.TXT — a persistent configuration problem
-    // that will never self-resolve. Retrying just wastes 1000ms per attempt.
+    // "Camera system not enabled" is a CONFIG_ERROR. It means OP 10 = 0 in
+    // CONFIG.TXT, a persistent configuration problem that will never
+    // self-resolve, so retrying just wastes an attempt.
     if (/^Camera system not enabled$/i.test(line)) {
       bleEventBus.emitEvent({ type: 'DEVICE_SIGNAL', signal: DeviceSignal.CONFIG_ERROR, deviceId, ts });
     }
