@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
 import { createBleSession } from '../../../ble/session/createBleSession'
+import { commandRegistry } from '../../../ble/protocol/commandRegistry'
+import { useBleActions } from '../../../providers/BleEngineProvider'
 import { useBleSession } from '../../../hooks/useBleSession'
 import { useCameraSwitch } from '../../../hooks/useCameraSwitch'
 import { useSelfTestAck } from '../../../hooks/useSelfTestAck'
@@ -35,6 +37,12 @@ const pendingSteps = (): Steps =>
  *
  * Leaving the screen stops the check at its next step and answers any open
  * question with No. The check still puts the device back on its way out.
+ *
+ * When the check stopped on "AI processor not responding", `restartCamera`
+ * does what the step's advice says (#654): the BLE processor's `reset`, then
+ * the disconnect it waits for. The camera advertises again only after its
+ * middle button; `connect` then calls the same `connectDevice` as the
+ * Engineer Console's Connect, which writes nothing to the camera.
  */
 export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefined }) => {
     const [steps, setSteps] = useState<Steps>(pendingSteps)
@@ -48,6 +56,9 @@ export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefi
     const [reference, setReference] = useState<CheckReference | null>(null)
     const [cameraStage, setCameraStage] = useState('')
     const [report, setReport] = useState<DeviceCheckReport | null>(null)
+    // Restart camera (#654): offered until it has been sent, once per run
+    const [restart, setRestart] = useState<'idle' | 'sending' | 'sent'>('idle')
+    const [connecting, setConnecting] = useState(false)
 
     const mountedRef = useRef(true)
     const cancelledRef = useRef(false)
@@ -89,6 +100,7 @@ export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefi
         setLens(null)
         setNotice(null)
         setReport(null)
+        setRestart('idle')
         setFinished(false)
         setRunning(true)
         try {
@@ -150,6 +162,36 @@ export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefi
         bleVersion: report?.bleVersion,
     })
 
+    // Restart camera (#654). The provider's BLE actions: the same
+    // `connectDevice` and `disconnectDevice` as the console's Connect and back
+    // arrow, without a second copy of useBle and its start-up effects.
+    const { connectDevice, disconnectDevice } = useBleActions()
+
+    const restartCamera = useCallback(async () => {
+        if (!device?.connected || restart !== 'idle') return
+        setRestart('sending')
+        // The BLE processor answers `reset` itself, hung AI processor or not,
+        // and resets once the link is gone: that cold-boots the AI processor.
+        // A lost answer still disconnects; the step's advice says to power
+        // cycle if the next run stops the same way.
+        await createBleSession(device).execute(() => commandRegistry.reset())
+            .catch((e) => logWarn('[DeviceCheck] reset was not answered:', e))
+        await disconnectDevice(device)
+        if (mountedRef.current) setRestart('sent')
+    }, [device, restart, disconnectDevice])
+
+    const connect = useCallback(async () => {
+        if (!device || device.connected || connecting) return
+        setConnecting(true)
+        try {
+            await connectDevice(device)
+        } catch (e) {
+            logWarn('[DeviceCheck] connect failed:', e)
+        } finally {
+            if (mountedRef.current) setConnecting(false)
+        }
+    }, [device, connecting, connectDevice])
+
     const answer = useCallback((yes: boolean) => answerRef.current?.(yes), [])
 
     const dismissNotice = useCallback(() => setNotice(null), [])
@@ -189,5 +231,11 @@ export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefi
         cameraStage,
         start,
         stop,
+        /** The check stopped on "AI processor not responding" and no restart has been sent since */
+        offerRestart: finished && !!report?.aiNotAnswering && restart !== 'sent',
+        restartCamera,
+        restarting: restart === 'sending',
+        connect,
+        connecting,
     }
 }

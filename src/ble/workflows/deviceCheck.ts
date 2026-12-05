@@ -66,7 +66,7 @@ export const CHECK_STEPS: { id: CheckStepId; title: string; doing: string }[] = 
     { id: 'colour', title: 'Colour camera and focus lens', doing: 'Checking the colour camera and its focus lens' },
     { id: 'white', title: 'White flash', doing: 'Taking a colour photo with the white flash' },
     { id: 'health', title: 'Battery and temperature', doing: 'Reading the battery and temperature' },
-    { id: 'clock', title: 'Clocks', doing: 'Setting the clocks' },
+    { id: 'clock', title: 'Clocks', doing: 'Reading the clocks' },
     { id: 'storage', title: 'SD card', doing: 'Checking the SD card' },
     { id: 'leds', title: 'LEDs', doing: 'Checking the LEDs' },
     { id: 'light', title: 'Light sensor', doing: 'Checking the light sensor' },
@@ -127,20 +127,30 @@ const TEST_BIT_SKIP_FILE_CREATION = 8
 
 /** BLE die temperature outside this range fails the unit. */
 export const TEMP_RANGE_C: [number, number] = [-20, 70]
-/** Each clock must read back within this of the time just set. */
+/** A battery below this warns: charge or replace it before the unit ships (#655). */
+export const BATTERY_WARN_PERCENT = 20
+/** Each clock must read back within this of the time. */
 export const CLOCK_TOLERANCE_MS = 5000
 /**
  * The AI processor's clock further off than this did not take the time at all.
- * Closer than this it is the time lost while the camera slept, which the BLE
- * processor leaves alone: it only corrects a difference of more than 300 s
- * (ww-hardware `aiProcessor.h`, `PERMITTEDTIMEERROR`).
+ * Closer than this, but past CLOCK_TOLERANCE_MS, the step warns.
  */
 export const AI_CLOCK_NOT_SET_MS = 300_000
 
 /** Long enough for three 200 ms flashes, and a gap before the next colour */
 const LED_GAP_MS = 1500
-/** A step not run because an earlier one heard "AI processor not responding" (#615) */
-const AI_NOT_ANSWERING_SKIP = 'Skipped: the AI processor is not answering. Restart the camera, then run the check again.'
+/**
+ * A step not run because an earlier one heard "AI processor not responding"
+ * (#615). That step carries the advice, and the screen offers Restart camera,
+ * so the steps after it say no more than this (#654).
+ */
+const AI_NOT_ANSWERING_SKIP = 'Skipped.'
+/**
+ * What the step that heard "AI processor not responding" says, in place of
+ * AI_NOT_ANSWERING_MSG: the results offer Restart camera above the steps, which
+ * does what that message asks for (#654). Other screens keep the message.
+ */
+export const AI_NOT_ANSWERING_CHECK = 'The AI processor is not answering. Tap Restart camera above.'
 /**
  * A `flashb` period the BLE firmware takes as "on until told otherwise"
  * (LEDONFOREVER in ww-hardware), the call it makes itself on connecting: the
@@ -149,6 +159,8 @@ const AI_NOT_ANSWERING_SKIP = 'Skipped: the AI processor is not answering. Resta
 const LED_ON_FOR_GOOD_MS = 65535
 /** How long the operator has to tap while waving, about the length of the burst */
 const WAVE_TAP_MS = 5000
+/** What the screen says once the camera has seen the operator wave (#655) */
+const MOTION_SEEN = 'The camera saw you! You can stop waving now.'
 const MOTION_FRAMES = 10
 /**
  * How long the burst has to say `About to capture` before it is sent again,
@@ -186,20 +198,21 @@ const hasCameraFault = (bits: number) => (bits & CAMERA_BITS) !== 0
  * camera bit or any other error fails; warning bits only warn, and so does a
  * bit the app has no name for, which is reported by its code. Bit 15 only says
  * the reading came before the SD card was mounted, so it is left out: the
- * storage step reads the card itself.
+ * storage step reads the card itself. A pass is said in words only; the code
+ * leads a fault, where it tells the engineer which bits (#655).
  */
 export const describeSelfTest = (reading: number, running: CameraVariant): CheckStepState => {
     // eslint-disable-next-line no-bitwise
     const bits = reading & ~PROVISIONAL_BIT
-    const code = formatSelfTestBits(bits)
     if (bits === 0) {
         return {
             status: 'pass',
             summary: running === 'HM0360'
-                ? `${code}: the black & white camera answered. The colour camera is checked when its image starts.`
-                : `${code}: both cameras answered.`,
+                ? 'The black & white camera answered. The colour camera is checked when its image starts.'
+                : 'Both cameras answered.',
         }
     }
+    const code = formatSelfTestBits(bits)
     const main = running === 'RP3' ? 'the colour camera (RP3)' : running === 'HM0360' ? 'the black & white camera (HM0360)' : 'the main camera'
     const parts: string[] = []
     if (hasBit(bits, SelfTestBit.AI_NO_MAIN_CAMERA)) parts.push(`${main} did not answer`)
@@ -222,13 +235,15 @@ export const describeSelfTest = (reading: number, running: CameraVariant): Check
 }
 
 /**
- * What the screen needs once the check is over, for `selftest ack` (#589): the
+ * What the screen needs once the check is over: for `selftest ack` (#589), the
  * self-test the first step judged, null when it read none, and the BLE
- * firmware version from the second.
+ * firmware version from the second; and whether the check stopped on "AI
+ * processor not responding", for the Restart camera button (#654).
  */
 export interface DeviceCheckReport {
     selfTestBits: number | null
     bleVersion: string | null
+    aiNotAnswering: boolean
 }
 
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
@@ -313,8 +328,9 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
             logWarn(`[DeviceCheck] ${id} failed:`, e)
             // The motion step words its own failure with the same text, and so
             // does the first step when taking the holds met the line
-            if (isAiNotResponding(e) || messageOf(e) === AI_NOT_ANSWERING_MSG) aiNotAnswering = true
-            set(id, { status: 'fail', summary: messageOf(e) })
+            const notAnswering = isAiNotResponding(e) || messageOf(e) === AI_NOT_ANSWERING_MSG
+            if (notAnswering) aiNotAnswering = true
+            set(id, { status: 'fail', summary: notAnswering ? AI_NOT_ANSWERING_CHECK : messageOf(e) })
         } finally {
             deps.instruct(null)
         }
@@ -322,15 +338,34 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
 
     let startCamera: CameraVariant = 'unknown'
     let currentCamera: CameraVariant = 'unknown'
-    const report: DeviceCheckReport = { selfTestBits: null, bleVersion: null }
+    const report: DeviceCheckReport = { selfTestBits: null, bleVersion: null, aiNotAnswering: false }
     let photoBytes = new Map<string, number>()
     const photos: Partial<Record<CheckPhoto, string>> = {}
+
+    /**
+     * The first sleep after a restart's boot `Wake`, brought forward (#653).
+     * Between a cold boot and its first sleep the AI processor refuses `AI
+     * capture` and `AI light` (`Error: no captures until after the first
+     * sleep.`), and the capture then waited for the camera's own sleep before
+     * it was sent again: 8.4 s after the first step's restart and 9.8 s after
+     * the switch to the HM0360 (WILD-RKDD, 5 December 2026). `AI dpd` sends it
+     * to that sleep at once; the wait is for its `Sleep`, SLEEP_WAIT_MS only a
+     * backstop. Firmware without `AI dpd` sleeps on op8, the check's 3 s.
+     */
+    const firstSleep = async () => {
+        await session.execute(() => commandRegistry.aidpd())
+            .catch((e) => {
+                if (isAiNotResponding(e)) throw e
+                logWarn('[DeviceCheck] AI dpd after the boot failed, waiting for the sleep timer:', e)
+            })
+        await session.waitForSleep(SLEEP_WAIT_MS)
+    }
 
     /**
      * Boot the camera a leg needs, and read the self-test the new image sends
      * as it boots: the camera bits are only real on a cold boot, so this is
      * where a missing sensor shows (see `captureFailureDetail` on Capture
-     * Picture).
+     * Picture). Then its first sleep, before the leg's photos.
      */
     const bootCamera = async (target: 'RP3' | 'HM0360') => {
         if (currentCamera === target) return
@@ -346,6 +381,7 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
         const boot = await selfTestCache.waitForFresh(deviceId, since, BOOT_SELFTEST_WAIT_MS)
         const reading = boot ? describeSelfTest(boot.bits, target) : null
         if (reading?.status === 'fail') throw new StepFailure(reading.summary)
+        await firstSleep()
     }
 
     /** Take one photo and return its file name on the card. */
@@ -510,12 +546,24 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
             // or the sleep moves away.
             const restartMs = firstSleepMs + 10000
             deps.instruct('Restarting the camera to read its self-test')
+            // The BLE processor's clock first (#652): it gives the AI
+            // processor its time on every wake once its own is set
+            // (ww-hardware aiStateMachine.c, BLE 0.30.64), so the boot below
+            // and every wake after it carry the time, and the test photos are
+            // dated. Set in the clock step instead, every photo before it was
+            // stamped 2024-01-01 (WILD-RKDD, 5 December 2026). The clock step
+            // reads it back, so a lost reply is judged there.
+            await session.execute(() => commandRegistry.setutc())
+                .catch((e) => logWarn('[DeviceCheck] setutc failed, the clock step reads the clock back:', e))
             const since = Date.now()
             await session.execute(() => commandRegistry.aireset())
             await session.execute(() => commandRegistry.aidpd())
                 .catch((e) => logWarn('[DeviceCheck] AI dpd failed, waiting for the sleep timer:', e))
             const restarted = (await session.waitForSleep(restartMs)) && (await session.waitForWake(BOOT_WAKE_WAIT_MS))
             const boot = restarted ? await selfTestCache.waitForFresh(deviceId, since, BOOT_SELFTEST_WAIT_MS) : null
+            // The `AI dpd` above makes the sleep that restarts the processor;
+            // the boot after it still has its first sleep to come (#653).
+            if (restarted) await firstSleep()
             if (boot) {
                 cameraFault = hasCameraFault(boot.bits)
                 report.selfTestBits = boot.bits
@@ -630,37 +678,37 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
             if (temp < TEMP_RANGE_C[0] || temp > TEMP_RANGE_C[1]) {
                 return { status: 'fail', summary: `The BLE chip reads ${temp.toFixed(1)} °C, outside ${TEMP_RANGE_C[0]} to ${TEMP_RANGE_C[1]} °C.` }
             }
+            // WILD-RKDD read 1% and passed (5 December 2026). Not a fault of
+            // the unit, so a warning, but it should not ship like that (#655).
+            if (battery !== null && battery < BATTERY_WARN_PERCENT) {
+                return { status: 'warn', summary: `Battery ${battery}%: charge or replace the batteries before shipping.` }
+            }
             return { status: 'pass', summary: reading }
         })
 
-        // Both clocks are set and read back. The AI processor's has to be set
-        // here, not left to the BLE processor: the restart in the first step
-        // sets it to 2024 on purpose, a known wrong date (Seeed #152), and the
-        // BLE processor does not put it right straight away (Seeed #56), so
-        // without this the unit would leave with photos stamped 2024 (bench,
-        // 6 October 2026).
+        // Both clocks are read back, and nothing is set here (#652). The first
+        // step set the BLE processor's clock before the restart, and the BLE
+        // processor gives the AI processor its time on every wake, so both
+        // should read the time by now. Seeed issues 56 (the AI clock stopped
+        // while the camera slept) and 152 (a restart set it to 2024) are
+        // closed.
         //
-        // The AI processor's clock also stops while the camera sleeps (Seeed
-        // #56), so it reads back a few seconds behind whenever the camera slept
-        // between the set and the read: 4.3 to 5.6 s on 7 October. That is the
-        // firmware's known limit, not this unit's fault, and getting the BLE
-        // processor to correct it sooner is deferred to Seeed #251. So the step
-        // fails the AI clock only when it did not take the time, and warns when
-        // it lags.
+        // No `AI setutc`: the AI processor answered it at once on WILD-RKDD
+        // (5 December 2026, BLE 0.30.64), but the BLE processor took that
+        // `RTC set to ...` for the reply to its own wake-time setutc, logged
+        // "UNHANDLED event UTC Rx in PROCESSING" and went to SLEEP. No line
+        // reached the app, which sat out AI_REPLY_BACKSTOP_MS (41.5 s for the
+        // step). The reply was the BLE processor's to lose, not an RTC write;
+        // it is held for ww-hardware issue 98, an app write with no ending.
+        //
+        // The step fails the AI clock only when it is far enough off that it
+        // never took the time, and warns when it lags.
         await step('clock', async () => {
             const offBy = (ms: number) => ms - Date.now()
-            await session.execute(() => commandRegistry.setutc())
             const ble = offBy(Date.parse(await session.execute(() => commandRegistry.getutc())))
             if (isNaN(ble) || Math.abs(ble) > CLOCK_TOLERANCE_MS) {
                 return { status: 'fail', summary: 'The BLE clock did not keep the time it was just given.' }
             }
-            // Setting the RTC holds the AI processor's interrupts off for about
-            // a second, and its reply was lost on the bench while the clock did
-            // change. So no reply is not a failure, whether the app timed out or
-            // the BLE processor said the AI processor did not answer (#615);
-            // the read-back decides.
-            await session.execute(() => commandRegistry.aiSetutc())
-                .catch((e) => { if (messageOf(e) !== 'TIMEOUT' && !isAiNotResponding(e)) throw e })
             const ai = offBy(await session.execute(() => commandRegistry.aiGetutc()))
             if (isNaN(ai) || Math.abs(ai) > AI_CLOCK_NOT_SET_MS) {
                 return { status: 'fail', summary: "The AI processor's clock did not keep the time it was just given, so photos would carry the wrong time." }
@@ -744,15 +792,37 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
             const blocks: number[] = []
             // Set from the line listener when the burst starts.
             const tap: { tapped: Promise<boolean> | null } = { tapped: null }
+            // The operator stops waving as soon as the camera has seen them
+            // and their tap is in, whichever comes last: the first grid with a
+            // block after the tap, or the tap after such a grid (#655). The
+            // burst ran on for 3 s after the first motion on WILD-RKDD
+            // (5 December 2026), and the step still ends with it.
+            let tapIn = false
+            let told = false
+            const tell = (text: string) => {
+                if (told) return
+                told = true
+                deps.notify(text)
+            }
+            const tellIfSeen = () => {
+                if (tapIn && blocks.some(n => n > 0)) tell(MOTION_SEEN)
+            }
             const onLine = (event: BleEvent & { type: 'TEXT_LINE' }) => {
                 if (event.deviceId !== deviceId) return
                 if (!tap.tapped && new RegExp(`About to capture\\s+${MOTION_FRAMES}\\s+images`, 'i').test(event.line)) {
                     // What the screen says once the tap is in.
-                    deps.instruct('Keep waving until the Watcher says hi back.')
+                    deps.instruct('Keep waving until this screen says the camera saw you.')
                     tap.tapped = deps.waitForTap('Wave your hand in front of the camera now, and tap while you wave.', "I'm waving", WAVE_TAP_MS)
+                    tap.tapped.then((tapped) => {
+                        tapIn = tapped
+                        tellIfSeen()
+                    })
                 }
                 const m = /HM0360 motion in (\d+) blocks/i.exec(event.line)
-                if (m) blocks.push(parseInt(m[1], 10))
+                if (m) {
+                    blocks.push(parseInt(m[1], 10))
+                    tellIfSeen()
+                }
             }
             try {
                 await session.execute(() => commandRegistry.setop({ index: OP_PARAMETER.TEST_MODE_BITS, value: TEST_BIT_SKIP_FILE_CREATION }))
@@ -763,12 +833,11 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
                 await session.waitForSleep(SLEEP_WAIT_MS)
                 bleEventBus.on('textLine', onLine)
                 await runBurst()
-                // The operator is still waving: tell them to stop straight
-                // away. The rest of the check does not wait for their OK.
+                // Not told yet, the operator is still waving: tell them to
+                // stop now the burst is over. The rest of the check does not
+                // wait for their OK.
                 if (await (tap.tapped ?? Promise.resolve(false))) {
-                    deps.notify(blocks.some(n => n > 0)
-                        ? 'The Watcher says hi back! You can stop waving now.'
-                        : 'You can stop waving now.')
+                    tell(blocks.some(n => n > 0) ? MOTION_SEEN : 'You can stop waving now.')
                 }
             } finally {
                 bleEventBus.removeListener('textLine', onLine)
@@ -847,5 +916,6 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
             await keepAwake.release(session, deviceId).catch((e) => logWarn('[DeviceCheck] could not restore op8:', e))
         }
     }
+    report.aiNotAnswering = aiNotAnswering
     return report
 }
