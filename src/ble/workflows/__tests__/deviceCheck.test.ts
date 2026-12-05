@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 
-import { runDeviceCheck, overallVerdict, describeSelfTest, CheckStepId, CheckStepState, DeviceCheckDeps, DeviceCheckSession } from '../deviceCheck'
+import { runDeviceCheck, overallVerdict, describeSelfTest, CHECK_STEPS, CheckStepId, CheckStepState, DeviceCheckDeps, DeviceCheckSession } from '../deviceCheck'
 import { bleEventBus } from '../../protocol/eventBus'
 import { AI_NOT_ANSWERING_MSG, commandRegistry } from '../../protocol/commandRegistry'
 import type { CommandContext } from '../../protocol/commandRegistry'
@@ -56,6 +56,13 @@ interface FakeOptions {
     burstFails?: string
     /** The BLE processor answers the burst "AI processor not responding" (#615) */
     burstNotAnswering?: boolean
+    /**
+     * The AI processor is hung, as `AI simfault noreply` leaves it (WILD-RKDD,
+     * 5 December 2026): the BLE processor answers every `AI ` command "AI
+     * processor not responding", and the pipeline sends one that retries at
+     * all once more and ends it on the second line (#615)
+     */
+    aiHung?: boolean
     /** The AI processor's clock ignores setutc */
     aiClockStuck?: boolean
     /** The AI processor's clock reads back this far off, as after a sleep (negative is behind) */
@@ -115,6 +122,11 @@ const fakeDevice = (opts: FakeOptions = {}) => {
         const reply = (value: unknown) => value as T
         const words = cmd.split(' ')
 
+        if (opts.aiHung && cmd.startsWith('AI ')) {
+            if (ctx.retryPolicy?.maxRetries !== 0) sent.push(cmd)
+            ctx.collect('AI processor not responding')
+            return ctx.getResult()
+        }
         if (cmd === 'ver') return reply('0.30.50')
         if (cmd === 'AI ver') return reply(`WW500_${running}_TEST`)
         if (cmd === 'AI slots') {
@@ -188,7 +200,10 @@ const fakeDevice = (opts: FakeOptions = {}) => {
 
     const session: DeviceCheckSession = {
         execute: execute as DeviceCheckSession['execute'],
-        getOps: jest.fn(async () => ops.slice()),
+        // Through the camera when it is hung, as the session's own does on a cache miss
+        getOps: jest.fn(async () => (opts.aiHung
+            ? (execute as DeviceCheckSession['execute'])(() => commandRegistry.getops())
+            : ops.slice())),
         waitForSleep: jest.fn(async (_ms?: number) => true),
         waitForWake: jest.fn(async () => true),
     }
@@ -400,6 +415,32 @@ describe('runDeviceCheck', () => {
         expect(device.sent.filter(c => c === 'AI capture 10 500')).toHaveLength(2)
         expect(steps.motion?.summary).toMatch(/did not start the motion burst/)
         expect(device.ops[18]).toBe('0')
+    })
+
+    it('fails the first step when taking the holds meets "AI processor not responding", without sending it (#648)', async () => {
+        const device = fakeDevice({ aiHung: true })
+        const { steps } = await run(device)
+
+        // The holds' op read, sent once more on the first line and ended on the
+        // second. Then nothing: no `AI slots`, and no clean-up of holds never taken.
+        expect(device.sent).toEqual(['AI getop -1', 'AI getop -1'])
+        expect(steps.cameras).toEqual({ status: 'fail', summary: AI_NOT_ANSWERING_MSG })
+        for (const { id } of CHECK_STEPS.slice(1)) {
+            expect(steps[id]).toEqual({ status: 'skipped', summary: expect.stringMatching(/^Skipped: the AI processor is not answering\. Restart the camera/) })
+        }
+        expect(device.switchCamera).not.toHaveBeenCalled()
+        expect(overallVerdict(steps)).toBe('fail')
+    })
+
+    it('still runs the first step when taking the holds fails for another reason (#648)', async () => {
+        const device = fakeDevice()
+        // The op read dropped without a word, past the app's backstop
+        ;(device.session.getOps as jest.Mock).mockRejectedValueOnce(new Error('TIMEOUT'))
+        const { steps } = await run(device)
+
+        expect(device.sent[0]).toBe('AI slots')
+        expect(steps.cameras?.status).toBe('pass')
+        expect(steps.identity?.status).toBe('pass')
     })
 
     it("sets the AI processor's clock, which the restart rewinds", async () => {
