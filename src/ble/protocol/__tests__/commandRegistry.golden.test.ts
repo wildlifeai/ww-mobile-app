@@ -1,4 +1,4 @@
-import { AI_NOT_ANSWERING_MSG, commandRegistry, parseLorawanRadioLine } from '../commandRegistry'
+import { AI_NOT_ANSWERING_MSG, CAMERA_BUSY_MSG, commandRegistry, parseLorawanRadioLine } from '../commandRegistry'
 
 /**
  * Golden wire-format tests: one row per command in the registry.
@@ -285,6 +285,21 @@ describe('commandRegistry golden wire format', () => {
         cmd.collect(line)
         expect(cmd.isComplete()).toBe(true)
         expect(() => cmd.getResult()).toThrow(AI_NOT_ANSWERING_MSG)
+    })
+
+    // The BLE processor's word for a write it did not take (ww-hardware issue 98,
+    // BLE 0.30.65, #644); `ping` alone answers `Busy` of its own
+    it.each(Object.keys(GOLDEN))('%s ends on `Busy`, unless it is `ping`', (name) => {
+        const row = GOLDEN[name as keyof typeof commandRegistry]
+        const cmd = (commandRegistry[name as keyof typeof commandRegistry] as (...a: any[]) => any)(...(row.args ?? []))
+        expect(cmd.match('Busy')).toBe(true)
+        cmd.collect('Busy')
+        expect(cmd.isComplete()).toBe(true)
+        if (name === 'ping') {
+            expect(cmd.getResult()).toBe('busy')
+        } else {
+            expect(() => cmd.getResult()).toThrow(CAMERA_BUSY_MSG)
+        }
     })
 
     it('sends both clocks whole seconds, given a time with or without milliseconds', () => {

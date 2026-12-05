@@ -1,6 +1,6 @@
 import { bleEventBus, BleEvent } from './eventBus';
 import { ExtendedPeripheral } from '../../redux/slices/devicesSlice';
-import { AI_REPLY_BACKSTOP_MS, CommandContext, isAiNoAnswerTimeout, isAiNotResponding, isSleepRefusal } from './commandRegistry';
+import { AI_REPLY_BACKSTOP_MS, CommandContext, isAiNoAnswerTimeout, isAiNotResponding, isCameraBusy, isSleepRefusal } from './commandRegistry';
 import { logWarn } from '../../utils/logger';
 import { BLE_PROTOCOL_RETRIES, BLE_PROTOCOL_TIMINGS } from './protocolConstants';
 import { bleTransport } from './bleTransportController';
@@ -189,6 +189,12 @@ function isRetryable(error: Error): boolean {
     return false;
   }
 
+  // `Busy`: the BLE processor did not take the write. Ended there and not
+  // sent again, as agreed on ww-hardware issue 98 (5 December 2026).
+  if (isCameraBusy(error)) {
+    return false;
+  }
+
   // Refused on the way to sleep: sent again only after a Sleep, never on the
   // retry budget's immediate resend, and the refusal stands once
   // sleepRefusalResends has none left or no Sleep came.
@@ -278,6 +284,9 @@ export async function runCommandPipeline<T>(
         //   dropped the write without a word. The BLE processor drops one that
         //   lands while it handles the one before, and 0.30.63 and older drop
         //   one that crosses Sleep.
+        if (isCameraBusy(error)) {
+          logWarn(`[BLE] ${context.name}: "Busy", the camera did not take it`);
+        }
         const noAnswer = isAiNoAnswerTimeout(error);
         const notResponding = isAiNotResponding(error);
         const resendsAllowed = noAnswer || notResponding ? Math.min(maxRetries, 1) : maxRetries;

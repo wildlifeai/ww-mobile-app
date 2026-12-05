@@ -60,9 +60,9 @@ day are in [traps.md](traps.md).
   `sdused`, so `AI_REPLY_BACKSTOP_MS` (40 s) is the floor on every `AI ` timeout. Past it the write
   was dropped without a word (a busy nRF, a Sleep crossing on 0.30.63), and `runCommandPipeline`
   sends it again once at most (`isAiNoAnswerTimeout`). Never shorten it to "recover faster": a
-  resend inside the BLE's own wait crosses the line. Known hole until ww-hardware issue 98: the
-  line that ends the BLE's own `sdused` also ends the app's command queued behind it, which the
-  nRF then sends anyway. A command the nRF answers itself
+  resend inside the BLE's own wait crosses the line. On BLE 0.30.64 and older the line that ends
+  the BLE's own `sdused` also ends the app's command queued behind it, which the nRF then sends
+  anyway; 0.30.65 says nothing for its own `sdused` (ww-hardware issue 98). A command the nRF answers itself
   never takes it. The confirming `format` opts out (`repliesAfterAiNotResponding`, #630): it
   answers only once the card is formatted, 12.5 to 16 s on the bench, so past 10 s on a healthy
   camera. `formatArm`, the first `AI format`, answers at once and ends on the line. With no AI command
@@ -76,6 +76,14 @@ day are in [traps.md](traps.md).
   it, and the camera advertises again only after its middle button (firmware session,
   3 December 2026). Device Check's **Restart camera** does that, then connects with the
   console's own `connectDevice` (#654).
+- **`Busy` ends any command but `ping`, and is never resent (#644).** From BLE 0.30.65
+  (ww-hardware issue 98) every write ends with exactly one line: its reply, `AI processor not
+  responding`, or `Busy`, the whole line, for a write the BLE processor did not take: a second
+  command while one is waiting for the AI processor (a server op request, say), or a write that
+  came before the last was read. Nothing was changed. The registry's factories end the command on
+  it with `CAMERA_BUSY_MSG` (`isCameraBusy`) and `runCommandPipeline` never sends it again, as
+  agreed on issue 98: no timed resend. `ping` keeps its own `Busy`, the LoRaWAN radio in use
+  (`busyIsReply`). Any other command for which `Busy` is a real reply needs the same.
 - **Reply patterns start with `^` and match the firmware's own line (#615).** The camera sends
   lines nobody asked for at any time, `Failed to join.` every 11 to 27 s from a camera that
   cannot join, and `setop` used to fail on `/Failed/` anywhere in a line. The lines each pattern

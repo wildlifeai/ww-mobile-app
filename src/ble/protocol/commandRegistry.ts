@@ -82,6 +82,11 @@ export interface CommandDefinitionOptions {
     * formatted, which can take longer than the BLE processor's 10 s.
     */
    repliesAfterAiNotResponding?: boolean;
+   /**
+    * A command for which `Busy` is a reply of its own, not BUSY_LINE: only
+    * `ping`, whose `Busy` means the LoRaWAN radio is already in use.
+    */
+   busyIsReply?: boolean;
    responseMode?: 'single_line' | 'multi_line' | 'fire_and_forget' | 'stream';
    idempotent?: boolean;
    safeDuringStreaming?: boolean;
@@ -228,7 +233,7 @@ export function aiFirmwareRefusal(error: unknown): AiFirmwareRefusal | null {
  * processor sends `AI sdused` of its own, and a late reply can still follow it.
  * The BLE processor sets self-test bit 1 with it (aiMonitor.c), so the next
  * self-test reading puts it on the health banner. Every `AI ` command but the
- * confirming `format` ends on it (`endOnAiNotResponding`).
+ * confirming `format` ends on it (`endOnBleEndings`).
  */
 const AI_NOT_RESPONDING_LINE = /^AI processor not responding$/;
 
@@ -240,6 +245,30 @@ const AI_NOT_RESPONDING_LINE = /^AI processor not responding$/;
  */
 export const AI_NOT_ANSWERING_MSG =
   'The AI processor is not answering. Restart the camera: send reset in the Engineer Console and disconnect, or power cycle it. Then press its middle button to reconnect.';
+
+/**
+ * The BLE processor's word that it did not take a write: a second command
+ * while one is still waiting for the AI processor, or a write that came
+ * before the one ahead of it was read. The whole line, and nothing was sent
+ * on or changed (ww-hardware issue 98, BLE 0.30.65). The app sends one
+ * command at a time, so it should not come; a server op request held by the
+ * BLE processor is the likely cause. The command ends on it and is not sent
+ * again: "no timed resend", agreed on ww-hardware issue 98 (5 December 2026).
+ * `ping` keeps its own `Busy`, the LoRaWAN radio's (`busyIsReply`).
+ */
+const BUSY_LINE = /^Busy$/;
+
+/** What a command that ended on BUSY_LINE says, as its error's message. */
+export const CAMERA_BUSY_MSG = 'The camera is busy with another request. Try again.';
+
+/** The mark the error of a command that ended on BUSY_LINE carries. */
+interface CameraBusyMark {
+  cameraBusy?: true;
+}
+
+/** Whether `error` is a command that BUSY_LINE ended. runCommandPipeline never sends one again. */
+export const isCameraBusy = (error: unknown): boolean =>
+  error instanceof Error && (error as Error & CameraBusyMark).cameraBusy === true;
 
 /** The mark the error of a command that ended on AI_NOT_RESPONDING_LINE carries. */
 interface AiNotRespondingMark {
@@ -287,7 +316,7 @@ export function createSingleLineCommand<T>(
     let matchedString: string | null = null;
     let failedString: string | null = null;
 
-    return endOnAiNotResponding<T>({
+    return endOnBleEndings<T>({
       id: `${name}_${Date.now()}`,
       name,
       timeoutMs: options?.timeoutMs,
@@ -337,7 +366,7 @@ export function createMultiLineCommand<T>(
     let isDone = false;
     let failedString: string | null = null;
 
-    return endOnAiNotResponding<T>({
+    return endOnBleEndings<T>({
       id: `${name}_${Date.now()}`,
       name,
       timeoutMs: options?.timeoutMs,
@@ -379,7 +408,9 @@ export function createMultiLineCommand<T>(
 }
 
 /**
- * `command`, ended at once by AI_NOT_RESPONDING_LINE when it is an `AI `
+ * `command`, ended at once by the BLE processor's two lines that are not its
+ * reply. BUSY_LINE ends any command but `ping`, with an error that says
+ * CAMERA_BUSY_MSG (`isCameraBusy`). AI_NOT_RESPONDING_LINE ends an `AI `
  * command, with an error that says AI_NOT_ANSWERING_MSG (`isAiNotResponding`).
  * No normal reply takes the BLE processor's 10 s, so the line means the AI
  * processor is hung, or the command was dropped (#615). Until ww-hardware
@@ -393,8 +424,23 @@ export function createMultiLineCommand<T>(
  * so the line always comes first; on a hung AI processor the bench saw the
  * old 8 s timer resend `AI ver` 2 s before the line (5 Dec 2026).
  */
-function endOnAiNotResponding<T>(command: CommandContext<T>, options?: CommandDefinitionOptions): CommandContext<T> {
-  if (options?.repliesAfterAiNotResponding) return command;
+function endOnBleEndings<T>(command: CommandContext<T>, options?: CommandDefinitionOptions): CommandContext<T> {
+  const isBusy = (line: string): boolean => !options?.busyIsReply && BUSY_LINE.test(line);
+  let busy = false;
+  if (options?.repliesAfterAiNotResponding) {
+    return {
+      ...command,
+      failureMatcher: (line: string) => isBusy(line) || command.failureMatcher(line),
+      match: (line: string) => isBusy(line) || command.match(line),
+      collect: (line: string) => {
+        if (busy) return;
+        if (isBusy(line)) busy = true; else command.collect(line);
+      },
+      isComplete: () => busy || command.isComplete(),
+      parser: () => { if (busy) throw cameraBusyError(); return command.parser(); },
+      getResult: () => { if (busy) throw cameraBusyError(); return command.parser(); },
+    };
+  }
   // Read from the bytes the command sends, once they are known
   let forAi: boolean | undefined;
   const isAi = (): boolean => {
@@ -404,6 +450,7 @@ function endOnAiNotResponding<T>(command: CommandContext<T>, options?: CommandDe
   const isNotResponding = (line: string): boolean => AI_NOT_RESPONDING_LINE.test(line) && isAi();
   let notResponding = false;
   const parser = (): T => {
+    if (busy) throw cameraBusyError();
     if (notResponding) {
       const error: Error & AiNotRespondingMark = new Error(AI_NOT_ANSWERING_MSG);
       error.aiNotResponding = true;
@@ -423,20 +470,29 @@ function endOnAiNotResponding<T>(command: CommandContext<T>, options?: CommandDe
       error.aiNoAnswer = true;
       throw error;
     },
-    failureMatcher: (line: string) => isNotResponding(line) || command.failureMatcher(line),
-    match: (line: string) => isNotResponding(line) || command.match(line),
+    failureMatcher: (line: string) => isBusy(line) || isNotResponding(line) || command.failureMatcher(line),
+    match: (line: string) => isBusy(line) || isNotResponding(line) || command.match(line),
     collect: (line: string) => {
-      if (notResponding) return;
-      if (isNotResponding(line)) {
+      if (busy || notResponding) return;
+      if (isBusy(line)) {
+        busy = true;
+      } else if (isNotResponding(line)) {
         notResponding = true;
       } else {
         command.collect(line);
       }
     },
-    isComplete: () => notResponding || command.isComplete(),
+    isComplete: () => busy || notResponding || command.isComplete(),
     parser,
     getResult: parser,
   };
+}
+
+/** The error a command that ended on BUSY_LINE throws. */
+function cameraBusyError(): Error {
+  const error: Error & CameraBusyMark = new Error(CAMERA_BUSY_MSG);
+  error.cameraBusy = true;
+  return error;
 }
 
 /** A BLE (nRF) firmware version as numbers, from `parseBleFirmwareVersion`. */
@@ -813,7 +869,7 @@ export const commandRegistry = {
     () => 'ping',
     /^(OK$|Not joined yet\.$|Busy$|LoRaWAN is off\.)/,
     (match) => LORAWAN_PING_REPLIES[match[1]],
-    { retryPolicy: { maxRetries: 0 } }
+    { retryPolicy: { maxRetries: 0 }, busyIsReply: true }
   ),
   /**
    * Ask the nRF to join the LoRaWAN network now (`LorawanJoinReply`). While
