@@ -1,7 +1,7 @@
 import { Alert } from 'react-native'
 import { renderHook, act } from '@testing-library/react-native'
 
-import { useProjectDetails, ProjectFormData } from '../useProjectDetails'
+import { useProjectDetails, ProjectFormData, ARCHIVE_CONFIRM_MESSAGE } from '../useProjectDetails'
 
 const mockUpdateProject = jest.fn()
 const mockRefetch = jest.fn()
@@ -127,6 +127,11 @@ describe('useProjectDetails.handleArchive', () => {
         mockUpdateProject.mockReturnValue({ unwrap: () => Promise.resolve(mockProject) })
     })
 
+    it('points to Settings on the website to unarchive (#642)', () => {
+        expect(ARCHIVE_CONFIRM_MESSAGE).toContain('Settings on wildlifewatcher.ai')
+        expect(ARCHIVE_CONFIRM_MESSAGE).not.toContain('contact')
+    })
+
     it('waits for the confirmation and archives only after Continue', async () => {
         const { result } = await renderHook(() => useProjectDetails('project-1', true))
 
@@ -135,7 +140,7 @@ describe('useProjectDetails.handleArchive', () => {
             archived = result.current.handleArchive()
         })
 
-        expect(alert).toHaveBeenCalledWith('Archive Project', expect.any(String), expect.any(Array), expect.any(Object))
+        expect(alert).toHaveBeenCalledWith('Archive Project', ARCHIVE_CONFIRM_MESSAGE, expect.any(Array), expect.any(Object))
         expect(mockUpdateProject).not.toHaveBeenCalled()
 
         await press(alert, 'Continue')
