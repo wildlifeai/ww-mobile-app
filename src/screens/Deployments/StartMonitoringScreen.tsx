@@ -23,6 +23,7 @@ import { FinishProgressDialog } from '../Devices/components/FinishProgressDialog
 import { AdvancedSettingsSection } from './components/AdvancedSettingsSection'
 import { DeploymentMonitorView } from './components/DeploymentMonitorView'
 import { CameraDisconnectedBanner } from './components/CameraDisconnectedBanner'
+import { StartLocationPicker } from './components/StartLocationPicker'
 
 import { useStartDeployment, cameraFirmwareFrom } from './hooks/useStartDeployment'
 import { useFirmwareStatus } from '../Devices/hooks/useFirmwareStatus'
@@ -72,6 +73,7 @@ export const StartMonitoringDetailsStep = () => {
         // DFU control
         isDfuInProgress,
         connectionLost, isReconnecting, reconnectFailed, handleReconnect,
+        locationPrompt,
     } = useStartDeployment({ deviceId, bleDeviceId, projectId, navigation, initPayload })
     const connectedCamera = bleDevice?.connected ? bleDevice : undefined
 
@@ -456,6 +458,8 @@ export const StartMonitoringDetailsStep = () => {
                 successTitle="Monitoring Started"
                 hideOkButton={true}
             />
+
+            <StartLocationPicker prompt={locationPrompt} />
         </WWScreenView>
     )
 }

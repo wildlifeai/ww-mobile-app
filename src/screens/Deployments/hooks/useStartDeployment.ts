@@ -30,6 +30,8 @@ import { deploymentLorawanOn, resolveLorawanPingMinutes } from '../../../utils/p
 import { useBle } from '../../../hooks/useBle'
 import { useGPSLocation } from '../../../hooks/useGPSLocation'
 import type { GPSLocation } from '../../../redux/slices/locationSlice'
+import { lastKnownPosition, MapPoint, needsPin, StartLocation } from '../../../utils/startLocation'
+import type { StartLocationPrompt } from '../components/StartLocationPicker'
 import { useDeviceSettings, OP_PARAMETER } from '../../../hooks/useDeviceSettings'
 import { FINISH_STEP_COMPLETE, useDeploymentProgress } from '../../../hooks/useDeploymentProgress'
 import { useMonitoringActions } from '../../../hooks/useMonitoringActions'
@@ -172,6 +174,22 @@ export const useStartDeployment = ({
             noLocationOpenRef.current = false
         }
     }, [requestLocation])
+
+    // The map open on Start Monitoring, if any: drag the pin to the camera (#601)
+    const [locationPrompt, setLocationPrompt] = useState<StartLocationPrompt | null>(null)
+
+    /** Opens the map until the operator places the pin (returned) or, with no fix, starts without one (null) */
+    const askPin = useCallback((fix: StartLocation | null, start: MapPoint) =>
+        new Promise<StartLocation | null>(resolve => {
+            setLocationPrompt({
+                fix,
+                start,
+                resolve: location => {
+                    setLocationPrompt(null)
+                    resolve(location)
+                },
+            })
+        }), [])
 
     // Advanced Settings State
     const [batteryLevel, setBatteryLevel] = useState<number | null>(initPayload?.batteryLevel ?? null)
@@ -640,17 +658,34 @@ export const useStartDeployment = ({
         if (openDeployment.kind === 'unchecked') progress.addLog(openDeployment.message)
 
         // 0c. No location fix: the deployment would have no place on the map,
-        // and the camera would stamp 0,0 on a project's GPS photos. Asked after
-        // every check that can stop the start, so nobody chooses for a start
-        // that is refused anyway, and before the first camera command: the
-        // getops below starts the AI processor's 1000 ms window for the model
-        // sync, which an open alert would let run out.
-        let startLocation = gpsLocation
+        // and the camera would stamp 0,0 on a project's GPS photos. A fix
+        // worse than 30 m would place it wrong: on #588, two blocks off from
+        // an indoor fix. Asked after every check that can stop the start, so
+        // nobody chooses for a start that is refused anyway, and before the
+        // first camera command: the getops below starts the AI processor's
+        // 1000 ms window for the model sync, which an open question would let
+        // run out. With no fix the map starts at the last known position; with
+        // none, "No location" asks as before, and a fix its Try again brings
+        // is checked like any other (#601).
+        let startLocation: StartLocation | null = gpsLocation
+        let placed = false
         if (!startLocation) {
             progress.setFinishStep('Finding the location...')
-            startLocation = await locationOrStartWithout(!!project.record_gps_in_images)
-            if (!startLocation) log('[Deployment] No location fix, starting without one')
+            const lastKnown = await lastKnownPosition()
+            if (lastKnown) {
+                startLocation = await askPin(null, lastKnown)
+                placed = true
+            } else {
+                startLocation = await locationOrStartWithout(!!project.record_gps_in_images)
+            }
         }
+        if (startLocation && !placed && needsPin(startLocation)) {
+            progress.setFinishStep('Checking the location...')
+            startLocation = await askPin(startLocation, startLocation)
+            placed = true
+        }
+        if (!startLocation) log('[Deployment] No location fix, starting without one')
+        else if (placed) log(`[Deployment] Location placed on the map: ${startLocation.latitude}, ${startLocation.longitude}`)
 
         const cb = {
             addLog: progress.addLog,
@@ -720,8 +755,8 @@ export const useStartDeployment = ({
                 cameraHeight: formState.cameraHeight ? parseFloat(formState.cameraHeight) : undefined,
                 latitude: startLocation?.latitude,
                 longitude: startLocation?.longitude,
-                altitude: startLocation?.altitude,
-                accuracy: startLocation?.accuracy === null ? undefined : startLocation?.accuracy,
+                altitude: startLocation?.altitude ?? undefined,
+                accuracy: startLocation?.accuracy ?? undefined,
                 captureMethodId: project.capture_method_id,
                 aiModelId: project.model_id,
                 deviceEui: device?.deviceEui,
@@ -1027,7 +1062,7 @@ export const useStartDeployment = ({
             }
             isStartDeploymentInProgress.current = false
         }
-    }, [formState.cameraHeight, formState.notes, bleDevice, bleSession, project, user, deviceId, startConfigure, progress, monitoring, batteryLevel, device?.deviceEui, gpsLocation, locationName, sdCardStatus?.free, sdCardStatus?.total, aiProcessorFailed, initPayload?.deviceFirmwareVersion, initPayload?.himaxFirmwareVersion, initErrors.deviceHealth, deploymentPhotoPaths, sensitivityLabel, locationOrStartWithout])
+    }, [formState.cameraHeight, formState.notes, bleDevice, bleSession, project, user, deviceId, startConfigure, progress, monitoring, batteryLevel, device?.deviceEui, gpsLocation, locationName, sdCardStatus?.free, sdCardStatus?.total, aiProcessorFailed, initPayload?.deviceFirmwareVersion, initPayload?.himaxFirmwareVersion, initErrors.deviceHealth, deploymentPhotoPaths, sensitivityLabel, locationOrStartWithout, askPin])
 
     const handleFinishDismiss = useCallback(() => {
         progress.setIsFinishing(false)
@@ -1151,5 +1186,7 @@ export const useStartDeployment = ({
         isDfuInProgress,
         // The link dropped during setup, and reconnecting in place (#571)
         connectionLost, isReconnecting, reconnectFailed, handleReconnect,
+        // The map that places the deployment when the fix is not good enough (#601)
+        locationPrompt,
     }
 }
