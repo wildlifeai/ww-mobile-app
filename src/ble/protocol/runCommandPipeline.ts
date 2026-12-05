@@ -145,7 +145,7 @@ function isRetryable(error: Error): boolean {
   }
   
   // Explicit device errors that won't resolve on retry
-  if (msg.includes('AI NACK') || msg.includes('I2C ERROR') || msg.includes('I2C_ERROR')) {
+  if (msg.includes('I2C ERROR') || msg.includes('I2C_ERROR')) {
     return false;
   }
 

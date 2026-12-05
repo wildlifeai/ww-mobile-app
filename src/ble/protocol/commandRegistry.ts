@@ -618,8 +618,13 @@ const FAULT_LINE = /^fault\s+(?:none\s*$|(\S+)\s+(0x[0-9a-fA-F]+)\s+(\S+:\d+)\s+
  * ww-hardware ble_commands.c for a command the BLE processor answers, prvX()
  * in the Seeed repo's CLI-commands.c and CLI-FATFS-commands.c for an `AI `
  * one. Lines the camera sends unasked, such as the BLE processor's `Failed to
- * join.` while LoRaWAN cannot join, must never end a command. The golden test
- * holds one firmware line per pattern.
+ * join.` while LoRaWAN cannot join, must never end a command. Nor does its
+ * `AI NACK`, sent on any I2C address NACK, for instance a command that crossed
+ * the AI processor's Sleep, or that `Sleep` for `AI info`: BLE 0.30.64 then
+ * wakes the AI processor and sends the command again, and the reply follows
+ * (WILD-RKDD, 5 December 2026, #647).
+ * A camera that drops the command instead meets AI_REPLY_BACKSTOP_MS. The
+ * golden test holds one firmware line per pattern.
  */
 export const commandRegistry = {
   battery: createSingleLineCommand<number>(
@@ -632,14 +637,11 @@ export const commandRegistry = {
     'aiinfo',
     () => 'AI info',
     /^(?:Label:|Serial No:|\s*\d+ K total drive space\.)/,
-    // `AI NACK` is the BLE processor's, when the AI processor NACKs it on I2C
-    /^(?:\s*\d+ K available\.|AI NACK$|Unrecogni[sz]ed$|Sleep)/,
+    /^(?:\s*\d+ K available\.|Unrecogni[sz]ed$)/,
     (lines) => {
       const full = lines.join(' ');
       const upper = full.toUpperCase();
       if (upper.includes('UNRECOGNISED') || upper.includes('UNRECOGNIZED')) return { error: 'AI UNRECOGNISED' };
-      if (upper.includes('SLEEP')) return { error: 'AI SLEEP' };
-      if (upper.includes('NACK')) return { error: 'AI NACK' };
       const totalMatch = full.match(/(\d+)\s*[Kk]\s*total/i);
       const freeMatch = full.match(/(\d+)\s*[Kk]\s*available/i);
       return {

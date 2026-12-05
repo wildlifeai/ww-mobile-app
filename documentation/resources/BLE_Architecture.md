@@ -757,7 +757,7 @@ The **Engineer Console** (`EngineerConsoleScreen.tsx`) has two distinct surfaces
 | Problem | Likely Cause | Fix |
 |---|---|---|
 | Command timeout | `successMatcher` regex doesn't match response | Check regex in `commandRegistry.ts`. Adjust `timeoutMs`. |
-| `AI NACK` | AI processor was sleeping | Device auto-wakes. Check logs for retry attempts. |
+| `AI NACK` | The BLE processor's I2C write met an AI processor asleep or on its way to sleep | Nothing: the BLE processor wakes it and sends the command again, and the command waits for that reply. Neither `AI NACK` nor the `Sleep` it forwards in between is an answer, `AI info` included (#647). |
 | Image glitched (shifted/gray) | Firmware buffer overflow | Check for `BLE out: Failed to send` in firmware logs. Ensure `ConnectionPriority.High` succeeded. |
 | Image not saved | `expo-file-system` wrong import | Must use `'expo-file-system/legacy'` import path. |
 | Silent BLE failures | `ListenToBleEngineProvider` missing | Verify it exists in the `App.tsx` provider tree. |

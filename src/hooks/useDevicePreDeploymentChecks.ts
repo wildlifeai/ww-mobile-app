@@ -106,8 +106,6 @@ export const useDevicePreDeploymentChecks = () => {
                             // this is a card it cannot read, not a fault of its own:
                             // the words of self-test bit 11 (#630, WILD-RKDD 5 Dec 2026)
                             newErrors.deviceHealth.push(CARD_UNREADABLE_WARNING)
-                        } else if (sdStatus.error.includes('NACK')) {
-                            newErrors.deviceHealth.push('No SD Card detected or SD Card check failed')
                         } else {
                             newErrors.deviceHealth.push(`AI Processor check failed: ${sdStatus.error}`)
                         }
