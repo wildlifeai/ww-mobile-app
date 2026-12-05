@@ -1,0 +1,20 @@
+# Bench replay fixture, from scripts/bench-log-to-replay.js
+# Source: 2026-12-05_rkdd-update-software/phone.log, 11:48:15.000 to 11:48:16.300 on the phone's
+# clock (the logger's own time prefix cut first), 11:48:13.6 to 11:48:14.6 on the nRF's.
+# What: Update software on WILD-RKDD (BLE 0.30.64, AI WW500_C02 Nov 30 2026, a debug app) reads
+# the camera back after a file transfer, `AI ver` then `AI slots`. `AI slots` crossed the AI
+# processor's Sleep: the BLE processor's I2C write was NACKed, so it sent `AI NACK`, passed the
+# Sleep on, woke the AI processor and sent `slots` again (nrf.log: "'slots' crossed Sleep:
+# sending it again after the wake"). The reply came 0.59 s after `AI NACK` at the phone, 0.35 s
+# at the nRF (#647).
+#
+# Seconds from the first step; ">" the app writes, "<" the camera sends.
+   0.000 > AI ver
+   0.167 < WW500_C02 03:12:41 Nov 30 2026
+   0.198 > AI slots
+   0.549 < AI NACK
+   0.741 < Sleep
+   0.932 < Wake
+   0.942 < Error bits = 0x8000
+   0.950 < Error bits = 0x0000
+   1.141 < Active slot 0 running 'RP3 (day/colour)'. Slot A: 'RP3 (day/colour)', Slot B: 'unknown'. Auto-switch: off

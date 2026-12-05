@@ -90,7 +90,7 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
 
     // -- relayed to the Himax with the `AI ` prefix --
     // The end of the reply; WILD-JEI5, bench of 3 December 2026
-    aiinfo: { wire: 'AI info', accepts: ['30514512 K available.', 'AI NACK', 'Unrecognised', 'Sleep'] },
+    aiinfo: { wire: 'AI info', accepts: ['30514512 K available.', 'Unrecognised'] },
     aiver: { wire: 'AI ver', accepts: ['WW500_C02 05:31:26 Sep 15 2026', 'WW500_C02 11:04:05 Dec  3 2026'] },
     aireset: { wire: 'AI reset', accepts: 'Forcing reset soon.' },
     aidpd: { wire: 'AI dpd', accepts: 'Forcing DPD by clearing inactivity period', rejects: 'Unrecognised command' },
@@ -251,13 +251,14 @@ describe('commandRegistry golden wire format', () => {
     }
 
     // The camera's own lines, sent whatever the app is waiting for: the BLE
-    // processor's LoRaWAN news (lorawan_actions.c, stateMachine.c), and the AI
-    // processor's photos and readings
+    // processor's LoRaWAN news (lorawan_actions.c, stateMachine.c) and its
+    // `AI NACK` on an I2C address NACK, after which it sends the command again
+    // (aiProcessor.c, #647), and the AI processor's photos and readings
     const UNASKED = [
         'Failed to join.', 'Joined.', 'Retrying transmission now.', 'Uplink message acknowledged.',
         'Uplink message NOT acknowledged.', 'Unconfirmed uplink message sent.', 'Downlink message. RSSI=-68dBm SNR=7dB. Rx 0 bytes.',
         'Join failed after 6 retries. Ping timer will try again in 4 hours.', 'Empty packet failed after 6 retries. Sending a ping in 5s.',
-        'ftx err 4', 'AI CRC error', 'NN+', 'NN-', 'HM0360 motion in 22 blocks:', 'HM0360 AE regs:', 'AE Mean = 76',
+        'AI NACK', 'ftx err 4', 'AI CRC error', 'NN+', 'NN-', 'HM0360 motion in 22 blocks:', 'HM0360 AE regs:', 'AE Mean = 76',
         'AE light check: AGain = 0, conv=Y -> BRIGHT', 'Set OpParam 32 = 240', 'Format failed (FRESULT 1).',
     ]
 

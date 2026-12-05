@@ -1120,11 +1120,6 @@ export const useStartDeployment = ({
                         logWarn('Selftest check failed during SD card error handling:', selftestErr)
                     }
 
-                    if (err.message.includes('AI NACK')) {
-                         Alert.alert('SD Card Error', 'The SD card check failed (NACK). Please make sure a formatted SD card is inserted.', [{ text: 'OK' }])
-                         setSdCardStatus(null)
-                         return
-                    }
                     throw err; // Re-throw if it was some other error (e.g. timeout)
                 }
             }
