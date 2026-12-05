@@ -17,6 +17,7 @@ import { resetFakeDatabase, seedRows } from '../../../../../tests/setup/helpers/
  */
 
 type Fix = { latitude: number; longitude: number; altitude: number; accuracy: number; timestamp: number }
+type Point = { latitude: number; longitude: number }
 
 const mockState = {
 	devices: { 'ble-1': { id: 'ble-1', name: 'WILD-TEST', connected: true } },
@@ -34,6 +35,8 @@ const mockGetLocation = jest.fn()
 let mockLocation: Fix | null = null
 const mockMonitoring = { isMonitoring: false, setIsMonitoring: jest.fn() }
 const mockConfigure = jest.fn()
+// The phone's last known position, which starts the map when there is no fix: none unless a test says so
+let mockLastKnown: Point | null = null
 
 jest.mock('../../../../redux', () => ({ useAppSelector: (select: (state: any) => any) => select(mockState) }))
 jest.mock('../../../../redux/slices/authSlice', () => ({
@@ -94,6 +97,10 @@ jest.mock('../../../../hooks/useDeviceSettings', () => ({
 jest.mock('../../../../hooks/useMonitoringActions', () => ({ useMonitoringActions: () => mockMonitoring }))
 jest.mock('../../../../utils/helpers', () => ({ sleep: jest.fn(async () => {}) }))
 jest.mock('../../../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(), logError: jest.fn() }))
+jest.mock('../../../../utils/startLocation', () => ({
+	...jest.requireActual('../../../../utils/startLocation'),
+	lastKnownPosition: jest.fn(async () => mockLastKnown),
+}))
 
 const checkServer = DeploymentService.checkServerForOpenDeployment as jest.Mock
 const createDeployment = DeploymentService.createDeployment as jest.Mock
@@ -145,6 +152,7 @@ beforeEach(() => {
 	checkServer.mockResolvedValue({ kind: 'none' })
 	createDeployment.mockResolvedValue({ id: 'dep-new-0001', deploymentStart: new Date() })
 	mockLocation = null
+	mockLastKnown = null
 	// The request as the screen opens finds nothing, unless a test says otherwise
 	mockGetLocation.mockReset()
 	mockGetLocation.mockResolvedValue(null)
@@ -284,5 +292,108 @@ describe('Start Monitoring with no location fix', () => {
 		expect(alertMock()).toHaveBeenCalledWith('Already Deployed', message)
 		expect(noLocationAlerts()).toHaveLength(0)
 		expect(createDeployment).not.toHaveBeenCalled()
+	})
+})
+
+/**
+ * A fix worse than 30 m, or none with a last known position, opens a map to
+ * drag the pin to the camera, at the same point "No location" asks: after the
+ * checks, before the first camera command (#601). On #588 a start indoors
+ * saved a point two blocks off.
+ */
+describe('Start Monitoring with a fix not good enough to place the camera (#601)', () => {
+	const POOR: Fix = { ...FIX, accuracy: 120 }
+	const PIN: Point = { latitude: -44.6401, longitude: 167.9183 }
+
+	/**
+	 * Presses Start, and waits until the map is open. The start itself comes
+	 * back wrapped: an async function returning it would wait for it, and the
+	 * start waits on the map.
+	 */
+	const startToMap = async (result: { current: ReturnType<typeof useStartDeployment> }) => {
+		let started!: Promise<void>
+		await act(async () => {
+			started = result.current.handleStartDeployment()
+			await flush()
+		})
+		return { started }
+	}
+
+	it('opens the map with a 120 m fix, after the checks and before any camera command', async () => {
+		mockLocation = POOR
+		const { result } = await mount()
+
+		const { started } = await startToMap(result)
+
+		expect(result.current.locationPrompt).toEqual(expect.objectContaining({ fix: POOR, start: POOR }))
+		expect(checkServer).toHaveBeenCalled()
+		expect(mockExecute).not.toHaveBeenCalled()
+		expect(createDeployment).not.toHaveBeenCalled()
+
+		await act(async () => {
+			result.current.locationPrompt!.resolve(POOR)
+			await started
+		})
+		expect(result.current.locationPrompt).toBeNull()
+		expect(createDeployment).toHaveBeenCalledWith(expect.objectContaining({ ...WITH_FIX, accuracy: 120 }))
+	})
+
+	it('a moved pin starts there, with no altitude or accuracy, on the record and on the camera', async () => {
+		mockLocation = POOR
+		mockProject.record_gps_in_images = true
+		const { result } = await mount()
+
+		const { started } = await startToMap(result)
+		const placed = { ...PIN, altitude: null, accuracy: null, timestamp: 1 }
+		await act(async () => {
+			result.current.locationPrompt!.resolve(placed)
+			await started
+		})
+
+		expect(createDeployment).toHaveBeenCalledWith(expect.objectContaining({ ...PIN, altitude: undefined, accuracy: undefined }))
+		expect(configured().gpsLocation).toBe(placed)
+		expect(noLocationAlerts()).toHaveLength(0)
+	})
+
+	it('does not open the map with a fix within 30 m', async () => {
+		mockLocation = { ...FIX, accuracy: 30 }
+		const { result } = await mount()
+
+		await start(result)
+
+		expect(result.current.locationPrompt).toBeNull()
+		expect(createDeployment).toHaveBeenCalledWith(expect.objectContaining({ ...WITH_FIX, accuracy: 30 }))
+	})
+
+	it('with no fix, starts the map at the last known position, and Start without location still starts', async () => {
+		mockLastKnown = PIN
+		const { result } = await mount()
+
+		const { started } = await startToMap(result)
+
+		expect(result.current.locationPrompt).toEqual(expect.objectContaining({ fix: null, start: PIN }))
+		expect(noLocationAlerts()).toHaveLength(0)
+		await act(async () => {
+			result.current.locationPrompt!.resolve(null)
+			await started
+		})
+		expect(createDeployment).toHaveBeenCalledWith(expect.objectContaining(NO_COORDINATES))
+		expect(configured().gpsLocation).toBeNull()
+	})
+
+	it('a 120 m fix that Try again brings opens the map too', async () => {
+		mockGetLocation.mockResolvedValueOnce(null).mockResolvedValueOnce(POOR)
+		answers = ['Try again']
+		const { result } = await mount()
+
+		const { started } = await startToMap(result)
+
+		expect(noLocationAlerts()).toHaveLength(1)
+		expect(result.current.locationPrompt).toEqual(expect.objectContaining({ fix: POOR }))
+		await act(async () => {
+			result.current.locationPrompt!.resolve(POOR)
+			await started
+		})
+		expect(createDeployment).toHaveBeenCalledWith(expect.objectContaining({ ...WITH_FIX, accuracy: 120 }))
 	})
 })

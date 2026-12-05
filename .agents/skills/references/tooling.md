@@ -132,7 +132,10 @@ shell boundary, and none of them reproduced in a Linux container.
   an act without awaiting the press, `await act(async () => { fireEvent.press(button) })`, as
   the loading tests in `Login.integration.test.tsx` and `Register.integration.test.tsx` do. A
   bare un-awaited press followed by another act overlaps the two acts: React logs "overlapping
-  act() calls" and the next test in the file can fail (30 November 2026).
+  act() calls" and the next test in the file can fail (30 November 2026). A helper that does
+  this and hands back the pending promise must wrap it, `return { started }`: an async function
+  returning a promise waits for it, so the helper hangs too (`startToMap` in
+  `useStartDeployment.noLocation.test.ts`, #601).
 - **"Accessing the Jest environment after it has been torn down" after a button press.** The
   root `afterEach` in `tests/setup/sanitySetup.ts` switches to real timers before RNTL's
   cleanup unmounts, so the store notification RTK auto-batches for the unmounted mutation goes
