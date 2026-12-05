@@ -153,7 +153,28 @@ const ResultsView = ({ check, connected }: { check: Check; connected: boolean })
                     {VERDICT_TEXT[check.verdict]}
                 </Text>
             )}
-            <Button mode="contained" onPress={check.start} disabled={!connected} testID="device-check-start">
+            {/* A hung AI processor answers nothing until the camera restarts (#654) */}
+            {connected && check.offerRestart && (
+                <Button
+                    mode="contained" onPress={check.restartCamera} loading={check.restarting} disabled={check.restarting}
+                    testID="device-check-restart"
+                >
+                    Restart camera
+                </Button>
+            )}
+            {/* After the restart, or any dropped link: it advertises again only after its middle button */}
+            {!connected && (
+                <View style={styles.gap}>
+                    <Text variant="bodyMedium">Press the camera's middle button, then tap Connect.</Text>
+                    <Button
+                        mode="contained" onPress={check.connect} loading={check.connecting} disabled={check.connecting}
+                        testID="device-check-connect"
+                    >
+                        Connect
+                    </Button>
+                </View>
+            )}
+            <Button mode={connected && !check.offerRestart ? 'contained' : 'outlined'} onPress={check.start} disabled={!connected} testID="device-check-start">
                 Run again
             </Button>
 

@@ -73,7 +73,8 @@ day are in [traps.md](traps.md).
   (`endDeploymentSession` gives up on the camera) and the model load in Start Monitoring stop on it. A hung AI processor is awake, so a
   wake does nothing: the BLE processor's `reset`, then a disconnect, pulses /RST and cold-boots
   it, and the camera advertises again only after its middle button (firmware session,
-  3 December 2026).
+  3 December 2026). Device Check's **Restart camera** does that, then connects with the
+  console's own `connectDevice` (#654).
 - **Reply patterns start with `^` and match the firmware's own line (#615).** The camera sends
   lines nobody asked for at any time, `Failed to join.` every 11 to 27 s from a camera that
   cannot join, and `setop` used to fail on `/Failed/` anywhere in a line. The lines each pattern
@@ -254,7 +255,10 @@ day are in [traps.md](traps.md).
   `setgps` and `md` give the second one too, and their `^Error:` patterns catch it. Both are
   `SLEEP_REFUSAL`. A new command that captures, or that changes a saved setting, adds both to
   its `failureRegex` (`^Error:` does), and a flow that follows the text stream instead, as the
-  motion test does, ends on the failure line itself.
+  motion test does, ends on the failure line itself. A flow that restarts the AI processor
+  (`AI reset`, a camera switch) and captures next sends `AI dpd` after the boot's `Wake` and
+  waits for its `Sleep`, as the Device Check does (#653): the refusal's resend waits for the
+  camera's own sleep, 8 to 10 s on the bench (WILD-RKDD, 5 December 2026).
 - **A request refused on the way to sleep is sent again after each Sleep, three times at most,
   and nowhere but in `deviceSleep.ts` (Victor, 4 December 2026).** The AI processor refuses
   some requests between starting to prepare for sleep and sending `Sleep`, queues none of
