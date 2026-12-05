@@ -67,7 +67,9 @@ day are in [traps.md](traps.md).
   only once the card is formatted, which can pass 10 s on a healthy camera. With no AI command
   waiting the line is nobody's reply, as after the BLE processor's own `AI sdused`, and a late
   reply can follow it; the next self-test reading carries bit 1 to the health banner. Device
-  Check (which then skips its remaining steps), Firmware Status, Stop Monitoring
+  Check (it fails the step it comes in, or the first step when it comes while the holds are
+  taken, and skips the rest, see
+  [Device-Check.md](../../../documentation/resources/Device-Check.md)), Firmware Status, Stop Monitoring
   (`endDeploymentSession` gives up on the camera) and the model load in Start Monitoring stop on it. A hung AI processor is awake, so a
   wake does nothing: the BLE processor's `reset`, then a disconnect, pulses /RST and cold-boots
   it, and the camera advertises again only after its middle button (firmware session,

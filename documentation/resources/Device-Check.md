@@ -47,7 +47,11 @@ Code: [`ble/workflows/deviceCheck.ts`](../../src/ble/workflows/deviceCheck.ts) r
 Each step reports and the check carries on, so one run lists every fault on the unit. The
 exceptions: a camera fault in the first step skips every step that takes a photo, since each
 would only time out; each flash step is skipped when its camera's plain photo is missing; and
-the last step is skipped when either plain photo is missing.
+the last step is skipped when either plain photo is missing. "AI processor not responding"
+fails the step it comes in and skips every later one with the restart advice, since the AI
+processor is hung until the camera restarts (#615). When it comes before the first step, while
+the check reads the settings and takes its holds on op8 and op34, the first step fails on it
+without sending anything (#648).
 
 ### Why the first step restarts the camera
 

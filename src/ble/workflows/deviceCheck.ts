@@ -288,8 +288,8 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
     let cameraFault = false
     /**
      * Set by the first "AI processor not responding" (#615). The AI processor
-     * is hung until the camera restarts, so every later step would only wait
-     * 10 s for the same line.
+     * is hung until the camera restarts, so every later step would only meet
+     * the same line again.
      */
     let aiNotAnswering = false
 
@@ -311,7 +311,8 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
             set(id, await body())
         } catch (e) {
             logWarn(`[DeviceCheck] ${id} failed:`, e)
-            // The motion step words its own failure with the same text
+            // The motion step words its own failure with the same text, and so
+            // does the first step when taking the holds met the line
             if (isAiNotResponding(e) || messageOf(e) === AI_NOT_ANSWERING_MSG) aiNotAnswering = true
             set(id, { status: 'fail', summary: messageOf(e) })
         } finally {
@@ -463,6 +464,10 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
     let firstSleepMs = CHECK_KEEP_AWAKE_MS
     // Why the settings could not all be reset, shown on the firmware step.
     let resetProblem: string | null = null
+    // Taking the holds ended on "AI processor not responding": the AI
+    // processor is hung until the camera restarts, so the first step fails on
+    // that instead of sending `AI slots` into it for the same line (#648).
+    let holdsNotAnswering = false
     try {
         const ops = await session.getOps()
         firstSleepMs = Math.max(CHECK_KEEP_AWAKE_MS, parseInt(ops[OP_PARAMETER.INTERVAL_BEFORE_DPD] ?? '', 10) || 0)
@@ -483,10 +488,12 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
         holding = true
     } catch (e) {
         logWarn('[DeviceCheck] could not take the holds:', e)
+        holdsNotAnswering = isAiNotResponding(e)
     }
 
     try {
         await step('cameras', async () => {
+            if (holdsNotAnswering) throw new StepFailure(AI_NOT_ANSWERING_MSG)
             const slots = await session.execute(() => commandRegistry.slots())
             startCamera = parseVariant(slots.running)
             currentCamera = startCamera
