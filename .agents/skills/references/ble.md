@@ -83,7 +83,10 @@ day are in [traps.md](traps.md).
   came before the last was read. Nothing was changed. The registry's factories end the command on
   it with `CAMERA_BUSY_MSG` (`isCameraBusy`) and `runCommandPipeline` never sends it again, as
   agreed on issue 98: no timed resend. `ping` keeps its own `Busy`, the LoRaWAN radio in use
-  (`busyIsReply`). Any other command for which `Busy` is a real reply needs the same.
+  (`busyIsReply`). Any other command for which `Busy` is a real reply needs the same. A flow that
+  catches an AI command's failure and carries on must let `Busy` through, as it does `AI processor
+  not responding`: Firmware Status swallowed it and read "Version unknown" with an Update button
+  (bench, 5 December 2026).
 - **Reply patterns start with `^` and match the firmware's own line (#615).** The camera sends
   lines nobody asked for at any time, `Failed to join.` every 11 to 27 s from a camera that
   cannot join, and `setop` used to fail on `/Failed/` anywhere in a line. The lines each pattern

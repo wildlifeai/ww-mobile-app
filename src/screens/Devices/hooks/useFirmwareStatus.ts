@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 
 import { createBleSession } from '../../../ble/session/createBleSession'
-import { AI_NOT_ANSWERING_MSG, commandRegistry, isAiNotResponding } from '../../../ble/protocol/commandRegistry'
+import { AI_NOT_ANSWERING_MSG, commandRegistry, isAiNotResponding, isCameraBusy } from '../../../ble/protocol/commandRegistry'
 import ReferenceDataService from '../../../services/ReferenceDataService'
 import Firmware from '../../../database/models/Firmware'
 import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
@@ -153,8 +153,10 @@ export function useFirmwareStatus({ device, initialBleVersion, initialHimaxVersi
                 currentHimaxVersion = himaxVersionOf(rawHimaxVer)
             } catch (e) {
                 // Not heard, and no `AI slots` either: the catch below judges
-                // the camera as it does at the deadline
-                if (isAiNotResponding(e)) throw e
+                // the camera as it does at the deadline. `Busy` ends the check
+                // too, with its own words: the camera is fine, it was answering
+                // something else (ww-hardware PR 100)
+                if (isAiNotResponding(e) || isCameraBusy(e)) throw e
                 logWarn('[FirmwareStatus] Failed to read Himax version:', e)
             }
 
@@ -206,6 +208,8 @@ export function useFirmwareStatus({ device, initialBleVersion, initialHimaxVersi
             const msg = notAnswering ? AI_NOT_ANSWERING_MSG : error instanceof Error ? error.message : String(error)
             if (notAnswering) {
                 logWarn('[FirmwareStatus] The AI processor is not answering:', error)
+            } else if (isCameraBusy(error)) {
+                logWarn('[FirmwareStatus] The camera was busy:', error)
             } else {
                 logError('[FirmwareStatus] Check failed:', error)
             }
