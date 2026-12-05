@@ -126,7 +126,9 @@ describe('an AI command ends on "AI processor not responding" (#613, #615)', () 
     expect(commandRegistry.aiver().timeoutMs).toBe(AI_REPLY_BACKSTOP_MS);
     expect(commandRegistry.captureBurst(10, 500).timeoutMs).toBeGreaterThanOrEqual(AI_REPLY_BACKSTOP_MS);
     expect(commandRegistry.version().timeoutMs).toBeUndefined();
-    expect(commandRegistry.format().timeoutMs).toBe(25000);
+    // The confirming `format` keeps its own safety net: the line never ends it (#630)
+    expect(commandRegistry.format().timeoutMs).toBe(60000);
+    expect(commandRegistry.formatArm().timeoutMs).toBe(AI_REPLY_BACKSTOP_MS);
   });
 
   it('still ends a multi-line AI command on its timeout once it has lines', async () => {

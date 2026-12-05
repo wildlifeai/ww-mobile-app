@@ -22,8 +22,9 @@ import {
 } from '../../../ble/workflows/lorawanPing'
 import { sleep } from '../../../utils/helpers'
 import { selfTestCache } from '../../../ble/protocol/selfTestCache'
-import { parseSelfTestBits, SelfTestBit, SD_CARD_POWER_CYCLE_HINT, HM0360_POWER_CYCLE_HINT, NIGHT_SENSOR_WARNING } from '../../../utils/deviceSelfTest'
+import { parseSelfTestBits, SelfTestBit, SD_CARD_POWER_CYCLE_HINT, SD_CARD_UNREADABLE, HM0360_POWER_CYCLE_HINT, NIGHT_SENSOR_WARNING, CRITICAL_AI_MASK, reportsNoSdCard } from '../../../utils/deviceSelfTest'
 import { useSelfTestAck } from '../../../hooks/useSelfTestAck'
+import { useSdCardFormat } from './useSdCardFormat'
 import { useBleActions } from '../../../providers/BleEngineProvider'
 import { deploymentPingMinutes, useDeploymentConfiguration } from '../../../hooks/useDeploymentConfiguration'
 import { deploymentLorawanOn, resolveLorawanPingMinutes } from '../../../utils/projectLorawanPing'
@@ -231,7 +232,20 @@ export const useStartDeployment = ({
     const [initProgress, _setInitProgress] = useState(1.0)
     const [initStep, _setInitStep] = useState('Complete')
     const [initErrors, setInitErrors] = useState<{ selftest?: string; setUtc?: string; deviceHealth?: string[] }>(initPayload?.initErrors || {})
-    const aiProcessorFailed = initPayload?.aiProcessorFailed ?? false
+    // A final self-test with bit 11: the camera cannot read its card, and the
+    // blocker offers to format it (#630). Once a format leaves a card the
+    // camera reads, the next wake's reading decides the block instead.
+    const [bitsAfterFormat, setBitsAfterFormat] = useState<number | null>(null)
+    const canFormatSdCard = bitsAfterFormat === null && reportsNoSdCard(initPayload?.selfTestBits)
+    const aiProcessorFailed = bitsAfterFormat === null
+        ? initPayload?.aiProcessorFailed ?? false
+        // eslint-disable-next-line no-bitwise
+        : (bitsAfterFormat & CRITICAL_AI_MASK) !== 0
+    const onSdCardReadable = useCallback((bits: number) => {
+        setBitsAfterFormat(bits)
+        setInitErrors(prev => ({ ...prev, deviceHealth: (prev.deviceHealth || []).filter(w => !/no sd card/i.test(w)) }))
+    }, [])
+    const sdCardFormat = useSdCardFormat(bleSession, bleDevice?.id, onSdCardReadable)
 
     // Shared progress dialog state
     const progress = useDeploymentProgress()
@@ -590,9 +604,9 @@ export const useStartDeployment = ({
             // A night sensor that did not start usually needs a power cycle, not a cable (#477)
             const hasNightSensorError = health.includes(NIGHT_SENSOR_WARNING)
             Alert.alert(
-                hasSdCardError ? 'No SD Card' : hasCameraError ? 'Critical AI Processor Error' : 'AI Processor Not Responding',
+                hasSdCardError ? 'SD Card Missing or Unreadable' : hasCameraError ? 'Critical AI Processor Error' : 'AI Processor Not Responding',
                 hasSdCardError
-                    ? `The device reports no SD card. Every image and setting a deployment writes goes to the card, so monitoring cannot start without one. ${SD_CARD_POWER_CYCLE_HINT}`
+                    ? `${SD_CARD_UNREADABLE} Every image and setting a deployment writes goes to the card, so monitoring cannot start without one. ${SD_CARD_POWER_CYCLE_HINT}`
                     : hasCameraError
                         ? `The AI processor has reported a critical camera or hardware error. Starting monitoring is blocked. ${hasNightSensorError ? HM0360_POWER_CYCLE_HINT : 'Please check the camera module connections or hardware configuration.'}`
                         : 'The AI processor did not wake up during pre-deployment checks. The device cannot start monitoring. Please try reconnecting or check the hardware.',
@@ -1098,7 +1112,7 @@ export const useStartDeployment = ({
                         }
                         // eslint-disable-next-line no-bitwise
                         if (bits !== null && (bits & (1 << SelfTestBit.AI_NO_SD_CARD))) {
-                            Alert.alert('No SD Card Detected', `The device reports no SD card. ${SD_CARD_POWER_CYCLE_HINT}`, [{ text: 'OK' }])
+                            Alert.alert('SD Card Missing or Unreadable', `${SD_CARD_UNREADABLE} ${SD_CARD_POWER_CYCLE_HINT}`, [{ text: 'OK' }])
                             setSdCardStatus(null)
                             return
                         }
@@ -1131,6 +1145,8 @@ export const useStartDeployment = ({
     return {
         formState, submitting, project, availableProjects, startRefusalReason, sensitivityLabel,
         device, bleDevice, isInitializing, initProgress, initStep, initErrors, aiProcessorFailed,
+        // Format SD card, beside the blocker's power-cycle advice (#630)
+        canFormatSdCard, isFormattingSdCard: sdCardFormat.isFormatting, handleFormatSdCard: sdCardFormat.offerFormat,
         finishProgress: progress.finishProgress, finishStep: progress.finishStep,
         finishLogs: progress.finishLogs, isFinishing: progress.isFinishing,
         isStartSuccess: progress.isSuccess,

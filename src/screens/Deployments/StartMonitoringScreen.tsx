@@ -30,7 +30,7 @@ import { useSoftwareState } from './hooks/useSoftwareState'
 import { useModelOnPhone } from '../../hooks/useOfflineFiles'
 import { ExtendedPeripheral } from '../../redux/slices/devicesSlice'
 import { resolveProjectFlash, shortFlashLabel } from '../../utils/projectFlash'
-import { SD_CARD_POWER_CYCLE_HINT, HM0360_POWER_CYCLE_HINT, NIGHT_SENSOR_WARNING } from '../../utils/deviceSelfTest'
+import { SD_CARD_POWER_CYCLE_HINT, SD_CARD_UNREADABLE, HM0360_POWER_CYCLE_HINT, NIGHT_SENSOR_WARNING } from '../../utils/deviceSelfTest'
 import { shortBurstLabel } from '../../utils/projectBurst'
 import { motionSensitivityLabel } from '../../utils/motionSensitivityLabel'
 
@@ -54,6 +54,7 @@ export const StartMonitoringDetailsStep = () => {
     const {
         formState, submitting, project, availableProjects, startRefusalReason, sensitivityLabel,
         device, bleDevice, isInitializing, initProgress, initStep, initErrors, aiProcessorFailed,
+        canFormatSdCard, isFormattingSdCard, handleFormatSdCard,
         finishProgress, finishStep, finishLogs, isFinishing, isStartSuccess,
         handleImageCaptured,
         deploymentPhotoPaths, handleAddDeploymentPhoto, handleRemoveDeploymentPhoto,
@@ -239,21 +240,36 @@ export const StartMonitoringDetailsStep = () => {
                         <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
                             <WWIcon source="alert-octagon" size={24} color="#C62828" />
                             <Text variant="titleSmall" style={{ color: '#C62828', marginLeft: 8, flex: 1, fontWeight: 'bold' }}>
-                                {hasSdCardError ? 'No SD Card' : hasCameraError ? 'Critical AI Processor Error' : 'AI Processor Not Responding'}
+                                {hasSdCardError ? 'SD Card Missing or Unreadable' : hasCameraError ? 'Critical AI Processor Error' : 'AI Processor Not Responding'}
                             </Text>
                         </View>
                         <Text variant="bodySmall" style={{ color: '#C62828', marginBottom: 8 }}>
                             {hasSdCardError
-                                ? `The device reports no SD card. Every image and setting a deployment writes goes to the card, so monitoring cannot start without one. ${SD_CARD_POWER_CYCLE_HINT}`
+                                ? `${SD_CARD_UNREADABLE} Every image and setting a deployment writes goes to the card, so monitoring cannot start without one. ${SD_CARD_POWER_CYCLE_HINT}`
                                 : hasCameraError
                                     ? `The AI processor has reported a critical camera or hardware error. Starting monitoring is blocked. ${hasNightSensorError ? HM0360_POWER_CYCLE_HINT : 'Please check the camera module connections or hardware configuration.'}`
                                     : 'The AI processor (camera module) did not wake up after multiple attempts. The device cannot start monitoring without it. Please go back and try reconnecting to the device.'}
                         </Text>
+                        {/* A card the camera cannot mount may only need a format (#630) */}
+                        {hasSdCardError && canFormatSdCard && (
+                            <Button
+                                mode="outlined"
+                                textColor="#C62828"
+                                icon="sd"
+                                style={styles.formatSdCardButton}
+                                loading={isFormattingSdCard}
+                                disabled={isFormattingSdCard || !connectedCamera}
+                                onPress={handleFormatSdCard}
+                            >
+                                {isFormattingSdCard ? 'Formatting SD card...' : 'Format SD card'}
+                            </Button>
+                        )}
                         <Button
                             mode="contained"
                             buttonColor="#C62828"
                             textColor="#FFFFFF"
                             icon="arrow-left"
+                            disabled={isFormattingSdCard}
                             onPress={() => navigation.goBack()}
                         >
                             <Text style={{ color: '#FFFFFF' }}>Back to Scanner</Text>
@@ -463,6 +479,10 @@ export const StartMonitoringDetailsStep = () => {
 const styles = StyleSheet.create({
     screenView: {
         paddingTop: 0
+    },
+    formatSdCardButton: {
+        borderColor: '#C62828',
+        marginBottom: 8,
     },
     container: {
         flex: 1,

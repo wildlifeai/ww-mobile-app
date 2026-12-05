@@ -205,8 +205,15 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
     dir: { wire: 'AI dir', accepts: '2 dirs, 5 files.' },
     crc: { args: ['1V1.TFL'], wire: 'AI crc 1V1.TFL', accepts: 'CRC 0x35D1 (251568 bytes)', rejects: "Error: cannot open '1V1.TFL' (4)" },
     inithm0360: { wire: 'AI inithm0360', accepts: 'OK', rejects: 'Error.' },
-    // The first `format` and the confirming one (prvFormatCommand)
-    format: { wire: 'AI format', accepts: ['WARNING: all data on the SD card will be erased.', 'Formatted OK. Reboot to remount.'] },
+    // prvFormatCommand and prvSdUsed in the Seeed repo's CLI-commands.c; the
+    // replies from WILD-JEI5 on 4 December 2026 except `Format failed`, from the source (#630)
+    formatArm: { wire: 'AI format', accepts: "Run 'format' again to confirm. This will take several seconds." },
+    format: {
+        wire: 'AI format',
+        accepts: 'Formatted OK. Reboot to remount.',
+        rejects: ['Format failed (FRESULT 1).', "Run 'format' again to confirm. This will take several seconds.", 'Sleep'],
+    },
+    sdused: { wire: 'AI sdused', accepts: ['sdused 1', 'sdused 255'] },
 }
 
 describe('commandRegistry golden wire format', () => {

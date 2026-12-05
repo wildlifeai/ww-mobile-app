@@ -12,6 +12,8 @@ import {
     isProvisional,
     SD_CARD_NOT_CHECKED_WARNING,
     SD_CARD_POWER_CYCLE_HINT,
+    SD_CARD_UNREADABLE,
+    reportsNoSdCard,
     HM0360_POWER_CYCLE_HINT,
     NIGHT_SENSOR_WARNING,
     SelfTestBit,
@@ -66,7 +68,7 @@ describe('deviceSelfTest', () => {
         expect(selfTestWarnings((1 << SelfTestBit.AI_NO_SD_CARD) | (1 << SelfTestBit.LORAWAN_ERROR)))
             .toEqual([
                 'LoRaWAN Error (Bit 2)',
-                'Device has no SD card detected (Bit 11). Power cycle the camera after inserting or reseating a card',
+                'No SD card the camera can read (Bit 11): missing, unformatted or damaged. Power cycle the camera after inserting or reseating a card',
             ])
     })
 
@@ -83,6 +85,23 @@ describe('deviceSelfTest', () => {
         expect(warning).toMatch(/power cycle/i)
         // Start Monitoring picks its "No SD Card" blocker by these words.
         expect(warning).toMatch(/no sd card/i)
+    })
+
+    // Bit 11 is any card the AI processor cannot mount: none, one that does not
+    // start, or one with no FAT32 filesystem, which a format fixes (#630).
+    it('says a bit 11 card may be missing, unformatted or damaged, and offers the format only on a final reading (#630)', () => {
+        const [issue] = decodeSelfTest(1 << SelfTestBit.AI_NO_SD_CARD)
+        expect(issue.hint).toContain(SD_CARD_UNREADABLE)
+        expect(SD_CARD_UNREADABLE).toMatch(/missing, unformatted or damaged/)
+        expect(selfTestWarnings(1 << SelfTestBit.AI_NO_SD_CARD)[0]).toMatch(/missing, unformatted or damaged/)
+
+        expect(reportsNoSdCard(0x0800)).toBe(true)
+        expect(reportsNoSdCard(0x0a00)).toBe(true)
+        expect(reportsNoSdCard(0x0000)).toBe(false)
+        // Bit 15: sent before the card was mounted, so its bit 11 means nothing yet
+        expect(reportsNoSdCard(0x8800)).toBe(false)
+        expect(reportsNoSdCard(null)).toBe(false)
+        expect(reportsNoSdCard(undefined)).toBe(false)
     })
 
     // An HM0360 that did not start at power-on is cleared by a power cycle,

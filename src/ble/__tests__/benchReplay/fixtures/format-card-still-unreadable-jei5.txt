@@ -1,0 +1,26 @@
+# Bench replay fixture, from scripts/bench-log-to-replay.js
+# Source: 2026-12-04_pr312-bench/nrf.log, 14:58:57.000 to 14:59:15.000, and its 14:58:57 wake again
+# What: the format of format-unformatted-card-jei5.txt, followed by a wake on which the camera
+# still cannot mount the card, as a faulty card would. Composed: the bench's format succeeded.
+# The wake's lines are the ones before that format (Wake, 0x8000, then 0x0800 once the mount
+# failed), and `sdused 255` is the AI processor's reply in that wake to the BLE processor's own
+# `sdused` (14:58:57.792), which the BLE processor kept. WILD-JEI5, BLE 0.30.64, AI Seeed PR
+# 312 (9a217a24).
+#
+# Seconds from the first step; ">" the app writes, "<" the camera sends.
+   0.000 > AI format
+   0.451 < Wake
+   0.451 < Error bits = 0x8000
+   0.451 < Error bits = 0x0800
+   0.451 < WARNING: all data on the SD card will be erased.
+   0.451 < Run 'format' again to confirm. This will take several seconds.
+   1.318 > AI format
+  11.334 < AI processor not responding
+  13.801 < Formatted OK. Reboot to remount.
+  15.915 < Sleep
+# The 14:58:57 wake, which found no card it could mount
+  16.415 > AI sdused
+  16.866 < Wake
+  16.866 < Error bits = 0x8000
+  16.866 < Error bits = 0x0800
+  16.981 < sdused 255
