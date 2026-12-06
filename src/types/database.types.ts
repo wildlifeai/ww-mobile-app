@@ -954,144 +954,6 @@ export type Database = {
           },
         ]
       }
-      conservation_alerts: {
-        Row: {
-          acknowledged_at: string | null
-          acknowledged_by: string | null
-          alert_type: string
-          created_at: string | null
-          deployment_id: string | null
-          details: Json | null
-          first_seen: string | null
-          id: string
-          project_id: string
-          severity: string
-          taxon_id: string | null
-          updated_at: string | null
-        }
-        ComputedFields: never
-        Insert: {
-          acknowledged_at?: string | null
-          acknowledged_by?: string | null
-          alert_type: string
-          created_at?: string | null
-          deployment_id?: string | null
-          details?: Json | null
-          first_seen?: string | null
-          id?: string
-          project_id: string
-          severity?: string
-          taxon_id?: string | null
-          updated_at?: string | null
-        }
-        Update: {
-          acknowledged_at?: string | null
-          acknowledged_by?: string | null
-          alert_type?: string
-          created_at?: string | null
-          deployment_id?: string | null
-          details?: Json | null
-          first_seen?: string | null
-          id?: string
-          project_id?: string
-          severity?: string
-          taxon_id?: string | null
-          updated_at?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "conservation_alerts_acknowledged_by_fkey"
-            columns: ["acknowledged_by"]
-            isOneToOne: false
-            referencedRelation: "organisation_members_detailed"
-            referencedColumns: ["user_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_acknowledged_by_fkey"
-            columns: ["acknowledged_by"]
-            isOneToOne: false
-            referencedRelation: "project_members_detailed"
-            referencedColumns: ["user_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_acknowledged_by_fkey"
-            columns: ["acknowledged_by"]
-            isOneToOne: false
-            referencedRelation: "user_access_summary"
-            referencedColumns: ["user_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_acknowledged_by_fkey"
-            columns: ["acknowledged_by"]
-            isOneToOne: false
-            referencedRelation: "user_roles_detailed"
-            referencedColumns: ["user_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_acknowledged_by_fkey"
-            columns: ["acknowledged_by"]
-            isOneToOne: false
-            referencedRelation: "users"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_deployment_id_fkey"
-            columns: ["deployment_id"]
-            isOneToOne: false
-            referencedRelation: "deployment_overview"
-            referencedColumns: ["deployment_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_deployment_id_fkey"
-            columns: ["deployment_id"]
-            isOneToOne: false
-            referencedRelation: "deployments"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_project_id_fkey"
-            columns: ["project_id"]
-            isOneToOne: false
-            referencedRelation: "deployment_overview"
-            referencedColumns: ["project_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_project_id_fkey"
-            columns: ["project_id"]
-            isOneToOne: false
-            referencedRelation: "project_members_detailed"
-            referencedColumns: ["project_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_project_id_fkey"
-            columns: ["project_id"]
-            isOneToOne: false
-            referencedRelation: "project_summary"
-            referencedColumns: ["project_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_project_id_fkey"
-            columns: ["project_id"]
-            isOneToOne: false
-            referencedRelation: "projects"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_project_id_fkey"
-            columns: ["project_id"]
-            isOneToOne: false
-            referencedRelation: "projects_with_stats"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_taxon_id_fkey"
-            columns: ["taxon_id"]
-            isOneToOne: false
-            referencedRelation: "taxa"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
       cost_months: {
         Row: {
           amount_nzd: number
@@ -1116,55 +978,6 @@ export type Database = {
           updated_by?: string | null
         }
         Relationships: []
-      }
-      deployment_effort: {
-        Row: {
-          battery_failures: number
-          camera_uptime_hours: number
-          computed_at: string | null
-          deployment_id: string
-          false_trigger_rate: number
-          total_events: number
-          total_media: number
-          trap_nights: number
-        }
-        ComputedFields: never
-        Insert: {
-          battery_failures?: number
-          camera_uptime_hours?: number
-          computed_at?: string | null
-          deployment_id: string
-          false_trigger_rate?: number
-          total_events?: number
-          total_media?: number
-          trap_nights?: number
-        }
-        Update: {
-          battery_failures?: number
-          camera_uptime_hours?: number
-          computed_at?: string | null
-          deployment_id?: string
-          false_trigger_rate?: number
-          total_events?: number
-          total_media?: number
-          trap_nights?: number
-        }
-        Relationships: [
-          {
-            foreignKeyName: "deployment_effort_deployment_id_fkey"
-            columns: ["deployment_id"]
-            isOneToOne: true
-            referencedRelation: "deployment_overview"
-            referencedColumns: ["deployment_id"]
-          },
-          {
-            foreignKeyName: "deployment_effort_deployment_id_fkey"
-            columns: ["deployment_id"]
-            isOneToOne: true
-            referencedRelation: "deployments"
-            referencedColumns: ["id"]
-          },
-        ]
       }
       deployment_moves: {
         Row: {
@@ -1693,67 +1506,6 @@ export type Database = {
           updated_at?: string | null
         }
         Relationships: []
-      }
-      ecological_shift_reports: {
-        Row: {
-          alert_level: string | null
-          changed_clusters: Json | null
-          computed_at: string | null
-          created_at: string | null
-          deployment_id: string
-          divergence: number | null
-          id: string
-          method: string | null
-          period_a_end: string
-          period_a_start: string
-          period_b_end: string
-          period_b_start: string
-        }
-        ComputedFields: never
-        Insert: {
-          alert_level?: string | null
-          changed_clusters?: Json | null
-          computed_at?: string | null
-          created_at?: string | null
-          deployment_id: string
-          divergence?: number | null
-          id?: string
-          method?: string | null
-          period_a_end: string
-          period_a_start: string
-          period_b_end: string
-          period_b_start: string
-        }
-        Update: {
-          alert_level?: string | null
-          changed_clusters?: Json | null
-          computed_at?: string | null
-          created_at?: string | null
-          deployment_id?: string
-          divergence?: number | null
-          id?: string
-          method?: string | null
-          period_a_end?: string
-          period_a_start?: string
-          period_b_end?: string
-          period_b_start?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "ecological_shift_reports_deployment_id_fkey"
-            columns: ["deployment_id"]
-            isOneToOne: false
-            referencedRelation: "deployment_overview"
-            referencedColumns: ["deployment_id"]
-          },
-          {
-            foreignKeyName: "ecological_shift_reports_deployment_id_fkey"
-            columns: ["deployment_id"]
-            isOneToOne: false
-            referencedRelation: "deployments"
-            referencedColumns: ["id"]
-          },
-        ]
       }
       embedding_runs: {
         Row: {
@@ -2793,8 +2545,6 @@ export type Database = {
       }
       media_embeddings: {
         Row: {
-          active_learning_score: number | null
-          al_score_updated_at: string | null
           cluster_confidence: number | null
           cluster_id: number | null
           cluster_purity: string | null
@@ -2811,8 +2561,6 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          active_learning_score?: number | null
-          al_score_updated_at?: string | null
           cluster_confidence?: number | null
           cluster_id?: number | null
           cluster_purity?: string | null
@@ -2828,8 +2576,6 @@ export type Database = {
           updated_at?: string | null
         }
         Update: {
-          active_learning_score?: number | null
-          al_score_updated_at?: string | null
           cluster_confidence?: number | null
           cluster_id?: number | null
           cluster_purity?: string | null
@@ -3731,6 +3477,7 @@ export type Database = {
           photos_per_trigger: number
           project_image: string | null
           record_gps_in_images: boolean
+          restoration_site: boolean
           sampling_design_id: number | null
           timelapse_interval_seconds: number | null
           updated_at: string | null
@@ -3765,6 +3512,7 @@ export type Database = {
           photos_per_trigger?: number
           project_image?: string | null
           record_gps_in_images?: boolean
+          restoration_site?: boolean
           sampling_design_id?: number | null
           timelapse_interval_seconds?: number | null
           updated_at?: string | null
@@ -3798,6 +3546,7 @@ export type Database = {
           photos_per_trigger?: number
           project_image?: string | null
           record_gps_in_images?: boolean
+          restoration_site?: boolean
           sampling_design_id?: number | null
           timelapse_interval_seconds?: number | null
           updated_at?: string | null
@@ -3875,6 +3624,37 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      protected_areas: {
+        Row: {
+          boundary: unknown
+          designation: string
+          id: number
+          loaded_at: string
+          name: string
+          source: string
+          source_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          boundary: unknown
+          designation: string
+          id?: never
+          loaded_at?: string
+          name: string
+          source: string
+          source_id: string
+        }
+        Update: {
+          boundary?: unknown
+          designation?: string
+          id?: never
+          loaded_at?: string
+          name?: string
+          source?: string
+          source_id?: string
+        }
+        Relationships: []
       }
       sampling_designs: {
         Row: {
@@ -4486,6 +4266,7 @@ export type Database = {
           photos_per_trigger: number | null
           project_image: string | null
           record_gps_in_images: boolean | null
+          restoration_site: boolean | null
           sampling_design_id: number | null
           sd_card_usage: number | null
           timelapse_interval_seconds: number | null
@@ -4525,6 +4306,7 @@ export type Database = {
           photos_per_trigger?: number | null
           project_image?: string | null
           record_gps_in_images?: boolean | null
+          restoration_site?: boolean | null
           sampling_design_id?: number | null
           sd_card_usage?: never
           timelapse_interval_seconds?: number | null
@@ -4563,6 +4345,7 @@ export type Database = {
           photos_per_trigger?: number | null
           project_image?: string | null
           record_gps_in_images?: boolean | null
+          restoration_site?: boolean | null
           sampling_design_id?: number | null
           sd_card_usage?: never
           timelapse_interval_seconds?: number | null
@@ -4985,7 +4768,12 @@ export type Database = {
         Returns: string
       }
       gbf_report_counts: {
-        Args: { p_from: string; p_project_ids: string[]; p_to: string }
+        Args: {
+          p_area?: string
+          p_from: string
+          p_project_ids: string[]
+          p_to: string
+        }
         Returns: Json
       }
       geometry: { Args: { "": string }; Returns: unknown }

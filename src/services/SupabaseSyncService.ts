@@ -1837,6 +1837,7 @@ class SupabaseSyncService {
                         rec.lorawanPingMinutes = row.lorawan_ping_minutes ?? DEFAULT_LORAWAN_PING_MINUTES
                         rec.isArchived = row.is_archived ?? false
                         rec.gbifDatasetKey = row.gbif_dataset_key ?? null
+                        rec.restorationSite = row.restoration_site ?? false
                         rec.createdBy = row.created_by || ''
                         rec.modifiedBy = row.modified_by || '';
                         // Use _raw to bypass @readonly check
@@ -1874,6 +1875,7 @@ class SupabaseSyncService {
                         rec.lorawanPingMinutes = row.lorawan_ping_minutes ?? DEFAULT_LORAWAN_PING_MINUTES
                         rec.isArchived = row.is_archived ?? false
                         rec.gbifDatasetKey = row.gbif_dataset_key ?? null
+                        rec.restorationSite = row.restoration_site ?? false
                         rec.createdBy = row.created_by || ''
                         rec.modifiedBy = row.modified_by || '';
                         // Use _raw to bypass @readonly check
