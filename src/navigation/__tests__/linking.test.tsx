@@ -5,8 +5,8 @@
  *
  * The stack is a bare navigator on React Navigation's `StackRouter`, the router the app's
  * native stack runs on, so what a link does to the stack is the library's own answer and no
- * native view is needed. `expo-linking`'s `parse` is the real one: `useDeepLinking` decides on
- * its `path`, and a custom scheme's first segment is a hostname to it, not a path.
+ * native view is needed. `expo-linking`'s `parse` is the real one: a custom scheme's first
+ * segment is a hostname to it, not a path, so `useDeepLinking` reads the two together (#666).
  */
 import { act, render } from "@testing-library/react-native"
 import {
@@ -130,10 +130,14 @@ describe("links the app answers", () => {
 			])
 		})
 
-		it("opens ForgotPassword from wildlifewatcher://auth/reset-password", async () => {
+		it.each([
+			"wildlifewatcher://auth/reset-password?token_hash=abc&type=recovery",
+			// reset-password is the host to expo-linking, read with the path (#666)
+			"wildlifewatcher://reset-password?token_hash=abc&type=recovery",
+		])("opens ForgotPassword from %s", async (url) => {
 			await openApp({ signedIn: false })
 
-			await openLink("wildlifewatcher://auth/reset-password?token_hash=abc&type=recovery")
+			await openLink(url)
 
 			expect(stack()).toEqual([
 				{ name: "Login" },

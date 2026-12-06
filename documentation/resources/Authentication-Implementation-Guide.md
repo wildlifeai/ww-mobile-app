@@ -273,7 +273,7 @@ the real navigation container and `useDeepLinking`.
 
 Handles two auth deep link flows:
 
-1. **Password reset** (the website's App Link `https://wildlifewatcher.ai/reset-password`, or `wildlifewatcher://auth/reset-password`; `wildlifewatcher://reset-password` reaches nothing, because expo-linking reads its first segment as the host). Parses both query params and URL fragment params (Supabase uses `#` for tokens), navigates to `ForgotPassword` with `{ token, refreshToken, mode: "reset" }`
+1. **Password reset** (the website's App Link `https://wildlifewatcher.ai/reset-password`, `wildlifewatcher://reset-password` or `wildlifewatcher://auth/reset-password`; expo-linking reads a custom scheme's first segment as the host, so the hook reads host and path together, #666). Parses both query params and URL fragment params (Supabase uses `#` for tokens), navigates to `ForgotPassword` with `{ token, refreshToken, mode: "reset" }`
 2. **Email confirmation** (`auth/callback`) — Navigates to `Login` with `{ confirmed: true }`
 
 ```tsx
