@@ -36,6 +36,9 @@ export const useLocation = (): UseLocationReturn => {
 	const [loading, setLoading] = useState(false)
 	const [error, setError] = useState<string | null>(null)
 	const subscriptionRef = useRef<Location.LocationSubscription | null>(null)
+	// The auto-fetch below runs once. Retrying on every failure asked for
+	// Google's Location Accuracy again after each No, thanks (#660).
+	const autoFetched = useRef(false)
 
 	/**
 	 * Check current permission status
@@ -67,8 +70,11 @@ export const useLocation = (): UseLocationReturn => {
 			setLoading(true)
 			setError(null)
 
+			// The map works with any fix, so it never asks the user to turn on
+			// Google's Location Accuracy (#660)
 			const position = await Location.getCurrentPositionAsync({
 				accuracy: Location.Accuracy.High,
+				mayShowUserSettingsDialog: false,
 			})
 
 			setLocation({
@@ -151,7 +157,8 @@ export const useLocation = (): UseLocationReturn => {
 	 * Auto-fetch location when permission becomes granted
 	 */
 	useEffect(() => {
-		if (permissions.foreground === "granted" && !location && !loading) {
+		if (permissions.foreground === "granted" && !location && !loading && !autoFetched.current) {
+			autoFetched.current = true
 			log("[useLocation] Permission granted, auto-fetching location...")
 			getCurrentLocation()
 		}
@@ -184,6 +191,7 @@ export const useLocation = (): UseLocationReturn => {
 						accuracy,
 						timeInterval: options?.timeInterval || 5000,
 						distanceInterval: options?.distanceInterval || 10,
+						mayShowUserSettingsDialog: false,
 					},
 					(position) => {
 						setLocation({
