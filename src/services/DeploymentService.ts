@@ -14,8 +14,8 @@ import { log, logError, logWarn } from '../utils/logger'
 import { logCloudFailure } from '../utils/networkErrors'
 import { DEPLOYMENT_STATUS, endedDeploymentClauses, openDeploymentClauses } from './deploymentStatus'
 
-// The deployment status rules live in deploymentStatus.ts, so a test that mocks this service keeps them
-export { DEPLOYMENT_STATUS, endedDeploymentClauses, isOpenDeployment, openDeploymentClauses } from './deploymentStatus'
+// The status ids and which deployments are open live in deploymentStatus.ts, so a test that mocks this service keeps them
+export { DEPLOYMENT_STATUS } from './deploymentStatus'
 
 /**
  * What the server said, before a start, about another open deployment on the
