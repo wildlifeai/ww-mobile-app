@@ -154,8 +154,8 @@ op18, op13, op12 and op9 are written back by the check itself, so a link dropped
 LED, motion or flash steps leaves them changed. Running the check again, or Reset to Defaults,
 puts them right; a deployment resets every op anyway.
 
-The check leaves about 25 photos on the SD card. Run `format` from the console before shipping
-if the unit should leave with an empty card.
+The check leaves about 25 photos on the SD card. The app does not format cards (PR #657), so for
+a unit that should leave with an empty card, format the card as FAT32 on a computer.
 
 ## Open
 

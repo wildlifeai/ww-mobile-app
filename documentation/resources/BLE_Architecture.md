@@ -873,7 +873,7 @@ const results = await runCommandPipeline(peripheral, [
 
 ---
 
-*Last Updated: May 16, 2026 — Scan session state machine (idle/active/suspended/expired), auto-connect suspend/resume, operation tokens, SyncBarrier for project readiness, updated rxRouter hex passthrough, DFU disconnect suppression via Redux, capture preview getops pre-flight*
+*Last Updated: December 6, 2026*
 
 ---
 
@@ -893,8 +893,12 @@ loops reported in field testing (CGP, April 2026).
 | Every screen the Engineer Console opens, and `SoftwareUpdateScreen` | Child |
 | `AdvancedSettingsSection` (in Start Monitoring) | Child |
 
-One exception: a BLE DFU in `useFirmwareUpdate` disconnects so the nRF can reboot into its
-bootloader, then reconnects (see [DFU](#dfu-device-firmware-update)). The screens are listed in
+Two exceptions. A BLE DFU in `useFirmwareUpdate` disconnects so the nRF can reboot into its
+bootloader, then reconnects (see [DFU](#dfu-device-firmware-update)). The Device Check's
+**Restart camera** sends `reset` and disconnects, so the BLE processor resets and cold-boots a
+hung AI processor, and its **Connect** reconnects with the console's own `connectDevice` after
+the camera's middle button (`useDeviceCheck`, #654, [Device-Check.md](Device-Check.md)). The
+screens are listed in
 [02-CODEBASE-GUIDE.md](../onboarding/02-CODEBASE-GUIDE.md#srcscreens-screen-components).
 
 ### Child Screen Rules

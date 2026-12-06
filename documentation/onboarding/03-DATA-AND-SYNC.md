@@ -522,9 +522,11 @@ record, so a phone holding a stale copy put back the old value of every field it
 touched, over a newer change made on the website. Deployment updates do the same since #411
 (`prepareDeploymentUpdate`, used by `endDeployment` and the photo path write-back): ending a
 deployment on a phone holding an old copy used to put the old location back over a website
-correction. A location correction (`correctLocation`, #601) is the one update that also sends
-columns it did not change: the point whole, with `location_changed_at`, so the server applies it
-as one ([the contract](../../.agents/skills/references/cross-repo-contracts.md)). A `CREATE` still sends the whole record. The outbox never merges two changes to one
+correction. A location correction (`correctLocation`, #601) is the one deployment update that
+also sends columns it did not change: the point whole, with `location_changed_at`, so the server
+applies it as one ([the contract](../../.agents/skills/references/cross-repo-contracts.md)). The
+device update carries the stored name, which `push_changes` writes on every update
+([the contract](../../.agents/skills/references/cross-repo-contracts.md), #620). A `CREATE` still sends the whole record. The outbox never merges two changes to one
 row: each is its own operation, and the push sends them oldest first, so a later change to a
 column lands last.
 
@@ -626,8 +628,9 @@ total. The rules are in `services/offlineChoices.ts`:
   deployments not kept, so a switch takes effect at once. Its photos show from the server again
   with a connection, and its model is fetched when a deployment needs it; offline, Start
   Monitoring stops as in #333 when the model is on neither the camera nor the phone.
-- **Software updates off** keeps no firmware: nothing is fetched and the cached images go,
-  except while an update holds the cache. The update downloads its image with a connection.
+- **Software updates** is on unless switched off. Off keeps no firmware: nothing is fetched and
+  the cached images go, except while an update holds the cache. The update downloads its image
+  with a connection.
 - **Never removed**: a model file while a flow holds the model cache (`syncAiModel` holds it
   for its whole run, so a Start Monitoring or a Dev Deployment Test never loses the file it
   reads, and so does the Engineer Console's Model Validation test; the next pass removes it),
@@ -900,4 +903,4 @@ Based on past architectural issues, adhere strictly to these operational guardra
 
 ---
 
-*Last Updated: May 16, 2026*
+*Last Updated: December 6, 2026*

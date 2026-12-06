@@ -601,4 +601,4 @@ All screens use `bleDeviceRef` (a `useRef`) for device state inside timer callba
 | [`useDeviceSettings.ts`](../../src/hooks/useDeviceSettings.ts) | OP enum, factory defaults, quiesce |
 | [`useBleHeartbeat.ts`](../../src/hooks/useBleHeartbeat.ts) | 30s heartbeat mechanism |
 
-*Last Updated: 30 September 2026 (BLE Command Reference checked against firmware `dev`, #300)*
+*Last Updated: 6 December 2026. BLE Command Reference checked against firmware `dev` on 30 September 2026 (#300)*

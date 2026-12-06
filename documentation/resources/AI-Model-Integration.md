@@ -206,12 +206,11 @@ reinstall, may be a file storage has since replaced, as the ZIP Rat Detection he
 `AiModelService.isDownloaded` makes the same check without the network, so the pre-download
 replaces such a copy while it has a connection.
 
-`OfflinePrefetchService` fills this cache after each sync with the model of every project kept
-in Settings, Offline, and removes the files of a model no kept project uses (#345). A project
-nobody has set is kept once this phone has seen it with an active deployment, and after that
-deployment ends. `syncAiModel` holds the cache while it runs, and stops a deployment whose
-model is on neither the camera nor the card when the files are not in it and cannot be
-downloaded (#333). See
+`OfflinePrefetchService` fills this cache after each sync with the model of every project
+[kept in Settings, Offline](../onboarding/03-DATA-AND-SYNC.md#what-the-phone-keeps-settings-offline),
+and removes the files of a model no kept project uses (#345). `syncAiModel` holds the cache
+while it runs, and stops a deployment whose model is on neither the camera nor the card when the
+files are not in it and cannot be downloaded (#333). See
 [Files for the field](../onboarding/03-DATA-AND-SYNC.md#files-for-the-field).
 
 > [!IMPORTANT]
@@ -242,4 +241,4 @@ file in the model's class order to guarantee this.
 
 ---
 
-*Last Updated: October 10, 2026*
+*Last Updated: December 6, 2026*
