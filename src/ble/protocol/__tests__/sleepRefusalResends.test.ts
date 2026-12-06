@@ -1,7 +1,7 @@
 import { rxRouter } from '../rxRouter';
 import { bleTransport } from '../bleTransportController';
 import { runCommandPipeline } from '../runCommandPipeline';
-import { commandRegistry, isSleepRefusal } from '../commandRegistry';
+import { CAPTURE_DROPPED_MSG, commandRegistry, isSleepRefusal } from '../commandRegistry';
 import { SLEEP_REFUSAL_MAX_RESENDS, SLEEP_REFUSAL_WAIT_MS } from '../deviceSleep';
 import { BLE_PROTOCOL_TIMINGS } from '../protocolConstants';
 import { FileTransferError } from '../fileTransfer/fileTransferTypes';
@@ -171,6 +171,42 @@ describe('a command refused on the way to sleep, and then something else', () =>
     const outcome = await run(() => commandRegistry.setop({ index: 17, value: 2 }), SLEEP_REFUSAL_WAIT_MS + 5_000);
     expect((outcome as { error: Error }).error.message).toBe(`setop failed: ${GOING_TO_SLEEP}`);
     expect(mockWrite).toHaveBeenCalledTimes(2);
+  });
+});
+
+// A temporary workaround until the AI firmware is fixed (Seeed issue 321): a capture that lands
+// in the camera's own burst is acknowledged, then dropped with this unprompted
+// line (bench, WILD-DKOB, 6 December 2026, 6 times in 6), and the burst ends in Sleep
+describe('a capture dropped during the camera\'s own burst (CAPTURE_DROPPED_LINE)', () => {
+  const DROPPED = "IMAGE task unhandled event 'Image Event Start Capture' in 'NN Processing'";
+  const dropped = (about: string): Answer => [[20, about], [40, DROPPED], [3000, 'Sleep']];
+  const ABOUT_1 = "About to capture 1 image with an interval of '500' milliseconds";
+  const ABOUT_3 = "About to capture 3 images with an interval of '500' milliseconds";
+
+  it.each([
+    ['capture', () => commandRegistry.capture(1, 500), ABOUT_1, 'Captured 1 images. Last is IMAGE001.JPG', 'IMAGE001.JPG'],
+    ['captureBurst', () => commandRegistry.captureBurst(3, 500), ABOUT_3, 'Captured 3 images', 3],
+  ] as Array<[string, () => any, string, string, unknown]>)('`%s` is sent again after the burst\'s Sleep, and resolves', async (_name, command, about, done, result) => {
+    const sentAt = answerWrites([dropped(about), [[20, about], [600, done]]]);
+
+    expect(await run(command)).toEqual({ value: result });
+    expect(mockWrite).toHaveBeenCalledTimes(2);
+    expect(sentAt[1] - sentAt[0]).toBe(3000 + BLE_PROTOCOL_TIMINGS.SLEEP_SETTLE_MS);
+  });
+
+  it('ends with words for the user when no Sleep comes to send it again', async () => {
+    answerWrites([[[20, ABOUT_1], [40, DROPPED]], [[20, 'Captured 1 images. Last is IMAGE001.JPG']]]);
+
+    const outcome = await run(() => commandRegistry.capture(1, 500), SLEEP_REFUSAL_WAIT_MS + 5_000);
+    expect((outcome as { error: Error }).error.message).toBe(CAPTURE_DROPPED_MSG);
+    expect(mockWrite).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends `light` on nothing: its acknowledgement has already answered it', async () => {
+    answerWrites([[[20, 'Checking light level...'], [40, DROPPED], [3000, 'Sleep']]]);
+
+    expect(await run(() => commandRegistry.light())).toEqual({ value: true });
+    expect(mockWrite).toHaveBeenCalledTimes(1);
   });
 });
 

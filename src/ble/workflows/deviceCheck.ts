@@ -25,7 +25,7 @@
  * and the camera that was running when the check started.
  */
 import type { CommandContext } from '../protocol/commandRegistry'
-import { AI_NOT_ANSWERING_MSG, AI_REPLY_BACKSTOP_MS, commandRegistry, CAPTURE_FAILED_LINE, isAiNotResponding } from '../protocol/commandRegistry'
+import { AI_NOT_ANSWERING_MSG, AI_REPLY_BACKSTOP_MS, commandRegistry, CAPTURE_DROPPED_MSG, CAPTURE_FAILED_LINE, isAiNotResponding } from '../protocol/commandRegistry'
 import { bleEventBus, BleEvent } from '../protocol/eventBus'
 import { awaitAeRegisters } from '../protocol/awaitAeRegisters'
 import { selfTestCache } from '../protocol/selfTestCache'
@@ -430,9 +430,11 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
                 // The registry resolves on any `Captured N images`; a capture of
                 // the camera's own could end it early, so wait for this count.
                 // A burst the camera abandoned says why, and no `Captured` will
-                // come, so that stops the step with its words (#476).
+                // come, so that stops the step with its words (#476), as does a
+                // burst the camera dropped while taking its own photos with no
+                // Sleep after to send it again (CAPTURE_DROPPED_MSG, Seeed issue 321).
                 const count = await burst.catch((e) => {
-                    if (CAPTURE_FAILED_LINE.test(messageOf(e))) throw new StepFailure(messageOf(e))
+                    if (CAPTURE_FAILED_LINE.test(messageOf(e)) || messageOf(e) === CAPTURE_DROPPED_MSG) throw new StepFailure(messageOf(e))
                     return 0
                 })
                 if (count !== MOTION_FRAMES) await Promise.race([done.seen, pause(BURST_DONE_MS)])

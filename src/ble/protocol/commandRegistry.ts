@@ -114,8 +114,32 @@ export const CAPTURE_FAILED_LINE = /^Capture failed after \d+ of \d+ images/i;
  */
 const SLEEP_REFUSAL = /^Error: (?:no captures until after the first sleep|going to sleep, try again)/i;
 
-/** Either of the two, for the commands that capture. */
-const CAPTURE_REFUSED = new RegExp(`${CAPTURE_FAILED_LINE.source}|${SLEEP_REFUSAL.source}`, 'i');
+/**
+ * TEMPORARY WORKAROUND until the AI firmware is fixed (Seeed issue 321;
+ * bench, WILD-DKOB, 6 December 2026): an `AI capture` that reaches the AI
+ * processor while it is taking its own photos, the burst of a motion or
+ * timelapse wake, is answered `About to capture ...` and then dropped. The
+ * image task cannot start a capture in `NN Processing` or `Wait For Timer`,
+ * and its only word is this unprompted line, 30 to 380 ms later
+ * (flagUnexpectedEvent in the Seeed repo's image_task.c), seen 6 times in 6.
+ * Only a command from the CLI starts a capture while the processor is awake,
+ * and the app sends one command at a time, so the line means the capture the
+ * app is waiting for was dropped. `capture` and `captureBurst` end on it as a
+ * sleep refusal, so runCommandPipeline sends them again after the burst's
+ * Sleep (`isSleepRefusal`), and no screen waits out its timeout. Remove this,
+ * and CAPTURE_DROPPED_MSG, once the Seeed issue 321 fix is in production.
+ */
+export const CAPTURE_DROPPED_LINE = /^IMAGE task unhandled event 'Image Event Start Capture'/i;
+
+/** A capture dropped during the camera's own bursts every time, three resends included, or with no Sleep to send it again after. */
+export const CAPTURE_DROPPED_MSG = 'The camera was busy taking its own photos and did not take this one. Try again.';
+
+/** Every line that ends a capture without its photos: CAPTURE_FAILED_LINE, SLEEP_REFUSAL, CAPTURE_DROPPED_LINE. */
+const CAPTURE_REFUSED = new RegExp(`${CAPTURE_FAILED_LINE.source}|${SLEEP_REFUSAL.source}|${CAPTURE_DROPPED_LINE.source}`, 'i');
+
+/** The camera's own words for a failed capture, or CAPTURE_DROPPED_MSG for a dropped one. */
+const captureFailureMessage = (line: string): string =>
+  CAPTURE_DROPPED_LINE.test(line) ? CAPTURE_DROPPED_MSG : line.trim();
 
 /**
  * `AI firmware <file> 0xCRC`'s refusal when it cannot read the file for its
@@ -140,7 +164,9 @@ interface SleepRefusalMark {
  * request, and the message after its Sleep wakes it and is handled normally
  * (Charles Palmer's update advice, Seeed `dev` 9a217a24). Three kinds:
  * - a command that ended on SLEEP_REFUSAL, or on its own `sleepRefusalRegex`
- *   (`aifirmware`'s FIRMWARE_CRC_READ_REFUSAL);
+ *   (`aifirmware`'s FIRMWARE_CRC_READ_REFUSAL; `capture`'s and
+ *   `captureBurst`'s CAPTURE_DROPPED_LINE, a capture dropped during the
+ *   camera's own burst, which works once that burst has ended in Sleep);
  * - a FILE_START refused with `ftx err 6` (FILE_OPEN_FAIL): the card is
  *   unmounted for the sleep. Since Seeed PR #312 it comes at once, before that
  *   about 4 s after the FILE_START (Seeed #305). A missing card gives the same
@@ -1072,8 +1098,16 @@ export const commandRegistry = {
     /^Captured \d+ images\. Last is ([\w.]+)/,
     (match) => match[1] || true,
     // A failed capture ends the command with the camera's own words, which
-    // name the reason, rather than 30 s later with TIMEOUT (#476)
-    { timeoutMs: 30000, retryPolicy: { maxRetries: 0 }, failureRegex: CAPTURE_REFUSED, failureMessage: (line) => line.trim() }
+    // name the reason, rather than 30 s later with TIMEOUT (#476). A capture
+    // dropped during the camera's own burst goes again after its Sleep
+    // (CAPTURE_DROPPED_LINE, a temporary workaround).
+    {
+      timeoutMs: 30000,
+      retryPolicy: { maxRetries: 0 },
+      failureRegex: CAPTURE_REFUSED,
+      failureMessage: captureFailureMessage,
+      sleepRefusalRegex: CAPTURE_DROPPED_LINE,
+    }
   ),
 
   /**
@@ -1183,7 +1217,13 @@ export const commandRegistry = {
     (count: number, interval: number) => `AI capture ${count} ${interval}`,
     /^Captured\s+(\d+)\s+images/i,
     (match) => parseInt(match[1], 10),
-    { timeoutMs: 45000, retryPolicy: { maxRetries: 0 }, failureRegex: CAPTURE_REFUSED, failureMessage: (line) => line.trim() }
+    {
+      timeoutMs: 45000,
+      retryPolicy: { maxRetries: 0 },
+      failureRegex: CAPTURE_REFUSED,
+      failureMessage: captureFailureMessage,
+      sleepRefusalRegex: CAPTURE_DROPPED_LINE,
+    }
   ),
 
   txfile: createSingleLineCommand<boolean>(
