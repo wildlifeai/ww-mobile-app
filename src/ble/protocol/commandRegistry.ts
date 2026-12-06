@@ -646,6 +646,90 @@ export interface FaultRecord {
 const FAULT_LINE = /^fault\s+(?:none\s*$|(\S+)\s+(0x[0-9a-fA-F]+)\s+(\S+:\d+)\s+(0x[0-9a-fA-F]+)\s+(0x[0-9a-fA-F]+)\s+(\d+)\s*$)/i;
 
 /**
+ * Where `AI getgps` says the camera is: the location it writes into each
+ * photo's EXIF (#601). prvGetgps() in the Seeed repo's CLI-commands.c answers
+ * `Device Location: <lat> <lon> <alt>`, each part from exif_gps.c:
+ * `45°30'6.5" S 167°45'0.12" E 320.50m above sea level`. A value set with no
+ * fraction comes back without one: `0°0'0" N` and `0m` are the firmware's own
+ * defaults.
+ *
+ * The fraction is printed with `%d`, so its leading zeros are lost: seconds set
+ * as `6.05` come back as `6.5` (exif_gps_get_coordinate_as_string and
+ * exif_gps_get_altitude_as_string, Seeed `dev` 72c2c7e2). `setgps` from the app
+ * always carries two decimals (`formatGPSString`), so a one-digit fraction can
+ * be either, and each field lists every value the reply can stand for.
+ */
+export interface DeviceLocation {
+  /** The reply after `Device Location: `, written as `deviceLocationText` writes it */
+  text: string;
+  /** Decimal degrees, south negative */
+  latitude: number[];
+  /** Decimal degrees, west negative */
+  longitude: number[];
+  /** Metres, below sea level negative */
+  altitude: number[];
+}
+
+/** Anything between the degrees and the minutes is the degree sign, however it decoded */
+const DEVICE_LOCATION =
+  /^(\d+)\D+?(\d+)'(\d+)(?:\.(\d+))?" ([NS]) (\d+)\D+?(\d+)'(\d+)(?:\.(\d+))?" ([EW]) (\d+)(?:\.(\d+))?m (above|below) sea level\s*$/;
+
+/** A whole and a fraction as exif_gps.c prints them: the fraction's numerator with `%d` */
+const printedNumber = (whole: string, fraction: string | undefined): string =>
+  fraction === undefined ? `${parseInt(whole, 10)}` : `${parseInt(whole, 10)}.${parseInt(fraction, 10)}`;
+
+/** Every value a printed whole and fraction can stand for: as read, and with the dropped zero of a two-decimal value */
+const printedValues = (whole: string, fraction: string | undefined): number[] => {
+  const asRead = parseFloat(printedNumber(whole, fraction));
+  if (fraction === undefined || fraction.length > 1) return [asRead];
+  return Array.from(new Set([asRead, parseInt(whole, 10) + parseInt(fraction, 10) / 100]));
+};
+
+const degreesValues = (deg: string, min: string, sec: string, fraction: string | undefined, ref: string): number[] =>
+  printedValues(sec, fraction).map((seconds) => {
+    const value = parseInt(deg, 10) + parseInt(min, 10) / 60 + seconds / 3600;
+    return ref === 'S' || ref === 'W' ? -value : value;
+  });
+
+const coordinateText = (deg: string, min: string, sec: string, fraction: string | undefined, ref: string): string =>
+  `${parseInt(deg, 10)}°${parseInt(min, 10)}'${printedNumber(sec, fraction)}" ${ref}`;
+
+/** `AI getgps`'s reply after `Device Location: `, or null when it is not the shape exif_gps.c prints */
+export function parseDeviceLocation(text: string): DeviceLocation | null {
+  const m = text.trim().match(DEVICE_LOCATION);
+  if (!m) return null;
+  const altitudes = printedValues(m[11], m[12]);
+  return {
+    text: `${coordinateText(m[1], m[2], m[3], m[4], m[5])} ${coordinateText(m[6], m[7], m[8], m[9], m[10])} ${printedNumber(m[11], m[12])}m ${m[13]} sea level`,
+    latitude: degreesValues(m[1], m[2], m[3], m[4], m[5]),
+    longitude: degreesValues(m[6], m[7], m[8], m[9], m[10]),
+    altitude: m[13] === 'below' ? altitudes.map((a) => -a) : altitudes,
+  };
+}
+
+/**
+ * What `AI getgps` answers once `AI setgps <gpsString>` is set, as
+ * `DeviceLocation.text`: exif_gps.c keeps each value as a fraction whose
+ * denominator is ten to the number of decimals sent, and prints it back with
+ * the zeros dropped. Null for a string that is not `formatGPSString`'s shape.
+ */
+export function deviceLocationText(gpsString: string): string | null {
+  const parts = gpsString.split('_');
+  if (parts.length !== 6) return null;
+  const [lat, latRef, lon, lonRef, alt, altRef] = parts;
+  const dms = /^(\d+)°(\d+)'(\d+)(?:\.(\d*))?"$/;
+  const latMatch = lat.match(dms);
+  const lonMatch = lon.match(dms);
+  const altMatch = alt.match(/^(\d+)(?:\.(\d*))?$/);
+  if (!latMatch || !lonMatch || !altMatch) return null;
+  // No digits after the dot is a denominator of 1, as setNumDenFromString reads it
+  const fraction = (digits: string | undefined) => (digits ? digits : undefined);
+  return `${coordinateText(latMatch[1], latMatch[2], latMatch[3], fraction(latMatch[4]), latRef)} `
+    + `${coordinateText(lonMatch[1], lonMatch[2], lonMatch[3], fraction(lonMatch[4]), lonRef)} `
+    + `${printedNumber(altMatch[1], fraction(altMatch[2]))}m ${altRef === 'Above' ? 'above' : 'below'} sea level`;
+}
+
+/**
  * Exported registry of constructed commands.
  *
  * Every reply and failure pattern starts at the start of the line, `^`, and
@@ -919,6 +1003,18 @@ export const commandRegistry = {
     /^Device GPS set$/,
     () => true,
     { timeoutMs: 8000, failureRegex: /^Error: / }
+  ),
+
+  // The location photos get (`DeviceLocation`), null for a reply the app
+  // cannot read. prvGetgps() changes nothing, so it has no `Error:` reply.
+  // Read on connection to a camera whose deployment is open in a project that
+  // records GPS (#601).
+  getgps: createSingleLineCommand<DeviceLocation | null>(
+    'getgps',
+    () => 'AI getgps',
+    /^Device Location: (.*)$/,
+    (match) => parseDeviceLocation(match[1]),
+    { timeoutMs: 8000, failureRegex: /^Unrecogni[sz]ed/i }
   ),
 
   setop: createSingleLineCommand<boolean>(

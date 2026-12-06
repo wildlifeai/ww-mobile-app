@@ -19,14 +19,14 @@ describe('SupabaseSyncService.syncDeployments column coverage', () => {
     const BOOKKEEPING = new Set(['created_at', 'updated_at', 'deleted_at', '_version', '_custom_sync_status'])
     /**
      * Server columns the phone keeps no field for: the CamtrapDP details the
-     * website edits (ww-backend #170), location_data, and who corrected the
-     * location and when (ww-backend #416), until #601 gives them fields. A
-     * field added for one of them needs a pull line, so the last test fails
-     * until it leaves this list.
+     * website edits (ww-backend #170), location_data and the timezone. Who
+     * corrected the location and when (ww-backend issue 416) left the list with
+     * #601, which gave them fields. A field added for one of them needs a pull
+     * line, so the last test fails until it leaves this list.
      */
     const NO_FIELD = new Set([
         'bait_use', 'camera_tilt', 'deployment_tags', 'detection_distance', 'feature_type', 'habitat',
-        'location_changed_at', 'location_changed_by', 'location_data', 'timezone',
+        'location_data', 'timezone',
     ])
 
     const read = (file: string) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')

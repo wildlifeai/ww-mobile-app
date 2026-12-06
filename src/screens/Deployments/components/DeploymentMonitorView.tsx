@@ -20,6 +20,8 @@ interface Props {
   isStoppingMonitoring?: boolean
   /** Why this account may not end the deployment (#450): Stop says so instead of asking for notes */
   stopBlockedReason?: string | null
+  /** What the connection did besides reading, such as setting the camera's GPS, for the activity log (#601) */
+  connectNotes?: string[]
 }
 
 const formatTime = (ms: number) => {
@@ -43,12 +45,13 @@ export const DeploymentMonitorView: React.FC<Props> = ({
   onStopMonitoring,
   isStoppingMonitoring,
   stopBlockedReason,
+  connectNotes,
 }) => {
   const { colors } = useExtendedTheme()
   const { bottom } = useSafeAreaInsets()
   // No image-count polls while the deployment is ending: they share the queue
   // with the end sequence, and one held its `dis` up by 16 s (#293).
-  const { stats, activityLog } = useDeploymentMonitor(device, deploymentStartTime, { pausePolling: isStoppingMonitoring })
+  const { stats, activityLog } = useDeploymentMonitor(device, deploymentStartTime, { pausePolling: isStoppingMonitoring, connectNotes })
 
   const [isEnteringNotes, setIsEnteringNotes] = useState(false)
   const [endNotes, setEndNotes] = useState('')

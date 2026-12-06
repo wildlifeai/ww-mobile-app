@@ -106,6 +106,7 @@ ww-backend's `yyy_policies/52_deployments.sql` and `has_project_role`:
 |---|:-:|:-:|:-:|:-:|:-:|
 | Start one in the project | yes | yes | no | no | yes |
 | End or change one | any | only one they started | no | no | any |
+| Correct its location (`62_set_deployment_location.sql`, #601) | any | any | no | no | any |
 | Change the project's settings (`50_projects.sql`) | yes | no | no | no | yes |
 
 A role past its `expires_at` counts for nothing. Start Monitoring, Stop Monitoring and the Dev
@@ -521,7 +522,9 @@ record, so a phone holding a stale copy put back the old value of every field it
 touched, over a newer change made on the website. Deployment updates do the same since #411
 (`prepareDeploymentUpdate`, used by `endDeployment` and the photo path write-back): ending a
 deployment on a phone holding an old copy used to put the old location back over a website
-correction. A `CREATE` still sends the whole record. The outbox never merges two changes to one
+correction. A location correction (`correctLocation`, #601) is the one update that also sends
+columns it did not change: the point whole, with `location_changed_at`, so the server applies it
+as one ([the contract](../../.agents/skills/references/cross-repo-contracts.md)). A `CREATE` still sends the whole record. The outbox never merges two changes to one
 row: each is its own operation, and the push sends them oldest first, so a later change to a
 column lands last.
 

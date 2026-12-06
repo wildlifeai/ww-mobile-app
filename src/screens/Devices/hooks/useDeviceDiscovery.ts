@@ -23,6 +23,7 @@ import { useAutoConnectStateMachine } from './useAutoConnectStateMachine'
 import { useScanLoop } from '../../../hooks/useScanLoop'
 import { waitForInitialSync } from '../../../services/SyncBarrier'
 import { isKnownOffline } from '../../../services/connectivityWatch'
+import { cameraGpsNote, checkCameraGpsOnConnect } from '../../../ble/workflows/cameraGps'
 
 
 
@@ -331,7 +332,20 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                                         await disconnectDevice(device)
                                         return
                                     }
-                                    
+
+                                    // The one write on connection: the camera's GPS back to the deployment's (#601)
+                                    const gpsNote = initResult.success ? cameraGpsNote(await checkCameraGpsOnConnect(
+                                        createBleSession(connectedDevice),
+                                        activeDeployment,
+                                        !!projectAccess.record_gps_in_images,
+                                        { isCancelled, onStep: addLog },
+                                    )) : null
+                                    if (isCancelled()) {
+                                        log('[handleDeviceSelect] Operation cancelled after the GPS check, aborting')
+                                        await disconnectDevice(device)
+                                        return
+                                    }
+
                                     const initPayload: InitPayload = {
                                         batteryLevel: null,
                                         sdCardStatus: null,
@@ -341,7 +355,8 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                                         initErrors: {
                                             setUtc: initResult.errors?.setUtc,
                                             deviceHealth: initResult.errors?.deviceHealth || []
-                                        }
+                                        },
+                                        connectNotes: gpsNote ? [gpsNote] : undefined,
                                     }
 
                                     autoConnect.transition(device.id, 'ACCEPTED')

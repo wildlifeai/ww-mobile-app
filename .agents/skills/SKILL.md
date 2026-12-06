@@ -62,6 +62,8 @@ off, so a merged branch stays on GitHub until someone deletes it. Three conseque
 1. **`commandRegistry.ts` is the only place BLE commands are defined**, and the only place
    device responses are matched.
 2. **Connecting writes nothing to the device.** Every write belongs to a flow the user opened.
+   The one exception, decided on 6 December 2026 (#601): the scanner's `AI setgps` when an open
+   deployment's camera, in a project that records GPS, is more than 1 m from its location.
 3. **The device sleeps after about a second and drops the link after about a minute.** Assume
    asleep after any disconnect.
 4. **The project owns the camera's settings, the device is where they land.** A setting with no

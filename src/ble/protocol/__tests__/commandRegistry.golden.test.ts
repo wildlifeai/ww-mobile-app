@@ -121,6 +121,17 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
         accepts: 'Device GPS set',
         rejects: ['Error: GPS string too long.', 'Error: going to sleep, try again.'],
     },
+    // prvGetgps() and exif_gps.c (Seeed dev 72c2c7e2): what that setgps
+    // sets comes back as the second line, the firmware's defaults as the third (#601)
+    getgps: {
+        wire: 'AI getgps',
+        accepts: [
+            'Device Location: 45°30\'6.5" S 167°45\'0.12" E 320.50m above sea level',
+            'Device Location: 0°0\'0.0" N 0°0\'0.0" E 0.0m above sea level',
+            'Device Location: 0°0\'0" N 0°0\'0" E 0m above sea level',
+        ],
+        rejects: 'Unrecognised',
+    },
     setop: {
         args: [{ index: 26, value: 0 }],
         wire: 'AI setop 26 0',

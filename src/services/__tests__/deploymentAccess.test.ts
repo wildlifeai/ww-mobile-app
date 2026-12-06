@@ -4,7 +4,7 @@
  * why not and who can. The rules are roleAccess.ts's, from ww-backend's
  * deployments policies.
  */
-import { endRefusal, mayChangeDeployment, projectsToDeployInto, startRefusal } from '../deploymentAccess'
+import { endRefusal, locationRefusal, mayChangeDeployment, projectsToDeployInto, startRefusal } from '../deploymentAccess'
 import { getSupabaseClient } from '../supabase'
 import { resetFakeDatabase, seedRows } from '../../../tests/setup/helpers/fakeDatabase'
 
@@ -173,5 +173,37 @@ describe('mayChangeDeployment', () => {
 		expect(await mayChangeDeployment(ME, mine)).toBe(false)
 		seedRows('user_roles', [role('project_viewer', 'project', 'p-1')])
 		expect(await mayChangeDeployment(ME, mine)).toBe(false)
+	})
+})
+
+describe('locationRefusal (#601)', () => {
+	it('lets any member correct any deployment in the project, as set_deployment_location does', async () => {
+		seedRows('user_roles', [role('project_member', 'project', 'p-1'), role('project_admin', 'project', 'p-2')])
+		expect(await locationRefusal(ME, 'p-1')).toBeNull()
+		expect(await locationRefusal(ME, 'p-2')).toBeNull()
+
+		resetFakeDatabase()
+		seedRows('user_roles', [role('ww_admin', 'system', null)])
+		expect(await locationRefusal(ME, 'p-1')).toBeNull()
+	})
+
+	it('stops a viewer, naming the project', async () => {
+		seedRows('user_roles', [role('project_viewer', 'project', 'p-1')])
+
+		expect(await locationRefusal(ME, 'p-1')).toBe(
+			`You are a viewer in "Sinbad Gully", and viewers cannot change a deployment's location.`
+		)
+	})
+
+	it('stops an account with no role in the project, and one whose roles have not synced', async () => {
+		seedRows('user_roles', [role('project_member', 'project', 'p-2')])
+		expect(await locationRefusal(ME, 'p-1')).toBe(
+			`You are not a member of "Sinbad Gully", so you cannot change this deployment's location.`
+		)
+
+		resetFakeDatabase()
+		expect(await locationRefusal(ME, 'p-1')).toMatch(/^Your roles have not reached this phone yet/)
+		expect(await locationRefusal(null, 'p-1')).toMatch(/^Your roles have not reached this phone yet/)
+		expect(getSupabaseClient).not.toHaveBeenCalled()
 	})
 })

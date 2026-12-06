@@ -17,7 +17,7 @@ import database from '../database'
 import UserRole from '../database/models/UserRole'
 import Project from '../database/models/Project'
 import User from '../database/models/User'
-import { mayCreateDeployment, mayUpdateDeployment, mayUpdateProject, projectRoleIn } from './roleAccess'
+import { mayCorrectDeploymentLocation, mayCreateDeployment, mayUpdateDeployment, mayUpdateProject, projectRoleIn } from './roleAccess'
 
 export const START_REFUSED_TITLE = 'Cannot Start Monitoring'
 export const END_REFUSED_TITLE = 'Cannot End This Deployment'
@@ -48,7 +48,7 @@ const projectLabel = async (projectId: string): Promise<string> => {
 }
 
 /** A name from the phone's users table, the account's own or the member cache's, or null */
-const personName = async (userId: string): Promise<string | null> => {
+export const personName = async (userId: string): Promise<string | null> => {
 	try {
 		const user = await database.get<User>('users').find(userId)
 		return `${user.firstname || ''} ${user.surname || ''}`.trim() || null
@@ -117,4 +117,20 @@ export async function endRefusal(
 			? `You are a viewer in ${project}, and viewers cannot end deployments.`
 			: `You are not a member of ${project}.`
 	return `${why} Only ${who} can end it.`
+}
+
+/**
+ * Why this account may not correct the deployment's location, or null when it
+ * may (#601): any member of the project, whoever started the deployment and
+ * whether or not it has ended. A viewer may not.
+ */
+export async function locationRefusal(userId: string | null | undefined, projectId: string): Promise<string | null> {
+	const roles = await ownRoles(userId)
+	if (userId && mayCorrectDeploymentLocation(roles, projectId)) return null
+	if (roles.length === 0) return `${ROLES_NOT_ON_PHONE} change this deployment's location. ${SYNC_THEN_RETRY}`
+
+	const project = await projectLabel(projectId)
+	return projectRoleIn(roles, projectId) === 'project_viewer'
+		? `You are a viewer in ${project}, and viewers cannot change a deployment's location.`
+		: `You are not a member of ${project}, so you cannot change this deployment's location.`
 }

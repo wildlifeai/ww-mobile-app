@@ -271,6 +271,55 @@ export const DeploymentService = {
     },
 
     /**
+     * Correct a deployment's location (#601): a correction for the whole
+     * deployment, open or ended, never a move, since a camera that moved is a
+     * new deployment. Written to the phone at once and queued, so it works
+     * offline and goes up at the next sync.
+     *
+     * The UPDATE always carries the point whole, latitude, longitude, altitude
+     * and accuracy, and the time it was made as `location_changed_at`: with it,
+     * push_changes passes them to `set_deployment_location`, which any project
+     * member may call and where the later correction wins (ww-backend issue
+     * 416). Nothing else is in it, so a member who did not start the
+     * deployment, whom RLS refuses the rest of the row, still counts as
+     * applied. `location_changed_by` is the server's to set from the caller,
+     * and is locked against clients; the phone keeps it for "Changed by" until
+     * the pull brings the server's.
+     */
+    correctLocation: async (
+        deploymentId: string,
+        userId: string,
+        location: { latitude: number; longitude: number; altitude: number | null; accuracy: number | null },
+        changedAt: Date = new Date(),
+    ): Promise<Deployment> => {
+        log('[DeploymentService] Correcting the location of deployment:', deploymentId)
+
+        const corrected = await database.write(async () => {
+            const deployment = await database.get<Deployment>('deployments').find(deploymentId)
+            const [updateOp, outboxOp] = prepareDeploymentUpdate(
+                deployment,
+                userId,
+                (record) => {
+                    record.latitude = location.latitude
+                    record.longitude = location.longitude
+                    record.altitude = location.altitude ?? undefined
+                    record.accuracy = location.accuracy ?? undefined
+                    record.locationChangedAt = changedAt.toISOString()
+                    record.locationChangedBy = userId
+                    record.modifiedBy = userId
+                },
+                LOCATION_CORRECTION_COLUMNS,
+            )
+            await database.batch(updateOp, outboxOp)
+            return deployment
+        })
+
+        SupabaseSyncService.requestSync()
+
+        return corrected
+    },
+
+    /**
      * Get deployment by ID
      */
     getDeploymentById: async (id: string): Promise<Deployment | undefined> => {
@@ -577,13 +626,16 @@ export function prepareDeploymentUpdate(
     deployment: Deployment,
     userId: string,
     change: (record: Deployment) => void,
+    // Columns sent whether or not they changed, so the server gets them together
+    alwaysSend: readonly string[] = [],
 ): [Deployment, SyncOutbox] {
     const before = mapModelToPayload(deployment)
     // prepareUpdate applies the change to the record at once, and stamps updated_at
     const updateOp = deployment.prepareUpdate(change)
     const after = mapModelToPayload(deployment)
     const changed = Object.fromEntries(
-        Object.entries(after).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key]))
+        Object.entries(after).filter(([key, value]) =>
+            alwaysSend.includes(key) || JSON.stringify(value) !== JSON.stringify(before[key]))
     )
     const outboxOp = OutboxService.recordOperation({
         operation: 'UPDATE',
@@ -595,10 +647,15 @@ export function prepareDeploymentUpdate(
     return [updateOp, outboxOp]
 }
 
+/** What a location correction sends, changed or not, besides id and updated_at (#601) */
+export const LOCATION_CORRECTION_COLUMNS = ['latitude', 'longitude', 'altitude', 'accuracy', 'location_changed_at'] as const
+
 /**
  * Helper to map model to plain object for sync (snake_case): the whole
  * record, for a CREATE. An update sends only what it changed, through
- * prepareDeploymentUpdate.
+ * prepareDeploymentUpdate. `location_changed_at` goes only once the phone has
+ * one, so it reaches the server with this phone's own corrections and never
+ * with a record that merely carries the server's (#601).
  */
 export function mapModelToPayload(model: Deployment): any {
     return {
@@ -627,6 +684,7 @@ export function mapModelToPayload(model: Deployment): any {
             : (model.cameraLocationImagePaths || null),
         latitude: model.latitude || null,
         longitude: model.longitude || null,
+        ...(model.locationChangedAt ? { location_changed_at: model.locationChangedAt } : {}),
 
         // Device Snapshot Fields
         camera_model: model.cameraModel || null,

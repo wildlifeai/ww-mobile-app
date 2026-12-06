@@ -24,6 +24,9 @@ import database from '../../database'
 import Deployment from '../../database/models/Deployment'
 import { logError, log } from '../../utils/logger'
 import { formatSessionDate, formatSessionDuration } from '../../utils/sessionTimes'
+import { locationRefusal } from '../../services/deploymentAccess'
+import { useAppSelector } from '../../redux'
+import { selectCurrentUser } from '../../redux/slices/authSlice'
 
 import { RootStackParamList } from '../../navigation/types'
 import { NativeStackNavigationProp } from '@react-navigation/native-stack'
@@ -39,6 +42,9 @@ export const DeviceMonitoringSummaryScreen = () => {
 
     const [deviceWithStatus, setDeviceWithStatus] = useState<DeviceWithStatus | undefined>()
     const [loading, setLoading] = useState(true)
+    const user = useAppSelector(selectCurrentUser)
+    // Whether this account may correct the shown deployment's location, a member's or admin's (#601)
+    const [mayCorrectLocation, setMayCorrectLocation] = useState(false)
 
     const loadDeviceData = useCallback(async () => {
         let targetId = paramDeviceId
@@ -72,6 +78,18 @@ export const DeviceMonitoringSummaryScreen = () => {
     useEffect(() => {
         loadDeviceData()
     }, [loadDeviceData])
+
+    const shownDeployment = deviceWithStatus?.status === 'deployed' && deviceWithStatus.activeDeployment
+        ? deviceWithStatus.activeDeployment
+        : deviceWithStatus?.lastDeployment
+    useEffect(() => {
+        let mounted = true
+        if (!shownDeployment) return
+        locationRefusal(user?.id, shownDeployment.projectId)
+            .then(refusal => { if (mounted) setMayCorrectLocation(refusal === null) })
+            .catch(err => logError('[DeviceMonitoringSummary] Role check failed:', err))
+        return () => { mounted = false }
+    }, [shownDeployment, user?.id])
 
     // Set title
     useLayoutEffect(() => {
@@ -189,6 +207,16 @@ export const DeviceMonitoringSummaryScreen = () => {
                                         {formatSessionDate(displayDeployment.deploymentEnd)}
                                     </Text>
                                 </View>
+                            )}
+
+                            {mayCorrectLocation && (
+                                <WWButton
+                                    mode="text"
+                                    icon="map-marker"
+                                    onPress={() => navigation.navigate('DeploymentLocation', { deploymentId: displayDeployment.id })}
+                                >
+                                    <Text>Correct location</Text>
+                                </WWButton>
                             )}
 
                             {/* Site photos taken at deployment; tap one to open it */}

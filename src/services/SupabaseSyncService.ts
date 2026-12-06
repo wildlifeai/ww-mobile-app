@@ -2084,6 +2084,9 @@ class SupabaseSyncService {
                         rec.altitude = row.altitude ?? undefined
                         rec.accuracy = row.accuracy ?? undefined
                         rec.locationDescription = row.location_description ?? undefined
+                        // The last correction, by whom and when (#601)
+                        rec.locationChangedAt = row.location_changed_at ?? null
+                        rec.locationChangedBy = row.location_changed_by ?? null
 
                         rec.cameraLocationImagePaths = row.camera_location_image_paths
                         rec.cameraHeight = row.camera_height ?? undefined
@@ -2142,6 +2145,8 @@ class SupabaseSyncService {
                         rec.altitude = row.altitude ?? undefined
                         rec.accuracy = row.accuracy ?? undefined
                         rec.locationDescription = row.location_description ?? undefined
+                        rec.locationChangedAt = row.location_changed_at ?? null
+                        rec.locationChangedBy = row.location_changed_by ?? null
 
                         rec.cameraLocationImagePaths = row.camera_location_image_paths
                         rec.cameraHeight = row.camera_height ?? undefined
