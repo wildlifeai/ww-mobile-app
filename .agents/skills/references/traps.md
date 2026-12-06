@@ -178,6 +178,13 @@ file is the list of things that look like an app bug and are not, and the revers
 
 ## Screens and navigation
 
+- **Every expo-location request can open Google's "turn on Location Accuracy" dialog.** With
+  Google Location Accuracy off, `getCurrentPositionAsync` and `watchPositionAsync` show it unless
+  the call passes `mayShowUserSettingsDialog: false`, and a No, thanks fails the request. A hook
+  that retries on failure then shows it again at once: the Map tab looped that way until #660
+  (6 December 2026), and only Turn on got out. The Map tab now never asks, and
+  `useGPSLocation` asks at most once per screen, on its first high-accuracy request. A new
+  location request passes `false` unless it is that one.
 - **The stack's header is `components/NavigationBar.tsx`, not the native one, so a header
   option it does not render is dropped without a warning.** `headerRight` was dropped that
   way until 21 September 2026 (#302): the screen set it, the type-check passed, and the phone
