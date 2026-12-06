@@ -1,12 +1,23 @@
 import { bleEventBus, BleEvent } from './eventBus';
 import { ExtendedPeripheral } from '../../redux/slices/devicesSlice';
-import { AI_REPLY_BACKSTOP_MS, CommandContext, isAiNoAnswerTimeout, isAiNotResponding, isCameraBusy, isSleepRefusal } from './commandRegistry';
+import {
+  AI_REPLY_BACKSTOP_MS,
+  BleFirmwareVersion,
+  CommandContext,
+  compareBleFirmwareVersions,
+  isAiNoAnswerTimeout,
+  isAiNotResponding,
+  isCameraBusy,
+  isSleepRefusal,
+  parseBleFirmwareVersion,
+} from './commandRegistry';
 import { logWarn } from '../../utils/logger';
 import { BLE_PROTOCOL_RETRIES, BLE_PROTOCOL_TIMINGS } from './protocolConstants';
 import { bleTransport } from './bleTransportController';
 import { writeToDevice } from '../transport';
 import { DeviceSignal } from './deviceSignals';
 import { opCache } from './opCache';
+import { bleVersionCache } from './bleVersionCache';
 import { SLEEP_REFUSAL_WAIT_MS, sleepRefusalResends } from './deviceSleep';
 
 export { SLEEP_REFUSAL_WAIT_MS };
@@ -211,6 +222,23 @@ function isRetryable(error: Error): boolean {
   return true;
 }
 
+/**
+ * The first BLE (nRF) firmware on which "AI processor not responding" means
+ * the AI processor is hung, so a command that ends on it is not sent again
+ * (#644, decided 6 December 2026). ww-hardware issue 98 (BLE 0.30.65): every
+ * app write ends with exactly one line, and the BLE processor's own `sdused`
+ * no longer sends the line. ww-hardware issue 99 (BLE 0.30.66, with Seeed PR
+ * 317 on the AI side): an AI reply is told from an unprompted line by its I2C
+ * message type, and a reply that comes after the line is dropped. Change the
+ * floor here and nowhere else.
+ */
+export const MIN_BLE_FIRMWARE_NOT_RESPONDING_IS_HANG = '0.30.66';
+
+const NOT_RESPONDING_IS_HANG_FLOOR = parseBleFirmwareVersion(MIN_BLE_FIRMWARE_NOT_RESPONDING_IS_HANG) as BleFirmwareVersion;
+
+/** `0.30.66`, whatever padding the camera's `ver` reply used. */
+const formatBleVersion = (v: BleFirmwareVersion): string => `${v.major}.${v.minor}.${v.patch}`;
+
 export async function runCommandPipeline<T>(
   peripheral: ExtendedPeripheral,
   commandConstructor: () => CommandContext<T>,
@@ -243,10 +271,13 @@ export async function runCommandPipeline<T>(
       try {
         sleepRefusals.sending();
         const result = await runCommand(peripheral, commandConstructor, options?.signal);
-        // One choke point for the op cache, so every caller benefits and no
-        // writer can forget it: `getops` fills it, `setop` patches the value
-        // the device has just confirmed (the command only resolves on that
-        // confirmation), and anything unparseable drops the array.
+        // One choke point for the op cache and the BLE version, so every
+        // caller benefits and no writer can forget them: `getops` fills the op
+        // cache, `setop` patches the value the device has just confirmed (the
+        // command only resolves on that confirmation), and anything
+        // unparseable drops the array. `version` (`ver`) records the BLE
+        // firmware the resend rule below reads, and a reading that does not
+        // parse drops it.
         if (context.name === 'getops') {
           opCache.set(peripheral.id, result as unknown as string[]);
         } else if (context.name === 'setop') {
@@ -256,6 +287,8 @@ export async function runCommandPipeline<T>(
           } else {
             opCache.invalidate(peripheral.id);
           }
+        } else if (context.name === 'version') {
+          bleVersionCache.record(peripheral.id, result as unknown as string);
         }
         return result;
       } catch (error: any) {
@@ -273,30 +306,45 @@ export async function runCommandPipeline<T>(
           if (slept) continue;
         }
 
-        // An `AI ` command the camera did not answer (#615), sent again once at
-        // most, if the command retries at all:
-        // - "AI processor not responding" is not always a hang until
-        //   ww-hardware issues 98 and 99 are in production. It also ends the
-        //   BLE processor's own `sdused`, with ours queued behind it, an AI
-        //   processor still booting after a reset, or an unprompted line taken
-        //   as the reply. A second one ends the command.
-        // - Neither the reply nor the line by AI_REPLY_BACKSTOP_MS: the camera
-        //   dropped the write without a word. The BLE processor drops one that
-        //   lands while it handles the one before, and 0.30.63 and older drop
-        //   one that crosses Sleep.
+        // An `AI ` command the camera did not answer (#615, #644):
+        // - "AI processor not responding", by the camera's BLE firmware, as
+        //   this connection's last `ver` read it (bleVersionCache):
+        //   - MIN_BLE_FIRMWARE_NOT_RESPONDING_IS_HANG (0.30.66) or later: the
+        //     AI processor is hung. The command ends on the first line and is
+        //     not sent again.
+        //   - Older, or not read on this connection: the line is not always a
+        //     hang. It also ends the BLE processor's own `sdused`, with ours
+        //     queued behind it, an AI processor still booting after a reset,
+        //     or an unprompted line taken as the reply. A command that retries
+        //     at all is sent once more, and the second line ends it.
+        // - Neither the reply nor the line by AI_REPLY_BACKSTOP_MS, on any
+        //   firmware: the camera dropped the write without a word. Sent again
+        //   once at most, if the command retries at all. BLE 0.30.64 and older
+        //   drop a write that lands while they handle the one before (0.30.65
+        //   answers it `Busy`), and 0.30.63 and older one that crosses Sleep.
         if (isCameraBusy(error)) {
           logWarn(`[BLE] ${context.name}: "Busy", the camera did not take it`);
         }
         const noAnswer = isAiNoAnswerTimeout(error);
         const notResponding = isAiNotResponding(error);
-        const resendsAllowed = noAnswer || notResponding ? Math.min(maxRetries, 1) : maxRetries;
+        const bleVersion = notResponding ? bleVersionCache.get(peripheral.id) : null;
+        const lineIsHang = bleVersion !== null && compareBleFirmwareVersions(bleVersion, NOT_RESPONDING_IS_HANG_FLOOR) >= 0;
+        let resendsAllowed = maxRetries;
+        if (noAnswer) {
+          resendsAllowed = Math.min(maxRetries, 1);
+        } else if (notResponding) {
+          resendsAllowed = lineIsHang ? 0 : Math.min(maxRetries, 1);
+        }
+        const willResend = attempt < resendsAllowed && isRetryable(error);
         if (noAnswer) {
           logWarn(`[BLE] ${context.name}: no reply and no "AI processor not responding" from the camera in ${AI_REPLY_BACKSTOP_MS / 1000} s`);
         } else if (notResponding) {
-          logWarn(`[BLE] ${context.name}: "AI processor not responding"${attempt < resendsAllowed ? ', sending it once more' : ''}`);
+          const ble = bleVersion ? `BLE ${formatBleVersion(bleVersion)}` : 'BLE version unknown';
+          const next = willResend ? ', sending it once more' : lineIsHang ? ', not sent again' : '';
+          logWarn(`[BLE] ${context.name}: "AI processor not responding" (${ble})${next}`);
         }
 
-        if (attempt >= resendsAllowed || !isRetryable(error)) {
+        if (!willResend) {
           throw error;
         }
 

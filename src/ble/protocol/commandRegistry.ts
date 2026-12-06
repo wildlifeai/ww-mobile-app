@@ -268,7 +268,7 @@ interface AiNotRespondingMark {
   aiNotResponding?: true;
 }
 
-/** Whether `error` is a command that AI_NOT_RESPONDING_LINE ended. runCommandPipeline sends one once more at most. */
+/** Whether `error` is a command that AI_NOT_RESPONDING_LINE ended. runCommandPipeline sends one once more at most, and never on BLE 0.30.66 or later. */
 export const isAiNotResponding = (error: unknown): boolean =>
   error instanceof Error && (error as Error & AiNotRespondingMark).aiNotResponding === true;
 
@@ -406,12 +406,13 @@ export function createMultiLineCommand<T>(
  * CAMERA_BUSY_MSG (`isCameraBusy`). AI_NOT_RESPONDING_LINE ends an `AI `
  * command, with an error that says AI_NOT_ANSWERING_MSG (`isAiNotResponding`).
  * No normal reply takes the BLE processor's 10 s, so the line means the AI
- * processor is hung, or the command was dropped (#615). Until ww-hardware
- * issues 98 and 99 are in production it can also be the end of the BLE
- * processor's own `sdused`, so runCommandPipeline sends a command that retries
- * at all once more on it. A late reply changes nothing once the line has
- * ended the command. A command the BLE processor answers itself never takes
- * the line.
+ * processor is hung, or the command was dropped (#615). On BLE firmware older
+ * than 0.30.66 (ww-hardware issues 98 and 99) it can also be the end of the
+ * BLE processor's own `sdused`, so runCommandPipeline sends a command that
+ * retries at all once more on it there, and on a camera whose version it has
+ * not read (MIN_BLE_FIRMWARE_NOT_RESPONDING_IS_HANG, #644). A late reply
+ * changes nothing once the line has ended the command. A command the BLE
+ * processor answers itself never takes the line.
  *
  * The app's own timer for an `AI ` command is AI_REPLY_BACKSTOP_MS at least,
  * so the line always comes first; on a hung AI processor the bench saw the
