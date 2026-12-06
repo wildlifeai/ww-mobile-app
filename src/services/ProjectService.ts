@@ -587,6 +587,7 @@ class ProjectService {
 				...burstColumns(model),
 				detection_threshold_pct: detectionThresholdColumn(model),
 				gbif_dataset_key: null, // set on the website for GBIF publishing, never stored on the phone
+				restoration_site: model.restorationSite ?? false, // set on the website for the GBF report
 				// Computed fields
 				member_count: memberCount,
 				deployment_count: deploymentCount,
@@ -634,6 +635,7 @@ class ProjectService {
 			...burstColumns(model),
 			detection_threshold_pct: detectionThresholdColumn(model),
 			gbif_dataset_key: null, // set on the website for GBIF publishing, never stored on the phone
+			restoration_site: model.restorationSite ?? false, // set on the website for the GBF report
 		}
 	}
 }
