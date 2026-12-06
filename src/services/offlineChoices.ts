@@ -21,7 +21,7 @@ import { Q } from '@nozbe/watermelondb'
 import database from '../database'
 import Deployment from '../database/models/Deployment'
 import { getStoredUserId } from './auth'
-import { DEPLOYMENT_STATUS } from './DeploymentService'
+import { openDeploymentClauses } from './deploymentStatus'
 import { isGoneFromServer } from './goneFromServer'
 import ProjectService from './ProjectService'
 import { logWarn } from '../utils/logger'
@@ -144,7 +144,7 @@ export async function setFirmwareKept(kept: boolean): Promise<void> {
 
 /** The deployments monitoring now, as the device screens count them ("Currently Monitoring"). */
 async function activeDeployments(projectIds?: string[]): Promise<Deployment[]> {
-    const conditions = [Q.where('deployment_status_id', DEPLOYMENT_STATUS.STARTED)]
+    const conditions = [...openDeploymentClauses()]
     if (projectIds) conditions.push(Q.where('project_id', Q.oneOf(projectIds)))
     return database.get<Deployment>('deployments').query(...conditions).fetch()
 }

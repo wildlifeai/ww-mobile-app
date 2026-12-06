@@ -131,8 +131,10 @@ BLE initialization happens **upstream** in the Scanner connection flow, and the 
 > [!NOTE]
 > **A deployed device never reaches any of this.** `useDeviceDiscovery` checks
 > `getActiveDeploymentForDeviceId` first and routes an active deployment straight to Stop
-> Monitoring. That is the phone's own record; an open deployment the phone does not hold is
-> asked of the server when the user taps Start Monitoring (#448, below).
+> Monitoring. Active means started with no end, the server's rule (`deploymentStatus.ts`,
+> #681): a started deployment that has an end is ended, whatever its status says. That is the
+> phone's own record; an open deployment the phone does not hold is asked of the server when
+> the user taps Start Monitoring (#448, below).
 
 **The factory reset happens once, in the Start Monitoring pipeline** (`pipeline.resetOps`, step 5 below), after the user has decided to deploy. It is the guarantee that nothing leaks from a previous deployment or an Engineer Console session (test-mode bits, extended inactivity timeout, flash overrides, intervals). A refused write there aborts the deployment; it is not a warning. The reset writes `FACTORY_DEFAULTS`, which since #304 holds `SLOT_SWITCH` (OP 26) = 0 and `AE_CHECK_INTERVAL` (OP 24) = 0, so **a deployment stays on the camera it started on** and schedules no periodic light wake. It was the other way round until then, and every camera the app had touched switched images on the light verdict. Choosing the camera for a site is manual until that becomes a project setting. See [Light-Sensor.md](../resources/Light-Sensor.md).
 

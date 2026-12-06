@@ -187,6 +187,12 @@ version for humans is
   `push_changes` writes a device's `name` every time and the column is NOT NULL (#620). A
   `CREATE` is still the whole record. The outbox never merges two changes to one row: each goes
   up as its own row, oldest first.
+- **A deployment is open while it is started and has no end (#681).** Ask
+  `isOpenDeployment` or `openDeploymentClauses`, and `endedDeploymentClauses` for the last
+  session, all in `deploymentStatus.ts`; never `deployment_status_id` alone. Deployments ended
+  between January and May 2026 kept the started status, and the server's constraint counts
+  only the end. An end at or before 1 s after the epoch is no end. The module is separate from
+  `DeploymentService` so a test that mocks the service still gets the real rule.
 - **A deployment or device the server deletes or takes away leaves the phone (#411)**, from the
   `deleted` lists of `pull_changes` (`applyServerDeletions`), unless it holds work not yet
   uploaded: then it stays, marked `GONE_FROM_SERVER`, and nothing more is uploaded for it. A

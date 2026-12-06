@@ -22,7 +22,7 @@
  * nothing either.
  */
 import { commandRegistry, DeviceLocation, deviceLocationText } from '../protocol/commandRegistry'
-import { DEPLOYMENT_STATUS } from '../../services/DeploymentService'
+import { isOpenDeployment } from '../../services/deploymentStatus'
 import { calculateDistance, formatGPSString } from '../../utils/gpsUtils'
 import { log, logWarn } from '../../utils/logger'
 import type { BleSession } from '../session/createBleSession'
@@ -33,6 +33,7 @@ export const GPS_IN_STEP_METRES = 1
 /** What a deployment holds of its location, open or ended */
 export interface DeploymentGpsSource {
     deploymentStatusId?: number | null
+    deploymentEnd?: Date | null
     latitude?: number | null
     longitude?: number | null
     altitude?: number | null
@@ -48,7 +49,7 @@ export interface CameraGpsPoint {
 /** The point the camera should carry for this deployment, or null when it should be sent none */
 export function deploymentGpsPoint(deployment: DeploymentGpsSource, recordGpsInImages: boolean): CameraGpsPoint | null {
     if (!recordGpsInImages) return null
-    if (deployment.deploymentStatusId !== DEPLOYMENT_STATUS.STARTED) return null
+    if (!isOpenDeployment(deployment)) return null
     if (typeof deployment.latitude !== 'number' || typeof deployment.longitude !== 'number') return null
     return { latitude: deployment.latitude, longitude: deployment.longitude, altitude: deployment.altitude ?? 0 }
 }

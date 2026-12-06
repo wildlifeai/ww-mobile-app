@@ -607,7 +607,7 @@ switch, a switch for each project this account belongs to (the Projects list's r
 total. The rules are in `services/offlineChoices.ts`:
 
 - **A project nobody has set is on once this phone has seen it with an active deployment**
-  (`deployment_status_id` started, as the device screens count "Currently Monitoring"), and
+  (started with no end, as the device screens count "Currently Monitoring", #681), and
   stays on after that deployment ends, so ending the last deployment at a site does not take
   the model from the next camera deployed there without a signal. A project this phone never
   saw active is off. A switch overrides that either way, for good. The phone records a project

@@ -4,7 +4,7 @@ import Device from '../database/models/Device'
 import Deployment from '../database/models/Deployment'
 import { DeviceStatus, DeviceWithStatus } from '../types/device'
 import OutboxService from './OutboxService'
-import { DEPLOYMENT_STATUS } from './DeploymentService'
+import { endedDeploymentClauses, openDeploymentClauses } from './deploymentStatus'
 
 import { isKnownOffline } from './connectivityWatch'
 import { DeviceRow, fetchDeviceRowByBluetoothId, prepareDeviceRow } from './serverDevices'
@@ -82,7 +82,7 @@ export const DeviceService = {
         const deploymentsCollection = database.get<Deployment>('deployments')
         const activeDeployments = await deploymentsCollection.query(
             Q.where('device_id', deviceId),
-            Q.where('deployment_status_id', DEPLOYMENT_STATUS.STARTED)
+            ...openDeploymentClauses()
         ).fetch()
 
         if (activeDeployments.length > 0) {
@@ -92,7 +92,7 @@ export const DeviceService = {
         // Check if any ended deployment exists
         const endedDeployments = await deploymentsCollection.query(
             Q.where('device_id', deviceId),
-            Q.where('deployment_status_id', DEPLOYMENT_STATUS.ENDED),
+            ...endedDeploymentClauses(),
             Q.sortBy('deployment_end', Q.desc),
             Q.take(1)
         ).fetch()
@@ -119,7 +119,8 @@ export const DeviceService = {
         if (status === 'deployed') {
             const deployments = await deploymentsCollection.query(
                 Q.where('device_id', deviceId),
-                Q.where('deployment_status_id', DEPLOYMENT_STATUS.STARTED)
+                ...openDeploymentClauses(),
+                Q.sortBy('deployment_start', Q.desc)
             ).fetch()
             activeDeployment = deployments[0]
         }
@@ -128,7 +129,7 @@ export const DeviceService = {
         let lastDeployment: Deployment | undefined
         const endedDeployments = await deploymentsCollection.query(
             Q.where('device_id', deviceId),
-            Q.where('deployment_status_id', DEPLOYMENT_STATUS.ENDED),
+            ...endedDeploymentClauses(),
             Q.sortBy('deployment_end', Q.desc),
             Q.take(1)
         ).fetch()
