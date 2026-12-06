@@ -23,7 +23,13 @@ export const useDeepLinking = () => {
 			log("Processing deep link:", url)
 
 			// Parse the URL
-			const { path, queryParams } = Linking.parse(url)
+			const { scheme, hostname, path: urlPath, queryParams } = Linking.parse(url)
+			// To expo-linking a custom scheme's first segment is the host:
+			// wildlifewatcher://reset-password has the host reset-password and no
+			// path, so read the two together (#666). A web link's host is the site.
+			const path = scheme === "http" || scheme === "https"
+				? urlPath
+				: [hostname, urlPath].filter(Boolean).join("/")
 			log("Parsed URL:", { path, queryParams })
 
 			// Parse fragment parameters (Supabase uses # instead of ?)

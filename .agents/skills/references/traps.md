@@ -198,11 +198,11 @@ file is the list of things that look like an app bug and are not, and the revers
   `initialRouteName` causes in 7, are in
   [01-TECHNOLOGY-STACK.md](../../../documentation/onboarding/01-TECHNOLOGY-STACK.md#navigate-goes-back-only-when-asked).
 - **expo-linking's `parse` reads a custom scheme's first segment as the host, not the path.**
-  `useDeepLinking` decides on `path`, so `wildlifewatcher://auth/reset-password` reaches
-  ForgotPassword and `wildlifewatcher://reset-password` reaches nothing (path `null`), on 6
-  and 7 alike. The website's App Link (`https://wildlifewatcher.ai/reset-password`) and the
-  sign-up link (`wildlifewatcher://auth/callback`) are unaffected. `useDeepLinking.test.ts`
-  fakes `parse` and cannot show it; `linking.test.tsx` uses the real one (December 2026).
+  `wildlifewatcher://reset-password` parses as host `reset-password` and path `null`, so
+  `useDeepLinking` reads a custom scheme's host and path together; deciding on `path` alone
+  left that link opening nothing (#666). A web link's host is the site, so it reads the path
+  only. `useDeepLinking.test.ts` fakes `parse` and cannot show it; `linking.test.tsx` uses the
+  real one.
 - **The "Offline Mode" banner is drawn once, above the navigation, so never add one to a
   screen.** `OfflineAwareRoot` in `components/ui/OfflineIndicator.tsx` renders it under the status
   bar and puts the navigation in a nested `SafeAreaProvider`, which measures insets for its own
