@@ -29,7 +29,7 @@ export const useEngineerConsoleActions = ({
             }
         }
         // Return to Devices tab
-        navigation.navigate('Home', { initialTab: 'devices' })
+        navigation.navigate('Home', { initialTab: 'devices' }, { pop: true })
     }, [device, disconnectDevice, navigation])
 
     // Handle Hardware Back Button, only while the console is on top. A flow
@@ -113,11 +113,11 @@ export const useEngineerConsoleActions = ({
             return
         }
         if (cmdName === CommandNames.UPDATE_HIMAX_FIRMWARE) {
-            navigation.navigate('FirmwareUpdateScreen', { deviceId: device?.id, target: 'himax' })
+            navigation.navigate('FirmwareUpdateScreen', { deviceId: device?.id, target: 'himax' }, { pop: true })
             return
         }
         if (cmdName === CommandNames.UPDATE_BLE_FIRMWARE) {
-            navigation.navigate('FirmwareUpdateScreen', { deviceId: device?.id, target: 'ble' })
+            navigation.navigate('FirmwareUpdateScreen', { deviceId: device?.id, target: 'ble' }, { pop: true })
             return
         }
         if (cmdName === CommandNames.FILE_TRANSFER_TEST) {

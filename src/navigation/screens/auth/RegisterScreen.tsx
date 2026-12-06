@@ -61,7 +61,7 @@ export const Register = () => {
 				Alert.alert(
 					"Registration Successful",
 					"Please check your email and click the confirmation link to activate your account.",
-					[{ text: "OK", onPress: () => navigation.navigate("Login") }],
+					[{ text: "OK", onPress: () => navigation.navigate("Login", undefined, { pop: true }) }],
 				)
 				return
 			}
@@ -223,7 +223,7 @@ export const Register = () => {
 					<Button
 						mode="text"
 						testID="login-navigation-button"
-						onPress={() => navigation.navigate("Login")}
+						onPress={() => navigation.navigate("Login", undefined, { pop: true })}
 						style={styles.textButton}
 						disabled={isLoading}
 					>

@@ -88,7 +88,7 @@ describe("FirmwareStatusScreen with both processors up to date", () => {
 		expect(screen.getAllByText("Reinstall")).toHaveLength(2)
 
 		await fireEvent.press(screen.getAllByText("Reinstall")[1])
-		expect(mockNavigate).toHaveBeenCalledWith("FirmwareUpdateScreen", expect.objectContaining({ target: "himax" }))
+		expect(mockNavigate).toHaveBeenCalledWith("FirmwareUpdateScreen", expect.objectContaining({ target: "himax" }), { pop: true })
 	})
 
 	it("keeps Update when the version is unknown", async () => {
@@ -141,7 +141,7 @@ describe("FirmwareStatusScreen with both processors behind", () => {
 		expect(screen.getByText("Update the AI processor first")).toBeTruthy()
 		expect(screen.getAllByText("Update")).toHaveLength(1)
 		await fireEvent.press(screen.getByText("Update"))
-		expect(mockNavigate).toHaveBeenCalledWith("FirmwareUpdateScreen", expect.objectContaining({ target: "himax" }))
+		expect(mockNavigate).toHaveBeenCalledWith("FirmwareUpdateScreen", expect.objectContaining({ target: "himax" }), { pop: true })
 	})
 
 	it("offers the Bluetooth update once the AI update is half done", async () => {
@@ -151,7 +151,7 @@ describe("FirmwareStatusScreen with both processors behind", () => {
 
 		expect(screen.queryByText("Update the AI processor first")).toBeNull()
 		await fireEvent.press(screen.getByText("Update"))
-		expect(mockNavigate).toHaveBeenCalledWith("FirmwareUpdateScreen", expect.objectContaining({ target: "ble" }))
+		expect(mockNavigate).toHaveBeenCalledWith("FirmwareUpdateScreen", expect.objectContaining({ target: "ble" }), { pop: true })
 		expect(screen.getByText("Finish update")).toBeTruthy()
 	})
 
@@ -163,7 +163,7 @@ describe("FirmwareStatusScreen with both processors behind", () => {
 		expect(screen.queryByText("Update the AI processor first")).toBeNull()
 		// The Bluetooth card comes first
 		await fireEvent.press(screen.getAllByText("Update")[0])
-		expect(mockNavigate).toHaveBeenCalledWith("FirmwareUpdateScreen", expect.objectContaining({ target: "ble" }))
+		expect(mockNavigate).toHaveBeenCalledWith("FirmwareUpdateScreen", expect.objectContaining({ target: "ble" }), { pop: true })
 	})
 })
 

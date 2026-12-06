@@ -134,7 +134,7 @@ describe("useDeepLinking Hook", () => {
 			expect(mockNavigation.navigate).toHaveBeenCalledWith("ForgotPassword", {
 				token: "test-token",
 				mode: "reset",
-			})
+			}, { pop: true })
 		})
 	})
 
@@ -168,7 +168,7 @@ describe("useDeepLinking Hook", () => {
 		await waitFor(() => {
 			expect(mockNavigation.navigate).toHaveBeenCalledWith("Login", {
 				confirmed: true,
-			})
+			}, { pop: true })
 		})
 	})
 
@@ -213,7 +213,7 @@ describe("useDeepLinking Hook", () => {
 		await waitFor(() => {
 			expect(mockNavigation.navigate).toHaveBeenCalledWith("Login", {
 				confirmed: true,
-			})
+			}, { pop: true })
 		})
 	})
 
@@ -254,7 +254,7 @@ describe("useDeepLinking Hook", () => {
 			expect(mockNavigation.navigate).toHaveBeenCalledWith("ForgotPassword", {
 				token: "test-token",
 				mode: "reset",
-			})
+			}, { pop: true })
 		})
 	})
 
@@ -266,7 +266,7 @@ describe("useDeepLinking Hook", () => {
 		await waitFor(() => {
 			expect(mockNavigation.navigate).toHaveBeenCalledWith("Login", {
 				confirmed: true,
-			})
+			}, { pop: true })
 		})
 	})
 
@@ -313,10 +313,10 @@ describe("useDeepLinking Hook", () => {
 			expect(mockNavigation.navigate).toHaveBeenCalledWith("ForgotPassword", {
 				token: "test-token",
 				mode: "reset",
-			})
+			}, { pop: true })
 			expect(mockNavigation.navigate).toHaveBeenCalledWith("Login", {
 				confirmed: true,
-			})
+			}, { pop: true })
 		})
 	})
 })

@@ -88,7 +88,7 @@ export const useEngineerConnect = () => {
             setConnectingDevice(null)
             dispatch(setEngineerConsoleActive(false))
             stopScan()
-            navigation.navigate('FirmwareUpdateScreen', { deviceId: device.id, target: 'ble' })
+            navigation.navigate('FirmwareUpdateScreen', { deviceId: device.id, target: 'ble' }, { pop: true })
             return
         }
 
@@ -104,7 +104,7 @@ export const useEngineerConnect = () => {
                 setDialogState('idle')
                 setConnectingDevice(null)
                 dispatch(setEngineerConsoleActive(false))
-                navigation.navigate('EngineerConsoleScreen', { deviceId: device.id })
+                navigation.navigate('EngineerConsoleScreen', { deviceId: device.id }, { pop: true })
             } else {
                 logError('[EngineerConnect] Connection failed')
                 // Go back to scanning

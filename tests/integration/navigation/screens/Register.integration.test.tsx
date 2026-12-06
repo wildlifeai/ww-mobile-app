@@ -414,7 +414,7 @@ describe("Register Screen Integration Tests", () => {
 		await fireEvent.press(loginButton)
 
 		// Check navigation was called
-		expect(mockNavigate).toHaveBeenCalledWith("Login")
+		expect(mockNavigate).toHaveBeenCalledWith("Login", undefined, { pop: true })
 	})
 
 	test("should disable form elements during loading", async () => {

@@ -256,7 +256,7 @@ prefixes: [prefix, "wildlifewatcher://", "com.wildlife.wildlifewatcher://", ...]
 config: {
   screens: {
     Login: "auth/callback",
-    ForgotPassword: "auth/reset-password",
+    ForgotPassword: "reset-password",
     Register: "auth/confirm",
     Home: "",
   }
@@ -264,12 +264,16 @@ config: {
 ```
 
 The `getStateFromPath` override defers auth routes to `useDeepLinking` to avoid navigation conflicts.
+The `getActionFromState` override makes a link opened while the app runs go back to its screen
+when it is already in the stack (`Home`), as React Navigation 6 did (#636).
+`src/navigation/__tests__/linking.test.tsx` runs each link below, the App Link included, through
+the real navigation container and `useDeepLinking`.
 
 ### Handler (`src/hooks/useDeepLinking.ts`)
 
 Handles two auth deep link flows:
 
-1. **Password reset** (`auth/reset-password`) — Parses both query params and URL fragment params (Supabase uses `#` for tokens), navigates to `ForgotPassword` with `{ token, refreshToken, mode: "reset" }`
+1. **Password reset** (the website's App Link `https://wildlifewatcher.ai/reset-password`, or `wildlifewatcher://auth/reset-password`; `wildlifewatcher://reset-password` reaches nothing, because expo-linking reads its first segment as the host). Parses both query params and URL fragment params (Supabase uses `#` for tokens), navigates to `ForgotPassword` with `{ token, refreshToken, mode: "reset" }`
 2. **Email confirmation** (`auth/callback`) — Navigates to `Login` with `{ confirmed: true }`
 
 ```tsx

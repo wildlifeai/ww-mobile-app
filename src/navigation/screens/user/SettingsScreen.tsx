@@ -79,7 +79,7 @@ export const Settings = () => {
 						description="Replay the getting started walkthrough"
 						left={TutorialIcon}
 						right={ChevronIcon}
-						onPress={() => navigation.navigate("Tutorial")}
+						onPress={() => navigation.navigate("Tutorial", undefined, { pop: true })}
 						testID="tutorial-settings-button"
 					/>
 					<List.Item

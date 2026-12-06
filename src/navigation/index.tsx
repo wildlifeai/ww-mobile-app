@@ -111,7 +111,10 @@ export const MainNavigation = () => {
 
 	return (
 		<AppDrawer>
-			<Stack.Navigator initialRouteName="Home">
+			{/* No initialRouteName: each branch opens on its first screen, Home
+			    included, and React Navigation 7 throws on launch when the name is
+			    not among the screens first rendered, signed out for one (#636). */}
+			<Stack.Navigator>
 				{!["PoweredOn", "Unsupported"].includes(status) ? (
 					<Stack.Screen
 						name="BluetoothProblems"
@@ -192,7 +195,7 @@ export const MainNavigation = () => {
 						<Stack.Screen
 							name="ProjectDevicesScreen"
 							component={ProjectDevicesScreen}
-							options={{ headerBackTitleVisible: false }}
+							options={{ headerBackButtonDisplayMode: 'minimal' }}
 						/>
 						<Stack.Screen
 							name="DeviceDiscovery"

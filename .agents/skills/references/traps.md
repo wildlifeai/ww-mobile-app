@@ -191,6 +191,18 @@ file is the list of things that look like an app bug and are not, and the revers
   showed nothing. `headerTitleAlign: 'left'` was ignored the same way. Both are honoured now;
   anything else (`headerTitle` components, `headerStyle`) still has to be added there before a
   screen can rely on it. Check the phone, not the option name.
+- **Since React Navigation 7 (#636, December 2026) `navigate` pushes a screen that is already
+  in the stack instead of going back to it.** A `navigate` whose target can be lower in the
+  stack passes `{ pop: true }`; without it a drawer link or a `wildlifewatcher://` link pushed
+  a second Home, with a second scanner. Which calls need it, and the launch crash a stale
+  `initialRouteName` causes in 7, are in
+  [01-TECHNOLOGY-STACK.md](../../../documentation/onboarding/01-TECHNOLOGY-STACK.md#navigate-goes-back-only-when-asked).
+- **expo-linking's `parse` reads a custom scheme's first segment as the host, not the path.**
+  `useDeepLinking` decides on `path`, so `wildlifewatcher://auth/reset-password` reaches
+  ForgotPassword and `wildlifewatcher://reset-password` reaches nothing (path `null`), on 6
+  and 7 alike. The website's App Link (`https://wildlifewatcher.ai/reset-password`) and the
+  sign-up link (`wildlifewatcher://auth/callback`) are unaffected. `useDeepLinking.test.ts`
+  fakes `parse` and cannot show it; `linking.test.tsx` uses the real one (December 2026).
 - **The "Offline Mode" banner is drawn once, above the navigation, so never add one to a
   screen.** `OfflineAwareRoot` in `components/ui/OfflineIndicator.tsx` renders it under the status
   bar and puts the navigation in a nested `SafeAreaProvider`, which measures insets for its own

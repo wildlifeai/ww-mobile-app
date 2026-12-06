@@ -30,7 +30,7 @@ export const ProjectDevicesScreen = () => {
         navigation.setOptions({
             title: `Project ${projectName}`,
             headerTitleAlign: 'center',
-            headerBackTitleVisible: false
+            headerBackButtonDisplayMode: 'minimal'
         })
     }, [navigation, projectName, theme.colors.onSurface, theme.colors.onSurfaceVariant])
 
@@ -185,7 +185,7 @@ export const ProjectDevicesScreen = () => {
                     {/* View on Map action (active only) */}
                     {item.isActive && (
                         <TouchableRipple
-                            onPress={() => navigation.navigate('Home', { initialTab: 'maps', selectedDeploymentId: item.activeDeploymentId })}
+                            onPress={() => navigation.navigate('Home', { initialTab: 'maps', selectedDeploymentId: item.activeDeploymentId }, { pop: true })}
                             style={styles.mapButton}
                             borderless
                         >
