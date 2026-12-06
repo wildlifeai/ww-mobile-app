@@ -206,9 +206,12 @@ reinstall, may be a file storage has since replaced, as the ZIP Rat Detection he
 `AiModelService.isDownloaded` makes the same check without the network, so the pre-download
 replaces such a copy while it has a connection.
 
-`OfflinePrefetchService` fills this cache after each sync with the model of every project on
-the phone, and `syncAiModel` stops a deployment whose model is on neither the camera nor the
-card when the files are not in it and cannot be downloaded (#333). See
+`OfflinePrefetchService` fills this cache after each sync with the model of every project kept
+in Settings, Offline, and removes the files of a model no kept project uses (#345). A project
+nobody has set is kept once this phone has seen it with an active deployment, and after that
+deployment ends. `syncAiModel` holds the cache while it runs, and stops a deployment whose
+model is on neither the camera nor the card when the files are not in it and cannot be
+downloaded (#333). See
 [Files for the field](../onboarding/03-DATA-AND-SYNC.md#files-for-the-field).
 
 > [!IMPORTANT]
@@ -232,7 +235,7 @@ file in the model's class order to guarantee this.
 |------|---------|
 | `src/database/models/AiModel.ts`, `src/database/models/AiModelFamily.ts` | The version (op15) and the family (op14) |
 | `src/services/AiModelService.ts` | AI model metadata, label + binary download, registration |
-| `src/services/OfflinePrefetchService.ts` | Downloads every project's model after a sync, so a deployment needs no signal (#333) |
+| `src/services/OfflinePrefetchService.ts` | Downloads the model of each project kept offline after a sync, so a deployment needs no signal (#333, #345) |
 | `src/ble/workflows/deploymentPipeline.ts` | `syncAiModel` owns model state during a deployment. The Engineer Console's Model Validation test (`ModelValidationTestScreen.tsx`) also transfers a model, on the bench |
 | `src/ble/protocol/fileTransfer/` | File transfer pipeline |
 | `src/ble/protocol/commandRegistry.ts` | `loadmodel`, `erasemodel`, `getop` commands |

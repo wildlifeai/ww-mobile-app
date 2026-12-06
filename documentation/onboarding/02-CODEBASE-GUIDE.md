@@ -93,6 +93,7 @@ components/
 ├── FileTransferProgressCard.tsx # A file transfer's progress
 ├── ImagePreviewModal.tsx  # A picture in a popup
 ├── RefusedChangesItem.tsx # Settings: changes the server refused (#461)
+├── OfflineSection.tsx     # Settings, Offline: what the phone keeps for the field, per project, with sizes (#345)
 ├── NavigationBar.tsx      # Header bar
 ├── AppDrawer.tsx          # Side drawer menu
 ├── OrgSwitcher.tsx        # Organisation switcher
@@ -196,11 +197,13 @@ services/
 ├── FirmwareService.ts         # Firmware blob management, the firmware file cache
 ├── himaxUpdateRecord.ts       # This phone's record of an AI pair update, to finish one that stopped (#374)
 ├── himaxStatus.ts             # Whether a camera's AI firmware is current, for Firmware Status and the connect check (#464)
-├── OfflinePrefetchService.ts  # Fills both caches after a sync, for the field (#333)
+├── OfflinePrefetchService.ts  # Fills the model, firmware and photo caches after a sync, for the field (#333), and removes what Settings, Offline does not keep (#345)
+├── offlineChoices.ts          # Settings, Offline: which projects and firmware the phone keeps, and the default (#345)
+├── offlinePhotoCache.ts       # Copies of uploaded site photos, for offline viewing (#345)
 ├── DfuService.ts              # Firmware updates (Nordic DFU)
 ├── bleFirmwareFile.ts         # A Bluetooth firmware .zip picked on the phone, for the Engineer Console's update
 ├── aiImageFile.ts             # An AI processor .img picked on the phone, for the same (#629)
-├── DeploymentPhotoService.ts  # Deployment photo capture + upload
+├── DeploymentPhotoService.ts  # Deployment photo capture + upload; shows the offline copy when there is one
 ├── SupabaseSyncService.ts     # Bidirectional WatermelonDB ↔ Supabase sync
 ├── OutboxService.ts           # Queues offline operations for sync
 ├── refusedChanges.ts          # A refused change in plain words, its record named, for Settings (#461)

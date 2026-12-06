@@ -582,33 +582,81 @@ new code in this table needs a sentence there. `OutboxService.getStatistics()` c
 
 Rows sync; files do not. A deployment needs its AI model's `.TFL` and labels, and a firmware
 update needs its image, and until #333 both were fetched only at the moment of use. The first
-deployment of a model somewhere without signal went out without it.
+deployment of a model somewhere without signal went out without it. A site photo went the
+other way: deleted from the phone once uploaded and shown afterwards through a signed URL, so
+offline the photos of a deployment about to be stopped could not be seen.
 
-`OfflinePrefetchService` (`src/services/OfflinePrefetchService.ts`) fetches them ahead. It runs
-after each successful `SupabaseSyncService.sync()` and after each `syncReferenceData()`, one
-file at a time, in the background:
+`OfflinePrefetchService` (`src/services/OfflinePrefetchService.ts`) fetches them ahead, and
+since #345 only what Settings, Offline keeps. It runs after each successful
+`SupabaseSyncService.sync()`, after each `syncReferenceData()` and after each switch in
+Settings, Offline, one file at a time, in the background:
 
 | What | Which | Cache |
 |------|-------|-------|
-| AI models | The model of every active project in the local database, which holds what RLS let this user sync. Skips a model not in the reference data or without firmware IDs, since the deployment refuses those anyway (#290) | `documentDirectory/aimodels/`, through `AiModelService.ensureFilesDownloaded` |
-| Firmware | The latest BLE image, and the latest Himax image per camera variant (RP3, HM0360): the images the update screen flashes. Older images of a variant are deleted once its new one is complete, never while an update holds the cache | `documentDirectory/firmware/`, through `FirmwareService.ensureFirmwareDownloaded` |
+| AI models | The model of each project kept offline. Skips a model not in the reference data or without firmware IDs, since the deployment refuses those anyway (#290) | `documentDirectory/aimodels/`, through `AiModelService.ensureFilesDownloaded` |
+| Firmware | While Software updates is on: the latest BLE image, and the latest Himax image per camera variant (RP3, HM0360), the images the update screen flashes. Older images of a variant are deleted once its new one is complete, never while an update holds the cache | `documentDirectory/firmware/`, through `FirmwareService.ensureFirmwareDownloaded` |
+| Site photos | Copies of the uploaded photos of the active deployments of each project kept offline | `documentDirectory/offline-photos/`, through `offlinePhotoCache.ts` |
 
-- **Nothing runs offline**, and nothing on mobile data while the Settings switch "Download
-  camera software on mobile data" is off. It is on by default, so mobile data is used too. The
-  switch is stored under `@settings_sync_mode`, the key of the three sync choices it replaced
-  (#573): `auto`, or nothing, is on, and `wifi` or `ask` is off. It decides only this
-  pre-download; sync and uploads use any connection. For scale,
-  the rat model is 73 KB, the person model 920 KB and a Himax image about 450 KB, and each is
-  fetched once.
+### What the phone keeps (Settings, Offline)
+
+Settings has an Offline section (`components/OfflineSection.tsx`, #345): a Software updates
+switch, a switch for each project this account belongs to (the Projects list's role rules,
+`ProjectService.getProjectRecordsForUser`, active and unarchived), the space each takes and a
+total. The rules are in `services/offlineChoices.ts`:
+
+- **A project nobody has set is on once this phone has seen it with an active deployment**
+  (`deployment_status_id` started, as the device screens count "Currently Monitoring"), and
+  stays on after that deployment ends, so ending the last deployment at a site does not take
+  the model from the next camera deployed there without a signal. A project this phone never
+  saw active is off. A switch overrides that either way, for good. The phone records a project
+  as seen whenever a pass, the Settings list or a photo upload finds it with an active
+  deployment; a deployment that ended before the phone looked does not count, with one
+  exception. Until anything is stored, every project with a deployment this account set up on
+  the phone, active or ended, counts as seen, so installing this build over one that kept every
+  model keeps the models of the projects this account deploys.
+- **The choices are this phone's**, in AsyncStorage (`@settings_offline_projects` by project
+  id, `@settings_offline_firmware`, and `@settings_offline_seen_active`, the ids seen active,
+  never pruned), so they survive a restart and need no backend.
+- **A project on** keeps its model files and copies of the uploaded photos of its active
+  deployments: `DeploymentPhotoService` moves a photo there after its upload instead of
+  deleting it, and the pre-download fetches the ones uploaded elsewhere. `getDisplayUrl` shows
+  the copy, so the photo strip works offline.
+- **A project off** keeps nothing. Each pass, even offline, removes the model files no project
+  on uses (a model two projects share stays while either is on) and the photo copies of
+  deployments not kept, so a switch takes effect at once. Its photos show from the server again
+  with a connection, and its model is fetched when a deployment needs it; offline, Start
+  Monitoring stops as in #333 when the model is on neither the camera nor the phone.
+- **Software updates off** keeps no firmware: nothing is fetched and the cached images go,
+  except while an update holds the cache. The update downloads its image with a connection.
+- **Never removed**: a model file while a flow holds the model cache (`syncAiModel` holds it
+  for its whole run, so a Start Monitoring or a Dev Deployment Test never loses the file it
+  reads, and so does the Engineer Console's Model Validation test; the next pass removes it),
+  a file a download is writing, a firmware image an update holds, and a photo not yet
+  uploaded, which stays under its local path in `deployment-photos/` whatever the switches.
+- **The sizes**: Software updates is the firmware cache, a project its model's files (under each
+  project that uses the model) plus its photo copies, and the total every file of the three
+  caches once (`measureOfflineFiles`).
+- With no project of this account on the phone (nobody signed in, or a first sync before the
+  roles), the model and photo caches are left alone.
+
+### Downloading
+
+- **Nothing downloads offline**, and nothing on mobile data while the Settings switch
+  "Download offline files on mobile data" is off. It is on by default, so mobile data is used
+  too, and models, firmware and site photos all follow it. The switch is stored under
+  `@settings_sync_mode`, the key of the three sync choices it replaced (#573): `auto`, or
+  nothing, is on, and `wifi` or `ask` is off. It decides only this pre-download; sync, uploads
+  and a flow's own download use any connection. For scale, the rat model is 73 KB, the person
+  model 920 KB and a Himax image about 450 KB, and each is fetched once.
 - **A file already there is not fetched again** when it passes the check the consumer makes:
   for a model, [the row's hash and size](../resources/AI-Model-Integration.md#what-the-app-does-with-them)
   (labels by presence, and a model whose row has neither is fetched once per app session), the
-  size within 100 bytes for firmware.
-  Model files are written to a `.part` name and moved into place, so a file under its final
-  name is always whole.
+  size within 100 bytes for firmware, presence for a photo copy.
+  Model files and photo copies are written to a `.part` name and moved into place, so a file
+  under its final name is always whole.
 - **Failures are quiet.** A warning in the log, and the next sync tries again.
-- **It only downloads.** It never starts a firmware update; `useFirmwareUpdate` finds the file
-  in the cache and flashes it without a connection.
+- **It never starts a firmware update**; `useFirmwareUpdate` finds the file in the cache and
+  flashes it without a connection.
 
 The screens say what is on the phone: Start Monitoring and the Dev Deployment Test show whether
 the project's model is ready, and the firmware update screen shows "On this phone" in its

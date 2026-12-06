@@ -1,5 +1,7 @@
 import { DeploymentPhotoService } from '../DeploymentPhotoService'
 import { mayChangeDeployment } from '../deploymentAccess'
+import { isProjectKept } from '../offlineChoices'
+import { keepUploadedPhoto } from '../offlinePhotoCache'
 
 /**
  * #347: Start Monitoring starts a photo upload for the new deployment and the
@@ -60,6 +62,17 @@ jest.mock('../deploymentAccess', () => ({ mayChangeDeployment: jest.fn(async () 
 jest.mock('../SupabaseSyncService', () => ({ __esModule: true, default: { debouncedSync: jest.fn() } }))
 jest.mock('../supabase', () => ({ getSupabaseClient: () => ({ storage: { from: () => ({ upload: mockUpload, list: mockList }) } }) }))
 jest.mock('../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(), logError: jest.fn() }))
+// Whether the project is kept offline is tested in offlineChoices.test.ts (#345)
+jest.mock('../offlineChoices', () => ({ isProjectKept: jest.fn(async () => false) }))
+jest.mock('../offlinePhotoCache', () => ({
+    keepUploadedPhoto: jest.fn(async (from: string) => {
+        mockFiles.delete(from)
+        mockFiles.add(`kept:${from}`)
+        return true
+    }),
+    hasOfflinePhoto: jest.fn(async () => false),
+    offlinePhotoUri: jest.fn(),
+}))
 
 /** Let the pending promise chains run as far as they can. */
 const settle = async () => {
@@ -147,5 +160,67 @@ describe('DeploymentPhotoService.uploadPendingPhotos', () => {
         expect(mockList).not.toHaveBeenCalled()
         expect(mockFiles.has(LOCAL)).toBe(true)
         expect(mockRecord.cameraLocationImagePaths).toEqual([LOCAL])
+    })
+
+    // #345: a project kept offline keeps the photo it uploads, so the photo
+    // still shows without a signal; any other project's goes, as before
+    describe('a project kept offline', () => {
+        beforeEach(() => {
+            ;(isProjectKept as jest.Mock).mockResolvedValue(true)
+        })
+        afterEach(() => {
+            ;(isProjectKept as jest.Mock).mockResolvedValue(false)
+        })
+
+        it('keeps the uploaded photo as its offline copy instead of deleting it', async () => {
+            mockFiles.add(LOCAL)
+            mockRecord.cameraLocationImagePaths = [LOCAL]
+            const pass = DeploymentPhotoService.uploadPendingPhotos('dep-1', 'user-1')
+            await settle()
+            mockReleaseUpload?.()
+            await pass
+
+            expect(isProjectKept).toHaveBeenCalledWith('proj-1')
+            expect(keepUploadedPhoto).toHaveBeenCalledWith(LOCAL, 'proj-1/dep-1/1-a.jpeg')
+            expect(mockFiles.has(`kept:${LOCAL}`)).toBe(true)
+            expect(mockRecord.cameraLocationImagePaths).toEqual(['proj-1/dep-1/1-a.jpeg'])
+        })
+
+        it('deletes the uploaded photo as before when it cannot be kept', async () => {
+            ;(keepUploadedPhoto as jest.Mock).mockResolvedValueOnce(false)
+            mockFiles.add(LOCAL)
+            mockRecord.cameraLocationImagePaths = [LOCAL]
+            const pass = DeploymentPhotoService.uploadPendingPhotos('dep-1', 'user-1')
+            await settle()
+            mockReleaseUpload?.()
+            await pass
+
+            expect(mockFiles.has(LOCAL)).toBe(false)
+            expect(mockRecord.cameraLocationImagePaths).toEqual(['proj-1/dep-1/1-a.jpeg'])
+        })
+
+        it('keeps nothing and deletes nothing when the upload fails', async () => {
+            mockUpload.mockResolvedValueOnce({ error: { message: 'Network request failed' } } as any)
+            mockFiles.add(LOCAL)
+            mockRecord.cameraLocationImagePaths = [LOCAL]
+
+            await DeploymentPhotoService.uploadPendingPhotos('dep-1', 'user-1')
+
+            expect(keepUploadedPhoto).not.toHaveBeenCalled()
+            expect(mockFiles.has(LOCAL)).toBe(true)
+            expect(mockRecord.cameraLocationImagePaths).toEqual([LOCAL])
+        })
+    })
+
+    it('deletes the uploaded photo of a project not kept offline', async () => {
+        mockFiles.add(LOCAL)
+        mockRecord.cameraLocationImagePaths = [LOCAL]
+        const pass = DeploymentPhotoService.uploadPendingPhotos('dep-1', 'user-1')
+        await settle()
+        mockReleaseUpload?.()
+        await pass
+
+        expect(keepUploadedPhoto).not.toHaveBeenCalled()
+        expect(mockFiles.has(LOCAL)).toBe(false)
     })
 })

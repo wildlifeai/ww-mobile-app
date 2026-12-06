@@ -144,6 +144,8 @@ export const ModelValidationTestScreen = () => {
         addLog(`🚀 Starting validation for model: ${selectedModel.name}`)
         addLog(`   Metadata: OP14=${pid}, OP15=${ver}`)
 
+        // The offline pre-download removes no model file while this reads one (#345)
+        const releaseModels = AiModelService.holdCache()
         try {
             const session = createBleSession(connectedDevice)
             
@@ -222,6 +224,7 @@ export const ModelValidationTestScreen = () => {
         } catch (error) {
             addLog(`❌ Error: ${error}`)
         } finally {
+            releaseModels()
             dispatch({ type: 'SET_PROCESSING', payload: false })
         }
     }

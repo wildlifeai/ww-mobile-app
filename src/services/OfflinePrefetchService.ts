@@ -2,20 +2,26 @@
  * OfflinePrefetchService
  *
  * Puts the files a field visit needs on the phone while it still has a
- * connection (#333): the AI model of every project on the phone, the latest
- * BLE (nRF) firmware, and the latest Himax image for each camera variant. The
- * deployment pipeline and the firmware update read the same caches they always
- * have, `AiModelService.ensureFilesDownloaded` and
- * `FirmwareService.ensureFirmwareDownloaded`, so neither needs a signal in the
- * field once this has run.
+ * connection (#333), and only the ones chosen in Settings, Offline (#345):
+ * the AI model of each project kept there, copies of the uploaded site photos
+ * of its active deployments, and, unless Software updates is off, the latest
+ * BLE (nRF) firmware and the latest Himax image for each camera variant. What
+ * is not kept is removed. The deployment pipeline and the firmware update
+ * read the same caches they always have, `AiModelService.ensureFilesDownloaded`
+ * and `FirmwareService.ensureFirmwareDownloaded`, and the photo strip reads the
+ * copies through `DeploymentPhotoService.getDisplayUrl`, so none of them needs
+ * a signal in the field once this has run.
  *
  * Until this existed a model's files were fetched only during a deployment, so
  * the first deployment of a model somewhere without signal ran without it.
  *
- * Runs after a successful sync, in the background, one file at a time. It never
- * throws, never blocks its caller, does nothing offline and keeps its failures
- * to a warning: the next sync tries again. It only ever downloads; it never
- * starts a firmware update.
+ * Runs after a successful sync and after each change in Settings, Offline, in
+ * the background, one file at a time. It never throws and never blocks its
+ * caller. Removing needs no connection and runs first; downloading does nothing
+ * offline, nor on mobile data while Settings keeps downloads to Wi-Fi, and keeps
+ * its failures to a warning: the next sync tries again. It never removes a file
+ * a running flow holds, nor a photo not yet uploaded, and never starts a
+ * firmware update.
  */
 
 import NetInfo from '@react-native-community/netinfo'
@@ -24,15 +30,24 @@ import { Q } from '@nozbe/watermelondb'
 import database from '../database'
 import AiModel from '../database/models/AiModel'
 import Firmware from '../database/models/Firmware'
-import Project from '../database/models/Project'
 import AiModelService from './AiModelService'
 import FirmwareService from './FirmwareService'
 import ReferenceDataService from './ReferenceDataService'
+import { activeDeploymentPhotoPaths, firmwareKept, OfflineProject, offlineProjects } from './offlineChoices'
+import {
+    downloadOfflinePhoto,
+    hasOfflinePhoto,
+    isPhotoOfProject,
+    listOfflinePhotos,
+    offlinePhotoName,
+    removeOfflinePhoto,
+} from './offlinePhotoCache'
+import { totalSize } from '../utils/cacheFiles'
 import { log, logWarn } from '../utils/logger'
 
 /**
- * Where Settings keeps its "Download camera software on mobile data" switch,
- * on by default. The key and values are those of the three sync choices it
+ * Where Settings keeps its "Download offline files on mobile data" switch, on
+ * by default. The key and values are those of the three sync choices it
  * replaced (#573), so an earlier choice carries over: 'auto', or nothing, is
  * on, and 'wifi' or 'ask' is off. The switch writes 'auto' or 'wifi'.
  */
@@ -62,7 +77,26 @@ export interface PrefetchSummary {
     connection: Connection
     models: Tally
     firmware: Tally
+    photos: Tally
     removed: string[]
+}
+
+/** What a pass keeps, from the choices in Settings, Offline. */
+interface Plan {
+    /**
+     * The models and photos of the kept projects, or null to leave both caches
+     * alone: nobody is signed in, or no project of theirs is on the phone yet
+     * (a first sync before the roles), and removing everything then would only
+     * fetch it again.
+     */
+    files: {
+        /** The kept projects' model ids, in order, and the rows the phone has for them */
+        modelIds: string[]
+        models: Map<string, AiModel>
+        /** The bucket paths of the uploaded site photos of their active deployments */
+        photoPaths: string[]
+    } | null
+    firmware: boolean
 }
 
 /** A firmware image the pre-download keeps on the phone. */
@@ -70,6 +104,15 @@ export interface FirmwareTarget {
     filename: string
     type: string
     variant: string | null
+}
+
+/** What Settings, Offline shows: the bytes each item takes on the phone, and all of them. */
+export interface OfflineSizes {
+    firmware: number
+    /** By project id: its model's files and its photo copies */
+    projects: Record<string, number>
+    /** Everything in the model, firmware and photo caches, each file counted once */
+    total: number
 }
 
 /**
@@ -118,15 +161,54 @@ function describeFirmware(fw: Firmware): string {
     return `${fw.type}${fw.cameraVariant ? ` ${fw.cameraVariant}` : ''} firmware ${fw.version}`
 }
 
+async function modelRows(modelIds: string[]): Promise<AiModel[]> {
+    if (modelIds.length === 0) return []
+    return database.get<AiModel>('ai_models').query(Q.where('id', Q.oneOf(modelIds))).fetch()
+}
+
+const uniqueModelIds = (projects: OfflineProject[]): string[] =>
+    Array.from(new Set(projects.map(p => p.modelId).filter((id): id is string => !!id)))
+
+/**
+ * The space Settings, Offline shows: Software updates is the firmware cache,
+ * a project its model's files (counted under each project that uses the
+ * model) and its photo copies, and the total every file in the three caches
+ * once, a leftover the next pass removes included.
+ */
+export async function measureOfflineFiles(projects: OfflineProject[]): Promise<OfflineSizes> {
+    const [modelFiles, firmwareFiles, photoFiles, models] = await Promise.all([
+        AiModelService.cachedFiles(),
+        FirmwareService.cachedFiles(),
+        listOfflinePhotos(),
+        modelRows(uniqueModelIds(projects)),
+    ])
+    const fileSize = new Map(modelFiles.map(f => [f.name, f.size]))
+    const modelBytes = new Map(models.map(m => [
+        m.id,
+        AiModelService.localFilenames(m).reduce((sum, name) => sum + (fileSize.get(name) ?? 0), 0),
+    ]))
+
+    const sizes: Record<string, number> = {}
+    for (const project of projects) {
+        const model = project.modelId ? modelBytes.get(project.modelId) ?? 0 : 0
+        sizes[project.id] = model + totalSize(photoFiles.filter(f => isPhotoOfProject(f.name, project.id)))
+    }
+    return {
+        firmware: totalSize(firmwareFiles),
+        projects: sizes,
+        total: totalSize(modelFiles) + totalSize(firmwareFiles) + totalSize(photoFiles),
+    }
+}
+
 class OfflinePrefetchService {
     private running: Promise<void> | null = null
     private pendingReason: string | null = null
     private listeners = new Set<() => void>()
 
     /**
-     * Starts a pre-download pass in the background, or asks the one already
-     * running to go round once more when it finishes. Returns at once and never
-     * throws, so a caller can fire it from the end of a sync.
+     * Starts a pass in the background, or asks the one already running to go
+     * round once more when it finishes. Returns at once and never throws, so a
+     * caller can fire it from the end of a sync or a switch in Settings.
      */
     request(reason: string): void {
         if (this.running) {
@@ -141,7 +223,7 @@ class OfflinePrefetchService {
         return this.running ?? Promise.resolve()
     }
 
-    /** Called after each file lands on the phone, so a screen can refresh what it shows. */
+    /** Called after each file lands on the phone or a pass removes files, so a screen can refresh what it shows. */
     subscribe(listener: () => void): () => void {
         this.listeners.add(listener)
         return () => { this.listeners.delete(listener) }
@@ -170,15 +252,20 @@ class OfflinePrefetchService {
         }
     }
 
-    /** One pass: models first, then firmware. Never throws. */
+    /** One pass: what is no longer kept goes, then models, firmware and photos come. Never throws. */
     async runOnce(reason: string): Promise<PrefetchSummary> {
+        const tally = (): Tally => ({ downloaded: 0, cached: 0, failed: 0, skipped: 0 })
         const summary: PrefetchSummary = {
             connection: 'offline',
-            models: { downloaded: 0, cached: 0, failed: 0, skipped: 0 },
-            firmware: { downloaded: 0, cached: 0, failed: 0, skipped: 0 },
+            models: tally(),
+            firmware: tally(),
+            photos: tally(),
             removed: [],
         }
         try {
+            const plan = await this.plan()
+            await this.removeWhatIsNotKept(plan, summary)
+
             summary.connection = await checkConnection()
             if (summary.connection === 'offline') {
                 log(`${TAG} Offline, nothing to fetch (${reason})`)
@@ -189,14 +276,15 @@ class OfflinePrefetchService {
                 return summary
             }
 
-            log(`${TAG} Checking models and firmware for offline use (${reason})`)
-            if (await this.prefetchModels(summary)) {
-                await this.prefetchFirmware(summary)
+            log(`${TAG} Checking models, firmware and site photos for offline use (${reason})`)
+            if (await this.prefetchModels(plan, summary) && await this.prefetchFirmware(plan, summary)) {
+                await this.prefetchPhotos(plan, summary)
             }
 
-            const { models: m, firmware: f } = summary
+            const { models: m, firmware: f, photos: p } = summary
             log(`${TAG} Done: models ${m.downloaded} downloaded, ${m.cached} already here, ${m.failed} failed, ${m.skipped} skipped; ` +
-                `firmware ${f.downloaded} downloaded, ${f.cached} already here, ${f.failed} failed; ${summary.removed.length} older image(s) removed`)
+                `firmware ${f.downloaded} downloaded, ${f.cached} already here, ${f.failed} failed; ` +
+                `photos ${p.downloaded} downloaded, ${p.cached} already here, ${p.failed} failed; ${summary.removed.length} file(s) removed`)
         } catch (e) {
             logWarn(`${TAG} Stopped:`, e)
         }
@@ -204,23 +292,77 @@ class OfflinePrefetchService {
     }
 
     /**
-     * The model of every active project on the phone. The local projects table
-     * holds what row level security let this user sync, which is the projects
-     * they have a role on or created (all of them for a WW admin). Returns false
-     * when the connection went, so the firmware is left for the next sync.
+     * The choices in Settings, Offline, applied to the projects this account
+     * belongs to on the phone (`offlineChoices.offlineProjects`).
      */
-    private async prefetchModels(summary: PrefetchSummary): Promise<boolean> {
-        const projects = await database.get<Project>('projects')
-            .query(Q.where('is_active', true), Q.where('model_id', Q.notEq(null)))
-            .fetch()
-        const modelIds = Array.from(new Set(projects.map(p => p.modelId).filter((id): id is string => !!id)))
-        if (modelIds.length === 0) return true
+    private async plan(): Promise<Plan> {
+        const [projects, firmware] = await Promise.all([offlineProjects(), firmwareKept()])
+        if (projects.length === 0) return { files: null, firmware }
 
-        const models = await database.get<AiModel>('ai_models').query(Q.where('id', Q.oneOf(modelIds))).fetch()
-        const byId = new Map(models.map(m => [m.id, m]))
+        const kept = projects.filter(p => p.kept)
+        const modelIds = uniqueModelIds(kept)
+        const [models, photoPaths] = await Promise.all([
+            modelRows(modelIds),
+            activeDeploymentPhotoPaths(kept.map(p => p.id)),
+        ])
+        return { files: { modelIds, models: new Map(models.map(m => [m.id, m])), photoPaths }, firmware }
+    }
+
+    /**
+     * Removes the model files no kept project uses, the photo copies of
+     * deployments not kept, and, with Software updates off, the firmware
+     * images. A model file a flow holds or a download is writing stays for the
+     * next pass, as does firmware an update holds. Photos not yet uploaded are
+     * not in the photo cache, so they are never touched.
+     */
+    private async removeWhatIsNotKept(plan: Plan, summary: PrefetchSummary): Promise<void> {
+        if (plan.files) {
+            const keepModels = new Set(Array.from(plan.files.models.values()).flatMap(m => AiModelService.localFilenames(m)))
+            let inUse = 0
+            for (const file of await AiModelService.cachedFiles()) {
+                if (keepModels.has(file.name)) continue
+                if (await AiModelService.deleteCachedFile(file.name)) {
+                    summary.removed.push(file.name)
+                    log(`${TAG} Removed ${file.name}, no project kept offline uses it`)
+                } else {
+                    inUse++
+                }
+            }
+            if (inUse > 0) log(`${TAG} ${inUse} model file(s) in use, left for the next pass`)
+
+            const keepPhotos = new Set(plan.files.photoPaths.map(offlinePhotoName))
+            let photosRemoved = 0
+            for (const file of await listOfflinePhotos()) {
+                if (keepPhotos.has(file.name)) continue
+                await removeOfflinePhoto(file.name)
+                summary.removed.push(file.name)
+                photosRemoved++
+            }
+            if (photosRemoved > 0) log(`${TAG} Removed ${photosRemoved} site photo copies no longer kept offline`)
+        }
+
+        if (!plan.firmware) {
+            for (const file of await FirmwareService.listCachedFiles()) {
+                if (await FirmwareService.deleteCachedFile(file)) {
+                    summary.removed.push(file)
+                    log(`${TAG} Removed ${file}, Software updates is off`)
+                }
+            }
+        }
+
+        if (summary.removed.length > 0) this.notify()
+    }
+
+    /**
+     * The model of every kept project. Returns false when the connection went,
+     * so the rest is left for the next sync.
+     */
+    private async prefetchModels(plan: Plan, summary: PrefetchSummary): Promise<boolean> {
+        if (!plan.files) return true
+        const { modelIds, models } = plan.files
 
         for (const modelId of modelIds) {
-            const model = byId.get(modelId)
+            const model = models.get(modelId)
             if (!model || !model.modelPath) {
                 // The deployment refuses such a project on its own (#290)
                 log(`${TAG} Model ${modelId.substring(0, 8)} is not in this phone's reference data, skipped`)
@@ -261,12 +403,14 @@ class OfflinePrefetchService {
      * The latest BLE firmware and the latest Himax image of each camera variant,
      * the images the firmware update screen flashes, then the older copies of
      * each once its replacement is complete. Nothing is fetched or removed while
-     * an update holds the cache.
+     * an update holds the cache, and nothing at all with Software updates off.
+     * Returns false when the connection went.
      */
-    private async prefetchFirmware(summary: PrefetchSummary): Promise<void> {
+    private async prefetchFirmware(plan: Plan, summary: PrefetchSummary): Promise<boolean> {
+        if (!plan.firmware) return true
         if (FirmwareService.isCacheHeld()) {
             log(`${TAG} A firmware update is running, firmware left for the next sync`)
-            return
+            return true
         }
 
         const targets = await this.latestFirmware()
@@ -281,11 +425,11 @@ class OfflinePrefetchService {
             }
             if (FirmwareService.isCacheHeld()) {
                 log(`${TAG} A firmware update started, stopping until the next sync`)
-                return
+                return true
             }
             if (await checkConnection() !== 'ok') {
                 log(`${TAG} Connection gone, stopping until the next sync`)
-                return
+                return false
             }
 
             log(`${TAG} Downloading ${describeFirmware(fw)}`)
@@ -311,6 +455,29 @@ class OfflinePrefetchService {
             if (await FirmwareService.deleteCachedFile(file)) {
                 summary.removed.push(file)
                 log(`${TAG} Removed older firmware ${file}`)
+            }
+        }
+        return true
+    }
+
+    /** Copies of the uploaded site photos of the kept projects' active deployments. */
+    private async prefetchPhotos(plan: Plan, summary: PrefetchSummary): Promise<void> {
+        for (const path of plan.files?.photoPaths ?? []) {
+            if (await hasOfflinePhoto(path)) {
+                summary.photos.cached++
+                continue
+            }
+            if (await checkConnection() !== 'ok') {
+                log(`${TAG} Connection gone, stopping until the next sync`)
+                return
+            }
+            try {
+                await downloadOfflinePhoto(path)
+                summary.photos.downloaded++
+                this.notify()
+            } catch (e) {
+                summary.photos.failed++
+                logWarn(`${TAG} Site photo ${path} did not download, trying again after the next sync:`, e)
             }
         }
     }

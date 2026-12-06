@@ -45,54 +45,61 @@ class ProjectService {
 	 */
 	async getProjectsForUser(userId: string): Promise<ProjectWithDetails[]> {
 		try {
-			// 1. Get user's accessible project IDs via user_roles
-			const userRolesCollection = database.collections.get<UserRole>('user_roles')
-			const userRoles = await userRolesCollection.query(
-				Q.where('user_id', userId),
-				Q.where('is_active', true)
-			).fetch()
-
-			// 2. Build set of accessible project IDs, by the backend's role
-			// rules (services/roleAccess.ts, #351)
-			if (seesEverything(userRoles)) {
-				const allProjects = await this.projectsCollection.query().fetch()
-				return await Promise.all(allProjects.map(p => this.enrichProjectWithDetails(p)))
-			}
-
-			const projectIds = projectRoleIds(userRoles)
-			// An organisation manager sees every project of the organisation,
-			// with or without a role on it
-			for (const organisationId of managedOrganisationIds(userRoles)) {
-				const orgProjects = await this.projectsCollection.query(
-					Q.where('organisation_id', organisationId),
-					Q.where('is_active', true)
-				).fetch()
-				orgProjects.forEach(p => projectIds.add(p.id))
-			}
-
-			// 3. Optimistic UI: Also fetch projects created by the user locally
-			// This ensures immediate visibility even before role sync
-			const createdProjects = await this.projectsCollection.query(
-				Q.where('created_by', userId),
-				Q.where('is_active', true)
-			).fetch()
-			createdProjects.forEach(p => projectIds.add(p.id))
-
-			if (projectIds.size === 0) {
-				return []
-			}
-
-			// 4. Fetch all projects by ID
-			const projects = await this.projectsCollection.query(
-				Q.where('id', Q.oneOf(Array.from(projectIds)))
-			).fetch()
-
+			const projects = await this.getProjectRecordsForUser(userId)
 			return await Promise.all(projects.map(p => this.enrichProjectWithDetails(p)))
-
 		} catch (error) {
 			logError("❌ Failed to fetch user projects:", error)
 			return []
 		}
+	}
+
+	/**
+	 * The project records behind `getProjectsForUser`, without the counts it
+	 * adds to each: for a caller that needs only which projects, such as
+	 * Settings, Offline and the offline pre-download (#345). Throws on a
+	 * failed read.
+	 */
+	async getProjectRecordsForUser(userId: string): Promise<Project[]> {
+		// 1. Get user's accessible project IDs via user_roles
+		const userRolesCollection = database.collections.get<UserRole>('user_roles')
+		const userRoles = await userRolesCollection.query(
+			Q.where('user_id', userId),
+			Q.where('is_active', true)
+		).fetch()
+
+		// 2. Build set of accessible project IDs, by the backend's role
+		// rules (services/roleAccess.ts, #351)
+		if (seesEverything(userRoles)) {
+			return this.projectsCollection.query().fetch()
+		}
+
+		const projectIds = projectRoleIds(userRoles)
+		// An organisation manager sees every project of the organisation,
+		// with or without a role on it
+		for (const organisationId of managedOrganisationIds(userRoles)) {
+			const orgProjects = await this.projectsCollection.query(
+				Q.where('organisation_id', organisationId),
+				Q.where('is_active', true)
+			).fetch()
+			orgProjects.forEach(p => projectIds.add(p.id))
+		}
+
+		// 3. Optimistic UI: Also fetch projects created by the user locally
+		// This ensures immediate visibility even before role sync
+		const createdProjects = await this.projectsCollection.query(
+			Q.where('created_by', userId),
+			Q.where('is_active', true)
+		).fetch()
+		createdProjects.forEach(p => projectIds.add(p.id))
+
+		if (projectIds.size === 0) {
+			return []
+		}
+
+		// 4. Fetch all projects by ID
+		return this.projectsCollection.query(
+			Q.where('id', Q.oneOf(Array.from(projectIds)))
+		).fetch()
 	}
 
 	/**

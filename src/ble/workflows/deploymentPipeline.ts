@@ -237,8 +237,21 @@ async function resolveTargetModel(
  *                          as the pre-deployment checks'. Passed to each
  *                          transfer so a camera that clears the BLE firmware
  *                          floor costs no extra command (#289).
+ *
+ * Holds the phone's model cache while it runs, so the offline pre-download
+ * removes no model file this step may read, whatever Settings, Offline says
+ * (#345).
  */
-export async function syncAiModel(
+export async function syncAiModel(...args: Parameters<typeof syncAiModelHeld>): Promise<void> {
+    const releaseModels = AiModelService.holdCache()
+    try {
+        await syncAiModelHeld(...args)
+    } finally {
+        releaseModels()
+    }
+}
+
+async function syncAiModelHeld(
     device: ExtendedPeripheral,
     session: BleSession,
     modelId: string | null | undefined,
