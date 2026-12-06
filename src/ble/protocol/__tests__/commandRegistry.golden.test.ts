@@ -154,6 +154,12 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
         args: [1, 500],
         wire: 'AI capture 1 500',
         accepts: 'Captured 1 images. Last is AAF67400.JPG (File write 20ms avg.)',
+        // The second: a capture dropped during the camera's own burst, WILD-DKOB,
+        // 6 December 2026 (CAPTURE_DROPPED_LINE, a temporary workaround)
+        rejects: [
+            'Capture failed after 0 of 1 images: No frame',
+            "IMAGE task unhandled event 'Image Event Start Capture' in 'Wait For Timer'",
+        ],
     },
     light: { wire: 'AI light', accepts: 'Checking light level...', rejects: 'Unrecognised command' },
     // The firmware's `flash` replies with an empty line; the processor's Sleep
@@ -174,7 +180,12 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
     },
     aiGetutc: { wire: 'AI getutc', accepts: ['2026-10-06T04:12:33Z', '2026:10:06 04:12:33'], rejects: 'Error -3' },
     // Test mode bit 3 writes no file, so no name (WILD-CAAE, bench of 1 December 2026)
-    captureBurst: { args: [10, 300], wire: 'AI capture 10 300', accepts: 'Captured 10 images. Last is  (File write 0ms avg.)' },
+    captureBurst: {
+        args: [10, 300],
+        wire: 'AI capture 10 300',
+        accepts: 'Captured 10 images. Last is  (File write 0ms avg.)',
+        rejects: "IMAGE task unhandled event 'Image Event Start Capture' in 'NN Processing'",
+    },
     aiflash: {
         args: [50, 500],
         wire: 'AI flash 50 500',

@@ -281,6 +281,14 @@ day are in [traps.md](traps.md).
   (`AI reset`, a camera switch) and captures next sends `AI dpd` after the boot's `Wake` and
   waits for its `Sleep`, as the Device Check does (#653): the refusal's resend waits for the
   camera's own sleep, 8 to 10 s on the bench (WILD-RKDD, 5 December 2026).
+  A temporary workaround until the AI firmware is fixed ([Seeed issue 321](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/321)): an `AI capture` that lands in the
+  camera's own motion or timelapse burst is answered `About to capture ...` and then dropped,
+  with only the unprompted `IMAGE task unhandled event 'Image Event Start Capture' in '<state>'`
+  (WILD-DKOB, 6 December 2026). `capture` and `captureBurst` end on it as a sleep refusal
+  (`CAPTURE_DROPPED_LINE`), so they go again after the burst's Sleep, and the photo comes once a
+  Sleep is not followed at once by another motion wake. Dropped three resends running (motion
+  that never stops), or with no Sleep, they end on `CAPTURE_DROPPED_MSG`, 15 s after the first
+  send on the bench. Remove it once a fixed AI build is in production.
 - **A request refused on the way to sleep is sent again after each Sleep, three times at most,
   and nowhere but in `deviceSleep.ts` (Victor, 4 December 2026).** The AI processor refuses
   some requests between starting to prepare for sleep and sending `Sleep`, queues none of

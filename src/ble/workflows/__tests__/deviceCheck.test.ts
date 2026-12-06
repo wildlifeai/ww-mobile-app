@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 
 import { runDeviceCheck, overallVerdict, describeSelfTest, AI_NOT_ANSWERING_CHECK, CHECK_STEPS, CheckStepId, CheckStepState, DeviceCheckDeps, DeviceCheckSession } from '../deviceCheck'
 import { bleEventBus } from '../../protocol/eventBus'
-import { commandRegistry } from '../../protocol/commandRegistry'
+import { CAPTURE_DROPPED_MSG, commandRegistry } from '../../protocol/commandRegistry'
 import type { CommandContext } from '../../protocol/commandRegistry'
 import { keepAwake } from '../../session/keepAwake'
 import { flashHold } from '../../session/flashHold'
@@ -414,6 +414,16 @@ describe('runDeviceCheck', () => {
         expect(device.sent.filter(c => c === 'AI capture 10 500')).toHaveLength(1)
         expect(steps.motion?.status).toBe('fail')
         expect(steps.motion?.summary).toBe('Capture failed after 4 of 10 images: No frame')
+        expect(device.ops[18]).toBe('0')
+    })
+
+    it('fails the motion step in words when the camera dropped the burst and no Sleep came to send it again (Seeed issue 321)', async () => {
+        const device = fakeDevice({ burstFails: CAPTURE_DROPPED_MSG })
+        const { steps } = await run(device)
+
+        expect(device.sent.filter(c => c === 'AI capture 10 500')).toHaveLength(1)
+        expect(steps.motion?.status).toBe('fail')
+        expect(steps.motion?.summary).toBe(CAPTURE_DROPPED_MSG)
         expect(device.ops[18]).toBe('0')
     })
 
