@@ -76,8 +76,6 @@ jobs:
 
       - name: Run tests
         run: npm test -- --passWithNoTests
-        env:
-          NODE_OPTIONS: "--experimental-vm-modules"
 
   summary:
     name: Validation Summary

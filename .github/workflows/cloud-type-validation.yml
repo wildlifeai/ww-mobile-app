@@ -235,8 +235,6 @@ jobs:
 
       - name: Run tests
         run: npm run test:unit -- --passWithNoTests
-        env:
-          NODE_OPTIONS: "--experimental-vm-modules"
 
   summary:
     name: Cloud Type Validation Summary
