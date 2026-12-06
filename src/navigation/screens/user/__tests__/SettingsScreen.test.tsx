@@ -7,6 +7,12 @@ jest.mock("../../../../services/OfflinePrefetchService", () => ({
 	setMobileDataDownloadsAllowed: jest.fn(),
 }))
 jest.mock("../../../../components/RefusedChangesItem", () => ({ RefusedChangesItem: () => null }))
+// Rendered on its own in OfflineSection.test.tsx
+jest.mock("../../../../components/OfflineSection", () => {
+	const React = require("react")
+	const RN = require("react-native")
+	return { OfflineSection: () => React.createElement(RN.Text, null, "Offline section") }
+})
 jest.mock("../../../../components/ui/WWScreenView", () => ({ WWScreenView: ({ children }: any) => children }))
 jest.mock("../../../../theme", () => ({ useExtendedTheme: () => ({ spacing: 16, colors: { error: "red" } }) }))
 // The shared mock leaves out List.Item's right side, where the switch sits
@@ -42,7 +48,8 @@ async function renderSettings() {
 /**
  * #573: three sync choices, of which only "Automatic sync" did what it said,
  * became one switch for the one thing the setting decides, the background
- * download of firmware and AI models on mobile data.
+ * download of firmware and AI models on mobile data. Site photos follow it
+ * too since #345, hence its wording.
  */
 describe("Settings, downloads on mobile data", () => {
 	beforeEach(() => {
@@ -53,7 +60,8 @@ describe("Settings, downloads on mobile data", () => {
 	it("offers one switch, on by default, and none of the old sync choices", async () => {
 		await renderSettings()
 
-		expect(screen.getByText("Download camera software on mobile data")).toBeTruthy()
+		expect(screen.getByText("Download offline files on mobile data")).toBeTruthy()
+		expect(screen.getByText("Firmware, AI models and site photos download in the background. Off: only on Wi-Fi.")).toBeTruthy()
 		expect(screen.getByText("on")).toBeTruthy()
 		expect(screen.queryByText(/Automatic sync|Sync on Wi-Fi only|Ask before syncing|Data Synchronization/)).toBeNull()
 	})
@@ -76,4 +84,13 @@ describe("Settings, downloads on mobile data", () => {
 		expect(store).toHaveBeenLastCalledWith(true)
 		expect(screen.getByText("on")).toBeTruthy()
 	})
+})
+
+// #345: what the phone keeps offline, under the switch its downloads follow
+it("shows the Offline section after Data", async () => {
+	;(mobileDataDownloadsAllowed as jest.Mock).mockResolvedValue(true)
+	await renderSettings()
+
+	const texts = screen.getAllByText(/^(Data|Offline section|About)$/).map(node => node.props.children)
+	expect(texts).toEqual(["Data", "Offline section", "About"])
 })

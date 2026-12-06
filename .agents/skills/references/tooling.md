@@ -136,6 +136,15 @@ shell boundary, and none of them reproduced in a Linux container.
   this and hands back the pending promise must wrap it, `return { started }`: an async function
   returning a promise waits for it, so the helper hangs too (`startToMap` in
   `useStartDeployment.noLocation.test.ts`, #601).
+- **A restart is `jest.isolateModules`, and it brings fresh global mocks.** Requiring the module
+  again inside it gives a new copy of everything it imports, the AsyncStorage mock from
+  `tests/setup/sanitySetup.ts` included, whose `jest.fn()`s answer `undefined` until given an
+  implementation, so a test of a setting that survives a restart reads nothing back unless it
+  points that copy at the same store. Pick a value against the default, or the test passes
+  with nothing stored (`offlineChoices.test.ts`, #345, 6 December 2026). The fake database is
+  the exception: a `jest.mock` factory that requires `tests/setup/helpers/fakeDatabase` hands
+  the restarted copy the same rows, so change the rows that must not carry over before the
+  restart, or the test passes on them.
 - **"Accessing the Jest environment after it has been torn down" after a button press.** The
   root `afterEach` in `tests/setup/sanitySetup.ts` switches to real timers before RNTL's
   cleanup unmounts, so the store notification RTK auto-batches for the unmounted mutation goes

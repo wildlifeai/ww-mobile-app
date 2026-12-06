@@ -5,6 +5,8 @@ import Project from '../database/models/Project'
 import { prepareDeploymentUpdate } from './DeploymentService'
 import { mayChangeDeployment } from './deploymentAccess'
 import { isGoneFromServer } from './goneFromServer'
+import { isProjectKept } from './offlineChoices'
+import { hasOfflinePhoto, keepUploadedPhoto, offlinePhotoUri } from './offlinePhotoCache'
 import SupabaseSyncService from './SupabaseSyncService'
 import { getSupabaseClient } from './supabase'
 import { log, logError, logWarn } from '../utils/logger'
@@ -82,6 +84,13 @@ async function uploadPass(deploymentId: string, userId: string): Promise<void> {
         return
     }
 
+    // A project kept for offline use in Settings keeps a copy of each photo
+    // it uploads, so the photo still shows without a signal (#345)
+    const keepCopies = await isProjectKept(deployment.projectId).catch((e: unknown) => {
+        logWarn('[DeploymentPhotoService] Could not read the offline choice, not keeping copies:', e)
+        return false
+    })
+
     const supabase = getSupabaseClient()
     const uploaded = new Map<string, string>() // local path -> storage path
     const missing = new Set<string>()
@@ -129,7 +138,9 @@ async function uploadPass(deploymentId: string, userId: string): Promise<void> {
 
             log('[DeploymentPhotoService] Uploaded photo:', storagePath)
             uploaded.set(path, storagePath)
-            await DeploymentPhotoService.removeLocalPhoto(path)
+            if (!keepCopies || !(await keepUploadedPhoto(path, storagePath))) {
+                await DeploymentPhotoService.removeLocalPhoto(path)
+            }
         } catch (e) {
             logError('[DeploymentPhotoService] Upload failed, will retry later:', e)
             // the local path stays on the record for the next attempt
@@ -159,8 +170,9 @@ async function uploadPass(deploymentId: string, userId: string): Promise<void> {
  * - persists picked images into app storage so they survive the picker cache
  * - uploads pending local photos to the deployment-photos bucket
  *   ({project_id}/{deployment_id}/{filename}) once online
- * - swaps local paths for storage paths on the deployment record
- * - resolves display URLs (local file or signed storage URL)
+ * - swaps local paths for storage paths on the deployment record, and keeps
+ *   the uploaded file as an offline copy when its project is kept (#345)
+ * - resolves display URLs (local file, offline copy or signed storage URL)
  */
 export const DeploymentPhotoService = {
     /**
@@ -238,11 +250,17 @@ export const DeploymentPhotoService = {
 
     /**
      * Resolve a stored photo path to something an <Image> can display:
-     * local file URIs pass through, storage paths become signed URLs.
+     * local file URIs pass through, a storage path is the copy on the phone
+     * when its project is kept offline (#345), and a signed URL otherwise.
      * Returns null when the photo cannot be resolved (e.g. offline).
      */
     getDisplayUrl: async (path: string): Promise<string | null> => {
         if (isLocalPath(path)) return path
+        try {
+            if (await hasOfflinePhoto(path)) return offlinePhotoUri(path)
+        } catch (e) {
+            logWarn('[DeploymentPhotoService] Could not check the copy on the phone:', e)
+        }
         try {
             const supabase = getSupabaseClient()
             const { data, error } = await supabase.storage

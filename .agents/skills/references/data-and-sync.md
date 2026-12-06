@@ -98,13 +98,19 @@ version for humans is
   `syncAiModel` stops a deployment whose model is on neither the camera nor the card and not
   in the cache, before anything is written. Ask "is it here" with
   `AiModelService.isDownloaded` or `FirmwareService.isFirmwareDownloaded`, the same checks the
-  downloads make, and hold `FirmwareService.holdCache()` for the whole of anything that reads
-  an image, or the pre-download may remove it as an older version. The two triggers, in
+  downloads make, and hold `FirmwareService.holdCache()` or `AiModelService.holdCache()` for
+  the whole of anything that reads an image or a model file: since #345 each pass also
+  removes what Settings, Offline does not keep (a project switched off, or not set and never
+  seen by this phone with an active deployment; Software updates off), offline too, and a
+  hold is the only thing that stops it. `syncAiModel` holds the model cache for its whole run. The two triggers, in
   `SupabaseSyncService.sync` once the pull is in and at the end of
   `ReferenceDataService.syncReferenceData`, are lazy `require`s: Jest here rejects a dynamic
   `import()` (no VM modules flag), so a trigger written that way type-checks and never runs
   under test. The site photo upload's did exactly that until #449.
-- **A site photo is uploaded, then its local file goes.** `DeploymentPhotoService` swaps each
+- **A site photo is uploaded, then its local file goes**, or since #345 moves to
+  `offline-photos/` as the copy `getDisplayUrl` shows offline, when its project is kept in
+  Settings, Offline. The pre-download removes copies no longer kept; a photo not yet uploaded
+  is never in that directory, so no switch can delete one. `DeploymentPhotoService` swaps each
   local path on the deployment for its bucket path after the upload, and runs one pass per
   deployment at a time, merged against the record at write time. A pull no longer puts the
   older row back over a record whose change is still in the outbox (#349), and a local path

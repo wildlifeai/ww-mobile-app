@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import NetInfo from '@react-native-community/netinfo'
 import OfflinePrefetchService, {
     firmwareFilesToRemove,
+    measureOfflineFiles,
     mobileDataDownloadsAllowed,
     setMobileDataDownloadsAllowed,
     SYNC_MODE_KEY,
@@ -9,13 +10,21 @@ import OfflinePrefetchService, {
 import AiModelService from '../AiModelService'
 import FirmwareService from '../FirmwareService'
 import ReferenceDataService from '../ReferenceDataService'
+import { activeDeploymentPhotoPaths, firmwareKept, offlineProjects } from '../offlineChoices'
+import { downloadOfflinePhoto, hasOfflinePhoto, listOfflinePhotos, offlinePhotoName, removeOfflinePhoto } from '../offlinePhotoCache'
 import database from '../../database'
 
 jest.mock('../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(), logError: jest.fn() }))
 jest.mock('../../database', () => ({ __esModule: true, default: { get: jest.fn() } }))
 jest.mock('../AiModelService', () => ({
     __esModule: true,
-    default: { isDownloaded: jest.fn(), ensureFilesDownloaded: jest.fn() },
+    default: {
+        isDownloaded: jest.fn(),
+        ensureFilesDownloaded: jest.fn(),
+        cachedFiles: jest.fn(),
+        deleteCachedFile: jest.fn(),
+        localFilenames: jest.fn(),
+    },
 }))
 jest.mock('../FirmwareService', () => ({
     __esModule: true,
@@ -25,6 +34,7 @@ jest.mock('../FirmwareService', () => ({
         isFirmwareDownloaded: jest.fn(),
         ensureFirmwareDownloaded: jest.fn(),
         listCachedFiles: jest.fn(),
+        cachedFiles: jest.fn(),
         deleteCachedFile: jest.fn(),
     },
 }))
@@ -32,10 +42,34 @@ jest.mock('../ReferenceDataService', () => ({
     __esModule: true,
     default: { getFirmwareIds: jest.fn(), getLatestFirmware: jest.fn(), getLatestHimaxByVariant: jest.fn() },
 }))
+// The choices themselves are tested in offlineChoices.test.ts
+jest.mock('../offlineChoices', () => ({
+    offlineProjects: jest.fn(),
+    firmwareKept: jest.fn(),
+    activeDeploymentPhotoPaths: jest.fn(),
+}))
+jest.mock('../offlinePhotoCache', () => {
+    const actual = jest.requireActual('../offlinePhotoCache')
+    return {
+        offlinePhotoName: actual.offlinePhotoName,
+        isPhotoOfProject: actual.isPhotoOfProject,
+        hasOfflinePhoto: jest.fn(),
+        downloadOfflinePhoto: jest.fn(),
+        listOfflinePhotos: jest.fn(),
+        removeOfflinePhoto: jest.fn(),
+    }
+})
 
 const models = AiModelService as jest.Mocked<typeof AiModelService>
 const firmware = FirmwareService as jest.Mocked<typeof FirmwareService>
 const refData = ReferenceDataService as jest.Mocked<typeof ReferenceDataService>
+const projectsOnPhone = offlineProjects as jest.Mock
+const softwareUpdatesKept = firmwareKept as jest.Mock
+const photoPaths = activeDeploymentPhotoPaths as jest.Mock
+const photoHere = hasOfflinePhoto as jest.Mock
+const downloadPhoto = downloadOfflinePhoto as jest.Mock
+const photosOnPhone = listOfflinePhotos as jest.Mock
+const removePhoto = removeOfflinePhoto as jest.Mock
 
 /** The same naming as FirmwareService.getLocalFilename. */
 const cacheName = (fw: any) => `${fw.type}_${fw.version}_${fw.locationPath.split('/').pop()}`
@@ -56,30 +90,43 @@ const OLD_HM0360 = cacheName(fw('himax', 'B1', 'HM0360'))
 
 const WIFI = { type: 'wifi', isConnected: true, isInternetReachable: true, details: { isConnectionExpensive: false } }
 const CELLULAR = { type: 'cellular', isConnected: true, isInternetReachable: true, details: { isConnectionExpensive: true } }
+const OFFLINE = { type: 'none', isConnected: false, isInternetReachable: false, details: null }
 const givenConnection = (state: object) => (NetInfo.fetch as jest.Mock).mockResolvedValue(state)
 const givenSyncMode = (mode: string | null) =>
     (AsyncStorage.getItem as jest.Mock).mockImplementation(async (key: string) => (key === SYNC_MODE_KEY ? mode : null))
 
-/** Projects on the phone and the ai_models rows, as WatermelonDB would return them. */
-function givenTables(projects: Array<{ modelId: string | null }>, aiModels: any[]) {
-    ;(database.get as jest.Mock).mockImplementation((table: string) => ({
-        query: () => ({ fetch: async () => (table === 'projects' ? projects : aiModels) }),
+/** The model cache names, as AiModelService.localFilenames gives them. */
+const modelFiles = (m: { id: string }) => [`model_${m.id}.tfl`, `labels_${m.id}.txt`]
+
+const RAT = { id: 'model-rat', name: 'Rat Detection', version: 'v1', modelPath: 'o/rat.tfl' }
+const SKINK = { id: 'model-skink', name: 'Skink', version: 'v2', modelPath: 'o/skink.tfl' }
+
+/** A project of this account, as offlineChoices.offlineProjects gives it. */
+const project = (id: string, modelId: string | null, kept = true) => ({ id, name: id, modelId, kept })
+
+/** The ai_models rows, as WatermelonDB would return them for the ids asked. */
+function givenModels(aiModels: any[]) {
+    ;(database.get as jest.Mock).mockImplementation(() => ({
+        query: () => ({ fetch: async () => aiModels }),
     }))
 }
 
 describe('OfflinePrefetchService', () => {
-    const RAT = { id: 'model-rat', name: 'Rat Detection', version: 'v1', modelPath: 'o/rat.tfl' }
-    const SKINK = { id: 'model-skink', name: 'Skink', version: 'v2', modelPath: 'o/skink.tfl' }
-
     beforeEach(() => {
         jest.resetAllMocks()
         givenConnection(WIFI)
         givenSyncMode(null)
 
-        givenTables([{ modelId: RAT.id }, { modelId: SKINK.id }, { modelId: RAT.id }], [RAT, SKINK])
+        projectsOnPhone.mockResolvedValue([project('p-rat', RAT.id), project('p-skink', SKINK.id), project('p-rat-2', RAT.id)])
+        softwareUpdatesKept.mockResolvedValue(true)
+        photoPaths.mockResolvedValue([])
+        givenModels([RAT, SKINK])
         refData.getFirmwareIds.mockResolvedValue({ firmwareModelId: 7, versionNumber: 1 })
         models.isDownloaded.mockResolvedValue(false)
         models.ensureFilesDownloaded.mockResolvedValue({ modelUri: 'm', labelsUri: 'l' })
+        models.localFilenames.mockImplementation(modelFiles as any)
+        models.cachedFiles.mockResolvedValue([])
+        models.deleteCachedFile.mockResolvedValue(true)
 
         refData.getLatestFirmware.mockImplementation(async (type: string) => (type === 'ble' ? BLE : RP3) as any)
         refData.getLatestHimaxByVariant.mockImplementation(async (v: string) => (v === 'RP3' ? RP3 : HM0360) as any)
@@ -89,21 +136,27 @@ describe('OfflinePrefetchService', () => {
         firmware.ensureFirmwareDownloaded.mockResolvedValue('uri')
         firmware.listCachedFiles.mockResolvedValue([])
         firmware.deleteCachedFile.mockResolvedValue(true)
+
+        photoHere.mockResolvedValue(false)
+        downloadPhoto.mockResolvedValue(undefined)
+        photosOnPhone.mockResolvedValue([])
+        removePhoto.mockResolvedValue(undefined)
     })
 
-    it('does nothing at all offline', async () => {
-        givenConnection({ type: 'none', isConnected: false, isInternetReachable: false, details: null })
+    it('downloads nothing offline', async () => {
+        givenConnection(OFFLINE)
+        photoPaths.mockResolvedValue(['p-rat/dep-1/a.jpg'])
 
         const summary = await OfflinePrefetchService.runOnce('test')
 
         expect(summary.connection).toBe('offline')
-        expect(database.get).not.toHaveBeenCalled()
         expect(models.ensureFilesDownloaded).not.toHaveBeenCalled()
         expect(firmware.ensureFirmwareDownloaded).not.toHaveBeenCalled()
+        expect(downloadPhoto).not.toHaveBeenCalled()
         expect(firmware.deleteCachedFile).not.toHaveBeenCalled()
     })
 
-    it('downloads each project model once, and not the ones already on the phone', async () => {
+    it('downloads each kept project model once, and not the ones already on the phone', async () => {
         models.isDownloaded.mockImplementation(async (m: any) => m.id === RAT.id)
 
         const summary = await OfflinePrefetchService.runOnce('test')
@@ -113,8 +166,18 @@ describe('OfflinePrefetchService', () => {
         expect(summary.models).toEqual({ downloaded: 1, cached: 1, failed: 0, skipped: 0 })
     })
 
+    // #345: the cache grew with every project an account belongs to
+    it('fetches only the models of the projects kept offline', async () => {
+        projectsOnPhone.mockResolvedValue([project('p-rat', RAT.id, false), project('p-skink', SKINK.id, true)])
+        givenModels([SKINK])
+
+        await OfflinePrefetchService.runOnce('test')
+
+        expect(models.ensureFilesDownloaded.mock.calls.map(([m]) => m)).toEqual([SKINK])
+    })
+
     it('skips a model the phone cannot resolve or load, as the deployment would refuse it', async () => {
-        givenTables([{ modelId: RAT.id }, { modelId: 'model-gone' }, { modelId: SKINK.id }], [RAT, SKINK])
+        projectsOnPhone.mockResolvedValue([project('a', RAT.id), project('b', 'model-gone'), project('c', SKINK.id)])
         refData.getFirmwareIds.mockImplementation(async (m: any) => {
             if (m.id === SKINK.id) throw new Error('no version_number')
             return { firmwareModelId: 7, versionNumber: 1 }
@@ -174,36 +237,194 @@ describe('OfflinePrefetchService', () => {
         expect(models.ensureFilesDownloaded).toHaveBeenCalled()
     })
 
-    it.each([null, 'auto'])('uses mobile data while the Settings switch is on (stored %p)', async mode => {
-        givenConnection(CELLULAR)
-        givenSyncMode(mode)
+    describe('Software updates switched off (#345)', () => {
+        beforeEach(() => softwareUpdatesKept.mockResolvedValue(false))
 
-        const summary = await OfflinePrefetchService.runOnce('test')
+        it('fetches no firmware and removes the images on the phone', async () => {
+            firmware.listCachedFiles.mockResolvedValue([cacheName(BLE), cacheName(RP3)])
 
-        expect(summary.connection).toBe('ok')
-        expect(models.ensureFilesDownloaded).toHaveBeenCalled()
-        expect(firmware.ensureFirmwareDownloaded).toHaveBeenCalled()
+            const summary = await OfflinePrefetchService.runOnce('test')
+
+            expect(firmware.ensureFirmwareDownloaded).not.toHaveBeenCalled()
+            expect(firmware.deleteCachedFile.mock.calls.map(([f]) => f)).toEqual([cacheName(BLE), cacheName(RP3)])
+            expect(summary.removed).toEqual([cacheName(BLE), cacheName(RP3)])
+            // The models still come
+            expect(models.ensureFilesDownloaded).toHaveBeenCalled()
+        })
+
+        it('leaves an image an update is using, as FirmwareService refuses to delete it', async () => {
+            firmware.listCachedFiles.mockResolvedValue([cacheName(BLE)])
+            firmware.deleteCachedFile.mockResolvedValue(false)
+
+            const summary = await OfflinePrefetchService.runOnce('test')
+
+            expect(summary.removed).toEqual([])
+        })
     })
 
-    // 'ask' is left from the three sync choices the switch replaced (#573)
-    it.each(['wifi', 'ask'])('fetches nothing on mobile data while the switch is off (stored %p)', async mode => {
-        givenConnection(CELLULAR)
-        givenSyncMode(mode)
+    describe('removing what is not kept (#345)', () => {
+        const RAT_FILES = modelFiles(RAT).map(name => ({ name, size: 10 }))
+        const SKINK_FILES = modelFiles(SKINK).map(name => ({ name, size: 10 }))
 
-        const summary = await OfflinePrefetchService.runOnce('test')
+        it('removes the model files no kept project uses, and keeps a model a kept project shares', async () => {
+            // Two projects use the rat model and one of them is still kept
+            projectsOnPhone.mockResolvedValue([project('p-rat', RAT.id, false), project('p-rat-2', RAT.id, true), project('p-skink', SKINK.id, false)])
+            givenModels([RAT])
+            models.cachedFiles.mockResolvedValue([...RAT_FILES, ...SKINK_FILES, { name: 'model_x.tfl.part', size: 3 }])
 
-        expect(summary.connection).toBe('metered')
-        expect(models.ensureFilesDownloaded).not.toHaveBeenCalled()
-        expect(firmware.ensureFirmwareDownloaded).not.toHaveBeenCalled()
+            const summary = await OfflinePrefetchService.runOnce('test')
+
+            expect(models.deleteCachedFile.mock.calls.map(([f]) => f)).toEqual([...modelFiles(SKINK), 'model_x.tfl.part'])
+            expect(summary.removed).toEqual(expect.arrayContaining(modelFiles(SKINK)))
+        })
+
+        it('leaves a model file a running Start Monitoring holds, for the next pass', async () => {
+            projectsOnPhone.mockResolvedValue([project('p-skink', SKINK.id, false)])
+            givenModels([])
+            models.cachedFiles.mockResolvedValue(SKINK_FILES)
+            // AiModelService refuses while syncAiModel holds the cache
+            models.deleteCachedFile.mockResolvedValue(false)
+
+            const held = await OfflinePrefetchService.runOnce('test')
+            expect(held.removed).toEqual([])
+
+            models.deleteCachedFile.mockResolvedValue(true)
+            const after = await OfflinePrefetchService.runOnce('test')
+            expect(after.removed).toEqual(modelFiles(SKINK))
+        })
+
+        it('removes even offline, where a switch in Settings is applied at once', async () => {
+            givenConnection(OFFLINE)
+            projectsOnPhone.mockResolvedValue([project('p-skink', SKINK.id, false)])
+            givenModels([])
+            models.cachedFiles.mockResolvedValue(SKINK_FILES)
+            photosOnPhone.mockResolvedValue([{ name: offlinePhotoName('p-skink/dep-1/a.jpg'), size: 5 }])
+
+            const summary = await OfflinePrefetchService.runOnce('test')
+
+            expect(summary.removed).toEqual([...modelFiles(SKINK), offlinePhotoName('p-skink/dep-1/a.jpg')])
+        })
+
+        it('removes the photo copies of deployments no longer kept, and keeps the kept ones', async () => {
+            photoPaths.mockResolvedValue(['p-rat/dep-1/kept.jpg'])
+            photosOnPhone.mockResolvedValue([
+                { name: offlinePhotoName('p-rat/dep-1/kept.jpg'), size: 5 },
+                { name: offlinePhotoName('p-skink/dep-2/gone.jpg'), size: 5 },
+            ])
+            photoHere.mockResolvedValue(true)
+
+            await OfflinePrefetchService.runOnce('test')
+
+            expect(removePhoto.mock.calls.map(([name]) => name)).toEqual([offlinePhotoName('p-skink/dep-2/gone.jpg')])
+        })
+
+        it('leaves the model and photo caches alone when no project of this account is on the phone', async () => {
+            projectsOnPhone.mockResolvedValue([])
+            models.cachedFiles.mockResolvedValue(RAT_FILES)
+            photosOnPhone.mockResolvedValue([{ name: 'p-rat_dep-1_a.jpg', size: 5 }])
+
+            await OfflinePrefetchService.runOnce('test')
+
+            expect(models.deleteCachedFile).not.toHaveBeenCalled()
+            expect(removePhoto).not.toHaveBeenCalled()
+            expect(models.ensureFilesDownloaded).not.toHaveBeenCalled()
+        })
+
+        it('tells a screen that files went, so its sizes follow', async () => {
+            projectsOnPhone.mockResolvedValue([project('p-skink', SKINK.id, false)])
+            givenModels([])
+            models.cachedFiles.mockResolvedValue(SKINK_FILES)
+            const listener = jest.fn()
+            const unsubscribe = OfflinePrefetchService.subscribe(listener)
+
+            await OfflinePrefetchService.runOnce('test')
+            unsubscribe()
+
+            expect(listener).toHaveBeenCalled()
+        })
     })
 
-    it('still fetches on Wi-Fi while the switch is off', async () => {
-        givenSyncMode('wifi')
+    describe('site photos (#345)', () => {
+        it('downloads copies of the kept projects\' active deployment photos it does not have', async () => {
+            photoPaths.mockResolvedValue(['p-rat/dep-1/a.jpg', 'p-rat/dep-1/b.jpg'])
+            photoHere.mockImplementation(async (path: string) => path.endsWith('a.jpg'))
 
-        const summary = await OfflinePrefetchService.runOnce('test')
+            const summary = await OfflinePrefetchService.runOnce('test')
 
-        expect(summary.connection).toBe('ok')
-        expect(models.ensureFilesDownloaded).toHaveBeenCalled()
+            expect(photoPaths).toHaveBeenCalledWith(['p-rat', 'p-skink', 'p-rat-2'])
+            expect(downloadPhoto.mock.calls.map(([path]) => path)).toEqual(['p-rat/dep-1/b.jpg'])
+            expect(summary.photos).toEqual({ downloaded: 1, cached: 1, failed: 0, skipped: 0 })
+        })
+
+        it('asks only for the photos of the kept projects', async () => {
+            projectsOnPhone.mockResolvedValue([project('p-rat', RAT.id, true), project('p-skink', SKINK.id, false)])
+
+            await OfflinePrefetchService.runOnce('test')
+
+            expect(photoPaths).toHaveBeenCalledWith(['p-rat'])
+        })
+
+        it('keeps going quietly past a photo that fails to download', async () => {
+            photoPaths.mockResolvedValue(['p-rat/dep-1/a.jpg', 'p-rat/dep-1/b.jpg'])
+            downloadPhoto.mockRejectedValueOnce(new Error('Network request failed'))
+
+            const summary = await OfflinePrefetchService.runOnce('test')
+
+            expect(downloadPhoto).toHaveBeenCalledTimes(2)
+            expect(summary.photos).toEqual({ downloaded: 1, cached: 0, failed: 1, skipped: 0 })
+        })
+    })
+
+    describe('the mobile data switch, for each kind of download', () => {
+        beforeEach(() => {
+            photoPaths.mockResolvedValue(['p-rat/dep-1/a.jpg'])
+        })
+
+        it.each([null, 'auto'])('uses mobile data while the Settings switch is on (stored %p)', async mode => {
+            givenConnection(CELLULAR)
+            givenSyncMode(mode)
+
+            const summary = await OfflinePrefetchService.runOnce('test')
+
+            expect(summary.connection).toBe('ok')
+            expect(models.ensureFilesDownloaded).toHaveBeenCalled()
+            expect(firmware.ensureFirmwareDownloaded).toHaveBeenCalled()
+            expect(downloadPhoto).toHaveBeenCalled()
+        })
+
+        // 'ask' is left from the three sync choices the switch replaced (#573)
+        it.each(['wifi', 'ask'])('fetches nothing on mobile data while the switch is off (stored %p)', async mode => {
+            givenConnection(CELLULAR)
+            givenSyncMode(mode)
+
+            const summary = await OfflinePrefetchService.runOnce('test')
+
+            expect(summary.connection).toBe('metered')
+            expect(models.ensureFilesDownloaded).not.toHaveBeenCalled()
+            expect(firmware.ensureFirmwareDownloaded).not.toHaveBeenCalled()
+            expect(downloadPhoto).not.toHaveBeenCalled()
+        })
+
+        it('still fetches on Wi-Fi while the switch is off', async () => {
+            givenSyncMode('wifi')
+
+            const summary = await OfflinePrefetchService.runOnce('test')
+
+            expect(summary.connection).toBe('ok')
+            expect(models.ensureFilesDownloaded).toHaveBeenCalled()
+            expect(firmware.ensureFirmwareDownloaded).toHaveBeenCalled()
+            expect(downloadPhoto).toHaveBeenCalled()
+        })
+
+        it('stops the photos when the phone moves to mobile data with the switch off', async () => {
+            givenSyncMode('wifi')
+            photoPaths.mockResolvedValue(['p-rat/dep-1/a.jpg', 'p-rat/dep-1/b.jpg'])
+            downloadPhoto.mockImplementationOnce(async () => { givenConnection(CELLULAR) })
+
+            await OfflinePrefetchService.runOnce('test')
+
+            expect(downloadPhoto).toHaveBeenCalledTimes(1)
+        })
     })
 
     it('runs one pass at a time and goes round once more for a request made during it', async () => {
@@ -222,6 +443,46 @@ describe('OfflinePrefetchService', () => {
         await OfflinePrefetchService.whenIdle()
 
         expect(runOnce.mock.calls.map(([reason]) => reason)).toEqual(['sync', 'sync'])
+    })
+})
+
+describe('measureOfflineFiles, the sizes Settings shows (#345)', () => {
+    beforeEach(() => {
+        jest.resetAllMocks()
+        models.localFilenames.mockImplementation(modelFiles as any)
+    })
+
+    it('gives each project its model and photo copies, Software updates the firmware, and a total of every file once', async () => {
+        givenModels([RAT])
+        models.cachedFiles.mockResolvedValue([
+            { name: 'model_model-rat.tfl', size: 1000 },
+            { name: 'labels_model-rat.txt', size: 10 },
+            // A leftover the next pass removes still takes space
+            { name: 'model_model-old.tfl', size: 500 },
+        ])
+        firmware.cachedFiles.mockResolvedValue([{ name: 'ble_a', size: 2000 }, { name: 'himax_b', size: 3000 }])
+        photosOnPhone.mockResolvedValue([
+            { name: offlinePhotoName('p1/dep-1/a.jpg'), size: 100 },
+            { name: offlinePhotoName('p3/dep-3/b.jpg'), size: 200 },
+        ])
+
+        const sizes = await measureOfflineFiles([project('p1', RAT.id), project('p2', RAT.id), project('p3', null, false)])
+
+        expect(sizes).toEqual({
+            firmware: 5000,
+            // The rat model shows under both projects that use it
+            projects: { p1: 1110, p2: 1010, p3: 200 },
+            total: 1510 + 5000 + 300,
+        })
+    })
+
+    it('is all zeros on a phone that keeps nothing', async () => {
+        givenModels([])
+        models.cachedFiles.mockResolvedValue([])
+        firmware.cachedFiles.mockResolvedValue([])
+        photosOnPhone.mockResolvedValue([])
+
+        await expect(measureOfflineFiles([project('p1', null, false)])).resolves.toEqual({ firmware: 0, projects: { p1: 0 }, total: 0 })
     })
 })
 
