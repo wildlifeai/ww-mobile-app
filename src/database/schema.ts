@@ -12,7 +12,7 @@
 import { appSchema, tableSchema } from '@nozbe/watermelondb'
 
 export default appSchema({
-    version: 411,
+    version: 412,
     tables: [
         tableSchema({
             name: 'account_deletion_requests',
@@ -119,6 +119,7 @@ export default appSchema({
                 { name: 'config', type: 'string', isOptional: true },
                 { name: 'created_by', type: 'string', isOptional: true, isIndexed: true },
                 { name: 'deployment_id', type: 'string', isIndexed: true },
+                { name: 'gpu_seconds', type: 'number', isOptional: true },
                 { name: 'model_id', type: 'string', isOptional: true, isIndexed: true },
                 { name: 'observation_count', type: 'number', isOptional: true },
                 { name: 'run_type', type: 'string' },
@@ -261,6 +262,22 @@ export default appSchema({
             ],
         }),
         tableSchema({
+            name: 'cost_months',
+            columns: [
+                { name: 'amount_nzd', type: 'number' },
+                { name: 'line', type: 'string' },
+                { name: 'month', type: 'string' },
+                { name: 'updated_by', type: 'string', isOptional: true },
+                // System & Sync Fields
+                { name: 'created_at', type: 'number' },
+                { name: 'updated_at', type: 'number' },
+                { name: 'deleted_at', type: 'number' },
+                { name: '_version', type: 'number' },
+                { name: '_custom_sync_status', type: 'string', isOptional: true },
+                { name: 'modified_by', type: 'string' },
+            ],
+        }),
+        tableSchema({
             name: 'deployment_effort',
             columns: [
                 { name: 'battery_failures', type: 'number' },
@@ -342,6 +359,8 @@ export default appSchema({
                 { name: 'himax_firmware_id', type: 'string', isOptional: true, isIndexed: true },
                 { name: 'latitude', type: 'number', isOptional: true },
                 { name: 'location', type: 'string' },
+                { name: 'location_changed_at', type: 'string', isOptional: true },
+                { name: 'location_changed_by', type: 'string', isOptional: true },
                 { name: 'location_data', type: 'string', isOptional: true },
                 { name: 'location_description', type: 'string', isOptional: true },
                 { name: 'location_name', type: 'string' },
@@ -621,9 +640,12 @@ export default appSchema({
                 { name: 'deployment_id', type: 'string', isOptional: true, isIndexed: true },
                 { name: 'device_eui', type: 'string' },
                 { name: 'device_id', type: 'string', isOptional: true, isIndexed: true },
+                { name: 'gateway_count', type: 'number', isOptional: true },
                 { name: 'processed_at', type: 'string', isOptional: true },
                 { name: 'raw_payload', type: 'string' },
                 { name: 'received_at', type: 'string', isOptional: true },
+                { name: 'rssi', type: 'number', isOptional: true },
+                { name: 'snr', type: 'number', isOptional: true },
                 { name: 'token_organisation_id', type: 'string', isOptional: true, isIndexed: true },
                 // System & Sync Fields
                 { name: 'created_at', type: 'number' },
@@ -647,6 +669,7 @@ export default appSchema({
                 { name: 'last_reset_reason', type: 'number', isOptional: true },
                 { name: 'lorawan_message_id', type: 'string', isIndexed: true },
                 { name: 'model_output', type: 'string', isOptional: true },
+                { name: 'nn_analyses', type: 'number', isOptional: true },
                 { name: 'nn_detections', type: 'number', isOptional: true },
                 { name: 'nn_positive_count', type: 'number', isOptional: true },
                 { name: 'nn_total_count', type: 'number', isOptional: true },
@@ -781,8 +804,10 @@ export default appSchema({
             name: 'notifications',
             columns: [
                 { name: 'body', type: 'string', isOptional: true },
+                { name: 'channels', type: 'string' },
                 { name: 'data', type: 'string', isOptional: true },
                 { name: 'deployment_id', type: 'string', isOptional: true, isIndexed: true },
+                { name: 'emailed_at', type: 'string', isOptional: true },
                 { name: 'project_id', type: 'string', isOptional: true, isIndexed: true },
                 { name: 'read_at', type: 'string', isOptional: true },
                 { name: 'title', type: 'string' },

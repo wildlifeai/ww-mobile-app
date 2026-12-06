@@ -369,6 +369,7 @@ export type Database = {
           config: Json | null
           created_by: string | null
           deployment_id: string
+          gpu_seconds: number | null
           id: string
           model_id: string | null
           observation_count: number | null
@@ -381,6 +382,7 @@ export type Database = {
           config?: Json | null
           created_by?: string | null
           deployment_id: string
+          gpu_seconds?: number | null
           id?: string
           model_id?: string | null
           observation_count?: number | null
@@ -392,6 +394,7 @@ export type Database = {
           config?: Json | null
           created_by?: string | null
           deployment_id?: string
+          gpu_seconds?: number | null
           id?: string
           model_id?: string | null
           observation_count?: number | null
@@ -1089,6 +1092,31 @@ export type Database = {
           },
         ]
       }
+      cost_months: {
+        Row: {
+          amount_nzd: number
+          line: string
+          month: string
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          amount_nzd: number
+          line: string
+          month: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          amount_nzd?: number
+          line?: string
+          month?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
       deployment_effort: {
         Row: {
           battery_failures: number
@@ -1317,6 +1345,8 @@ export type Database = {
           id: string
           latitude: number | null
           location: unknown
+          location_changed_at: string | null
+          location_changed_by: string | null
           location_data: Json | null
           location_description: string | null
           location_name: string
@@ -1369,6 +1399,8 @@ export type Database = {
           id?: string
           latitude?: number | null
           location?: unknown
+          location_changed_at?: string | null
+          location_changed_by?: string | null
           location_data?: Json | null
           location_description?: string | null
           location_name: string
@@ -1420,6 +1452,8 @@ export type Database = {
           id?: string
           latitude?: number | null
           location?: unknown
+          location_changed_at?: string | null
+          location_changed_by?: string | null
           location_data?: Json | null
           location_description?: string | null
           location_name?: string
@@ -2458,10 +2492,13 @@ export type Database = {
           deployment_id: string | null
           device_eui: string
           device_id: string | null
+          gateway_count: number | null
           id: string
           processed_at: string | null
           raw_payload: NonNullable<Json>
           received_at: string | null
+          rssi: number | null
+          snr: number | null
           token_organisation_id: string | null
         }
         ComputedFields: never
@@ -2469,20 +2506,26 @@ export type Database = {
           deployment_id?: string | null
           device_eui: string
           device_id?: string | null
+          gateway_count?: number | null
           id?: string
           processed_at?: string | null
           raw_payload: NonNullable<Json>
           received_at?: string | null
+          rssi?: number | null
+          snr?: number | null
           token_organisation_id?: string | null
         }
         Update: {
           deployment_id?: string | null
           device_eui?: string
           device_id?: string | null
+          gateway_count?: number | null
           id?: string
           processed_at?: string | null
           raw_payload?: NonNullable<Json>
           received_at?: string | null
+          rssi?: number | null
+          snr?: number | null
           token_organisation_id?: string | null
         }
         Relationships: [
@@ -2529,6 +2572,7 @@ export type Database = {
           last_reset_reason: number | null
           lorawan_message_id: string
           model_output: string | null
+          nn_analyses: number | null
           nn_detections: number | null
           nn_positive_count: number | null
           nn_total_count: number | null
@@ -2553,6 +2597,7 @@ export type Database = {
           last_reset_reason?: number | null
           lorawan_message_id: string
           model_output?: string | null
+          nn_analyses?: number | null
           nn_detections?: number | null
           nn_positive_count?: number | null
           nn_total_count?: number | null
@@ -2576,6 +2621,7 @@ export type Database = {
           last_reset_reason?: number | null
           lorawan_message_id?: string
           model_output?: string | null
+          nn_analyses?: number | null
           nn_detections?: number | null
           nn_positive_count?: number | null
           nn_total_count?: number | null
@@ -3005,9 +3051,11 @@ export type Database = {
       notifications: {
         Row: {
           body: string | null
+          channels: string[]
           created_at: string | null
           data: Json | null
           deployment_id: string | null
+          emailed_at: string | null
           id: string
           project_id: string | null
           read_at: string | null
@@ -3018,9 +3066,11 @@ export type Database = {
         ComputedFields: never
         Insert: {
           body?: string | null
+          channels?: string[]
           created_at?: string | null
           data?: Json | null
           deployment_id?: string | null
+          emailed_at?: string | null
           id?: string
           project_id?: string | null
           read_at?: string | null
@@ -3030,9 +3080,11 @@ export type Database = {
         }
         Update: {
           body?: string | null
+          channels?: string[]
           created_at?: string | null
           data?: Json | null
           deployment_id?: string | null
+          emailed_at?: string | null
           id?: string
           project_id?: string | null
           read_at?: string | null
@@ -4108,6 +4160,7 @@ export type Database = {
           battery_received_at: string | null
           counts_received_at: string | null
           deployment_id: string | null
+          gateway_count: number | null
           health_reasons: string[] | null
           health_received_at: string | null
           health_state: string | null
@@ -4118,8 +4171,11 @@ export type Database = {
           nn_total_count: number | null
           received_at: string | null
           reset_count: number | null
+          rssi: number | null
           sd_free_pct: number | null
           self_test_bits: number | null
+          signal_received_at: string | null
+          snr: number | null
           temperature_c: number | null
         }
         ComputedFields: never
@@ -4783,6 +4839,20 @@ export type Database = {
             }
             Returns: string
           }
+      admin_project_usage: {
+        Args: { p_month: string }
+        Returns: {
+          bytes_held: number
+          gpu_seconds: number
+          organisation_id: string
+          organisation_name: string
+          photos_uploaded: number
+          project_id: string
+          project_name: string
+          user_id: string
+          user_name: string
+        }[]
+      }
       admin_user_usage: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -4802,9 +4872,12 @@ export type Database = {
         }[]
       }
       caller_is_demo: { Args: Record<PropertyKey, never>; Returns: boolean }
-      camera_alert_recipients: {
+      camera_alert_deliveries: {
         Args: { p_event_type: string; p_project_id: string }
-        Returns: string[]
+        Returns: {
+          channels: string[]
+          user_id: string
+        }[]
       }
       camera_health_reason_text: { Args: { p_code: string }; Returns: string }
       camera_health_state: {
@@ -4902,6 +4975,10 @@ export type Database = {
       expire_old_invitations: {
         Args: Record<PropertyKey, never>
         Returns: number
+      }
+      fill_device_eui: {
+        Args: { p_device_eui: string; p_device_id: string }
+        Returns: boolean
       }
       finish_lorawan_downlink: {
         Args: { p_error?: string; p_id: string }
@@ -5152,6 +5229,10 @@ export type Database = {
         }[]
       }
       label_map_problems: { Args: { p_label_map: Json }; Returns: string[] }
+      link_lorawan_messages: {
+        Args: { p_deployment_id: string }
+        Returns: number
+      }
       local_hour_of: { Args: { p_ts: string; p_tz: string }; Returns: number }
       longtransactionsenabled: {
         Args: Record<PropertyKey, never>
@@ -5160,6 +5241,19 @@ export type Database = {
       lorawan_downlink_key_name: {
         Args: { p_application_id: string; p_cluster_address: string }
         Returns: string
+      }
+      lorawan_nn_rises: {
+        Args: {
+          p_deployment_id: string
+          p_positive_count: number
+          p_received_at: string
+          p_total_count: number
+        }
+        Returns: Record<string, unknown>
+      }
+      lorawan_rx_signal: {
+        Args: { p_raw_payload: Json }
+        Returns: Record<string, unknown>
       }
       lorawan_ttn_id_valid: { Args: { p_id: string }; Returns: boolean }
       match_media_embeddings: {
@@ -5280,6 +5374,34 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: string
       }
+      project_usage: {
+        Args: { p_month: string; p_project_id: string }
+        Returns: {
+          bytes_held: number
+          gpu_seconds: number
+          organisation_id: string
+          organisation_name: string
+          photos_uploaded: number
+          project_id: string
+          project_name: string
+          user_id: string
+          user_name: string
+        }[]
+      }
+      project_usage_rows: {
+        Args: { p_month: string; p_project_id: string }
+        Returns: {
+          bytes_held: number
+          gpu_seconds: number
+          organisation_id: string
+          organisation_name: string
+          photos_uploaded: number
+          project_id: string
+          project_name: string
+          user_id: string
+          user_name: string
+        }[]
+      }
       pull_changes: { Args: { last_pulled_at: number }; Returns: Json }
       push_changes: { Args: { changes: Json }; Returns: Json }
       readable_deployment_ids: {
@@ -5325,6 +5447,20 @@ export type Database = {
       send_project_invitation: {
         Args: { p_invitee_email: string; p_project_id: string; p_role?: string }
         Returns: string
+      }
+      set_deployment_location: {
+        Args: {
+          p_accuracy: number
+          p_altitude: number
+          p_changed_at?: string
+          p_deployment_id: string
+          p_latitude: number
+          p_location_description: string
+          p_location_name: string
+          p_longitude: number
+          p_timezone: string
+        }
+        Returns: Json
       }
       soft_delete_deployment: {
         Args: { p_deleted_at?: string; p_id: string }
