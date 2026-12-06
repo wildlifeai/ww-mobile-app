@@ -51,11 +51,16 @@ day are in [traps.md](traps.md).
   sends on the next AI command it holds: the app's old 8 s retry of `AI ver` earned a second line
   10 s after the first. The registry's factories end any waiting `AI ` command on it at once with
   `AI_NOT_ANSWERING_MSG`, the way out in words, marked so `isAiNotResponding` knows it without
-  matching text. `runCommandPipeline` sends a command that retries at all once more on it, and
-  ends it on the second: until ww-hardware issues 98 and 99 are in production the line is not
-  always a hang (the BLE's own `sdused`, an AI still booting after a reset, an unprompted line
-  taken as the reply; Victor, 5 December 2026). Captures and other `maxRetries: 0` commands end on
-  the first. Until it comes an `AI ` command waits:
+  matching text. Whether `runCommandPipeline` sends it again goes by the camera's BLE firmware,
+  as this connection's last `ver` read it (`bleVersionCache`, filled at the pipeline's choke
+  point by whichever flow sent `ver`, forgotten on disconnect and on a reading that does not
+  parse; nothing is sent to learn it). On `MIN_BLE_FIRMWARE_NOT_RESPONDING_IS_HANG` (0.30.66,
+  ww-hardware issues 98 and 99) or later the line means a hang and ends the command on the first
+  (#644, 6 December 2026). Older, or not read yet: the line is not always a hang (the BLE's own
+  `sdused`, an AI still booting after a reset, an unprompted line taken as the reply; Victor,
+  5 December 2026), so a command that retries at all is sent once more and ends on the second.
+  Captures and other `maxRetries: 0` commands end on the first on any firmware. Until it comes an
+  `AI ` command waits:
   the BLE processor promises the reply or the line within 30 s, plus up to 10 s behind its own
   `sdused`, so `AI_REPLY_BACKSTOP_MS` (40 s) is the floor on every `AI ` timeout. Past it the write
   was dropped without a word (a busy nRF, a Sleep crossing on 0.30.63), and `runCommandPipeline`
