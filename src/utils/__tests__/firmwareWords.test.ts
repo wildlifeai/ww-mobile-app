@@ -69,6 +69,14 @@ describe('updateStep', () => {
 		expect(updateStep('himax', 'preflight', pair)).toBe('Checking the camera')
 	})
 
+	// #627: both images go to the camera before either is installed
+	it('names the image being sent while sending, and the one being installed after', () => {
+		expect(updateStep('himax', 'downloading', { total: 2, onCard: 0, done: 0 })).toBe('Downloading')
+		expect(updateStep('himax', 'transferring', { total: 2, onCard: 1, done: 0 })).toBe('Sending image 2 of 2 to the camera')
+		expect(updateStep('himax', 'sending', { total: 2, onCard: 2, done: 0 })).toBe('Installing image 1 of 2, which takes a few minutes')
+		expect(updateStep('himax', 'flashing', { total: 2, onCard: 2, done: 1 })).toBe('Installing image 2 of 2, which takes a few minutes')
+	})
+
 	it('words the BLE update without images', () => {
 		expect(updateStep('ble', 'downloading', null)).toBe('Downloading')
 		expect(updateStep('ble', 'scanning', null)).toBe('Preparing the camera')

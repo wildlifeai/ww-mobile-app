@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { act, renderHook } from '@testing-library/react-native'
 
 import { useFirmwareStatus } from '../useFirmwareStatus'
+import { AI_NOT_ANSWERING_MSG, CAMERA_BUSY_MSG } from '../../../../ble/protocol/commandRegistry'
 import { createBleSession } from '../../../../ble/session/createBleSession'
 import ReferenceDataService from '../../../../services/ReferenceDataService'
 import type { HimaxUpdateRecord } from '../../../../utils/himaxFirmwareState'
@@ -48,7 +49,7 @@ describe('useFirmwareStatus with one camera\'s build in the catalogue', () => {
             (variant === 'HM0360' ? NIGHT_1056 : null))
 
         const device = { id: 'AA:BB', connected: true } as any
-        const { result } = renderHook(() => useFirmwareStatus({ device, initialBleVersion: '00.30.57', initialHimaxVersion: RUNNING }))
+        const { result } = await renderHook(() => useFirmwareStatus({ device, initialBleVersion: '00.30.57', initialHimaxVersion: RUNNING }))
         await act(async () => { await settle() })
 
         expect(result.current.statuses.himax).toEqual(expect.objectContaining({
@@ -115,7 +116,7 @@ describe('useFirmwareStatus with an unfinished update on this phone', () => {
         await AsyncStorage.setItem(KEY, JSON.stringify(record(1, 1)))
         const sent = camera(RUNNING, "Active slot 0 running 'RP3 (day/colour)'. Slot A: 'RP3 (day/colour)', Slot B: 'HM0360 (night/IR)'. Auto-switch: off")
 
-        const { result } = renderHook(() => useFirmwareStatus({ device }))
+        const { result } = await renderHook(() => useFirmwareStatus({ device }))
         await act(async () => { await settle() })
 
         expect(sent).toEqual(['ver', 'AI ver', 'AI slots'])
@@ -128,7 +129,7 @@ describe('useFirmwareStatus with an unfinished update on this phone', () => {
     it('says the same on the check that sends nothing, from the record alone (#268)', async () => {
         await AsyncStorage.setItem(KEY, JSON.stringify(record(1, 1)))
 
-        const { result } = renderHook(() => useFirmwareStatus({ device, initialBleVersion: '00.30.57', initialHimaxVersion: RUNNING }))
+        const { result } = await renderHook(() => useFirmwareStatus({ device, initialBleVersion: '00.30.57', initialHimaxVersion: RUNNING }))
         await act(async () => { await settle() })
 
         expect(createBleSession).not.toHaveBeenCalled()
@@ -140,7 +141,7 @@ describe('useFirmwareStatus with an unfinished update on this phone', () => {
         await AsyncStorage.setItem(KEY, JSON.stringify(record(2, 2)))
         camera(NIGHT_1009.version, "Active slot 1 running 'HM0360 (night/IR)'. Slot A: 'RP3 (day/colour)', Slot B: 'HM0360 (night/IR)'. Auto-switch: off")
 
-        const { result } = renderHook(() => useFirmwareStatus({ device }))
+        const { result } = await renderHook(() => useFirmwareStatus({ device }))
         await act(async () => { await settle() })
 
         expect(result.current.statuses.himax).toEqual(expect.objectContaining({ isOutdated: false, unfinished: null }))
@@ -179,7 +180,7 @@ describe('useFirmwareStatus with an unfinished update on this phone', () => {
             await AsyncStorage.setItem(KEY, JSON.stringify(record(1, 1)))
             silentAi()
 
-            const { result } = renderHook(() => useFirmwareStatus({ device }))
+            const { result } = await renderHook(() => useFirmwareStatus({ device }))
             await runOut()
 
             expect(result.current.errorMsg).toMatch(/timed out/)
@@ -198,15 +199,135 @@ describe('useFirmwareStatus with an unfinished update on this phone', () => {
             expect(bleUpdateWaits(result.current.statuses)).toBe(false)
         })
 
-        it('keeps the last verdict when this phone has no record', async () => {
+        it('keeps the last verdict when this phone has no record, and shows the Bluetooth version', async () => {
             silentAi()
 
-            const { result } = renderHook(() => useFirmwareStatus({ device }))
+            const { result } = await renderHook(() => useFirmwareStatus({ device }))
             await runOut()
 
             expect(result.current.errorMsg).toMatch(/timed out/)
             expect(result.current.statuses.himax.unfinished).toBeUndefined()
-            expect(result.current.statuses.ble.latestVersion).toBeNull()
+            // No earlier verdict to keep, and no longer "Checking…" for good (#613)
+            expect(result.current.statuses.himax.currentVersion).toBe('Unknown')
+            expect(result.current.statuses.ble).toEqual(expect.objectContaining({ currentVersion: '0.30.58', latestVersion: '0.30.61' }))
+        })
+    })
+
+    /**
+     * #613, bench of 3 December 2026: WILD-JEI5 with its AI processor hung.
+     * The whole exchange is replayed from the bench in
+     * ble/__tests__/benchReplay/firmwareStatusHungAi.test.ts; these are the
+     * hook's own cases around it.
+     */
+    describe('when the AI processor is hung (#613)', () => {
+        const NOT_RESPONDING = 'AI processor not responding'
+        /** `ver` answers; the AI commands as `ai` says, the line ending them through the registry's own matcher */
+        const hungAi = (ai: Record<string, 'silent' | 'not_responding' | string>) => {
+            const sent: string[] = []
+            ;(createBleSession as jest.Mock).mockImplementation(() => ({
+                execute: jest.fn((make: any) => {
+                    const cmd = make()
+                    const line: string = cmd.build()
+                    sent.push(line)
+                    if (line === 'ver') return Promise.resolve('00.30.58')
+                    const answer = ai[line] ?? 'silent'
+                    if (answer === 'silent') return new Promise(() => {})
+                    cmd.collect(answer === 'not_responding' ? NOT_RESPONDING : answer)
+                    return Promise.resolve().then(() => cmd.getResult())
+                }),
+            }))
+            return sent
+        }
+
+        beforeEach(() => {
+            ;(ReferenceDataService.getLatestFirmware as jest.Mock).mockImplementation(async (type: string) =>
+                (type === 'ble' ? build(null, '0.30.61') : COLOUR_1009))
+        })
+
+        it('shows the Bluetooth version as soon as `ver` answers, while `AI ver` waits', async () => {
+            hungAi({ 'AI ver': 'silent' })
+
+            const { result } = await renderHook(() => useFirmwareStatus({ device }))
+            await act(async () => { await settle() })
+
+            expect(result.current.isChecking).toBe(true)
+            expect(result.current.statuses.ble).toEqual(expect.objectContaining({
+                currentVersion: '0.30.58',
+                latestVersion: '0.30.61',
+                isOutdated: true,
+            }))
+            expect(result.current.statuses.himax.currentVersion).toBeNull()
+        })
+
+        it('runs one check at a time: a second call while one runs sends nothing', async () => {
+            const sent = hungAi({ 'AI ver': 'silent' })
+
+            // Mounting on a connected camera starts the first check
+            const { result } = await renderHook(() => useFirmwareStatus({ device }))
+            await act(async () => { await settle() })
+            let second: Promise<void> | undefined
+            let third: Promise<void> | undefined
+            await act(async () => {
+                second = result.current.checkStatus()
+                third = result.current.checkStatus()
+                await settle()
+            })
+
+            expect(second).toBe(third)
+            expect(sent).toEqual(['ver', 'AI ver'])
+        })
+
+        it('starts a new check once the last one has ended', async () => {
+            const sent = hungAi({ 'AI ver': 'not_responding' })
+
+            const { result } = await renderHook(() => useFirmwareStatus({ device }))
+            await act(async () => { await settle() })
+            await act(async () => { await result.current.checkStatus() })
+
+            expect(sent).toEqual(['ver', 'AI ver', 'ver', 'AI ver'])
+        })
+
+        it('ends on "AI processor not responding" with the restart, and reads a half done update from the record', async () => {
+            await AsyncStorage.setItem(KEY, JSON.stringify(record(1, 1)))
+            const sent = hungAi({ 'AI ver': 'not_responding' })
+
+            const { result } = await renderHook(() => useFirmwareStatus({ device }))
+            await act(async () => { await settle() })
+
+            expect(sent).toEqual(['ver', 'AI ver'])
+            expect(result.current.isChecking).toBe(false)
+            expect(result.current.errorMsg).toBe(AI_NOT_ANSWERING_MSG)
+            expect(result.current.statuses.himax).toEqual(expect.objectContaining({
+                currentVersion: 'Unknown',
+                unfinished: { endVariant: 'HM0360', done: 1, total: 2 },
+            }))
+            expect(result.current.statuses.ble.currentVersion).toBe('0.30.58')
+        })
+
+        it('ends on `Busy` with the camera\'s own words, and sends no `AI slots` (ww-hardware PR 100)', async () => {
+            const sent = hungAi({ 'AI ver': 'Busy' })
+
+            const { result } = await renderHook(() => useFirmwareStatus({ device }))
+            await act(async () => { await settle() })
+
+            expect(sent).toEqual(['ver', 'AI ver'])
+            expect(result.current.isChecking).toBe(false)
+            expect(result.current.errorMsg).toBe(CAMERA_BUSY_MSG)
+            expect(result.current.statuses.ble.currentVersion).toBe('0.30.58')
+        })
+
+        it('keeps the AI version heard when the AI processor stops answering at `AI slots`', async () => {
+            const sent = hungAi({ 'AI ver': COLOUR_1009.version, 'AI slots': 'not_responding' })
+
+            const { result } = await renderHook(() => useFirmwareStatus({ device }))
+            await act(async () => { await settle() })
+
+            expect(sent).toEqual(['ver', 'AI ver', 'AI slots'])
+            expect(result.current.errorMsg).toBe(AI_NOT_ANSWERING_MSG)
+            expect(result.current.statuses.himax).toEqual(expect.objectContaining({
+                currentVersion: COLOUR_1009.version,
+                isOutdated: false,
+            }))
         })
     })
 })

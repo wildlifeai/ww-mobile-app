@@ -31,8 +31,8 @@ describe('useScanLoop', () => {
         jest.useRealTimers()
     })
 
-    it('keeps scanning in bursts for as long as it is active', () => {
-        renderHook(() => useScanLoop({ active: true }))
+    it('keeps scanning in bursts for as long as it is active', async () => {
+        await renderHook(() => useScanLoop({ active: true }))
 
         jest.advanceTimersByTime(300)
         expect(mockStartScan).toHaveBeenCalledTimes(1)
@@ -43,25 +43,25 @@ describe('useScanLoop', () => {
         expect(mockStartScan.mock.calls.length).toBeGreaterThanOrEqual(18)
     })
 
-    it('scans for DFU devices when asked', () => {
-        renderHook(() => useScanLoop({ active: true, scanDfu: true }))
+    it('scans for DFU devices when asked', async () => {
+        await renderHook(() => useScanLoop({ active: true, scanDfu: true }))
 
         jest.advanceTimersByTime(300)
         expect(mockStartScan).toHaveBeenLastCalledWith(3, true)
     })
 
-    it('starts no burst while inactive, and stops when it becomes inactive', () => {
-        const { rerender } = renderHook(({ active }: { active: boolean }) => useScanLoop({ active }), {
+    it('starts no burst while inactive, and stops when it becomes inactive', async () => {
+        const { rerender } = await renderHook(({ active }: { active: boolean }) => useScanLoop({ active }), {
             initialProps: { active: false },
         })
         jest.advanceTimersByTime(10_000)
         expect(mockStartScan).not.toHaveBeenCalled()
 
-        rerender({ active: true })
+        await rerender({ active: true })
         jest.advanceTimersByTime(300)
         expect(mockStartScan).toHaveBeenCalledTimes(1)
 
-        rerender({ active: false })
+        await rerender({ active: false })
         jest.advanceTimersByTime(10_000)
         expect(mockStartScan).toHaveBeenCalledTimes(1)
     })

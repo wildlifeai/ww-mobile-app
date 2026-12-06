@@ -18,16 +18,20 @@ import { commandRegistry } from '../../../ble/protocol/commandRegistry'
 import { checkSdCard } from '../../../ble/workflows/checkSdCard'
 import {
     testLorawan, lorawanRequiredWarning, lorawanRetryingWarning, LORAWAN_REQUIRED_WARNING, lorawanRegistrationWarning, LORAWAN_REGISTRATION_WARNING,
-    requestLorawanCheckIn, describeLorawanCheckIn,
+    requestLorawanCheckIn, describeLorawanCheckIn, LORAWAN_OFF_NO_DEVEUI,
 } from '../../../ble/workflows/lorawanPing'
 import { sleep } from '../../../utils/helpers'
 import { selfTestCache } from '../../../ble/protocol/selfTestCache'
-import { parseSelfTestBits, SelfTestBit, SD_CARD_POWER_CYCLE_HINT, HM0360_POWER_CYCLE_HINT, NIGHT_SENSOR_WARNING } from '../../../utils/deviceSelfTest'
+import { parseSelfTestBits, SelfTestBit, SD_CARD_POWER_CYCLE_HINT, SD_CARD_UNREADABLE, HM0360_POWER_CYCLE_HINT, NIGHT_SENSOR_WARNING } from '../../../utils/deviceSelfTest'
+import { useSelfTestAck } from '../../../hooks/useSelfTestAck'
 import { useBleActions } from '../../../providers/BleEngineProvider'
 import { deploymentPingMinutes, useDeploymentConfiguration } from '../../../hooks/useDeploymentConfiguration'
-import { resolveLorawanPingMinutes } from '../../../utils/projectLorawanPing'
+import { deploymentLorawanOn, resolveLorawanPingMinutes } from '../../../utils/projectLorawanPing'
 import { useBle } from '../../../hooks/useBle'
 import { useGPSLocation } from '../../../hooks/useGPSLocation'
+import type { GPSLocation } from '../../../redux/slices/locationSlice'
+import { lastKnownPosition, MapPoint, needsPin, StartLocation } from '../../../utils/startLocation'
+import type { StartLocationPrompt } from '../components/StartLocationPicker'
 import { useDeviceSettings, OP_PARAMETER } from '../../../hooks/useDeviceSettings'
 import { FINISH_STEP_COMPLETE, useDeploymentProgress } from '../../../hooks/useDeploymentProgress'
 import { useMonitoringActions } from '../../../hooks/useMonitoringActions'
@@ -91,6 +95,24 @@ export const SOFTWARE_TOO_OLD_FOR_MODEL = "The camera's software is too old for 
  */
 const SITE_AUTOFILL_RADIUS_M = 200
 
+/**
+ * Start pressed with no location fix. The project's GPS setting decides
+ * whether the photos lose anything too: without it they carry 0,0 anyway.
+ */
+const askNoLocation = (recordsGpsInImages: boolean) => new Promise<'retry' | 'without'>(resolve => {
+    Alert.alert(
+        'No location',
+        recordsGpsInImages
+            ? 'The phone has not found its location. The deployment will have no place on the map, and its photos will have no GPS.'
+            : 'The phone has not found its location. The deployment will have no place on the map.',
+        [
+            { text: 'Try again', onPress: () => resolve('retry') },
+            { text: 'Start without location', onPress: () => resolve('without') },
+        ],
+        { cancelable: false },
+    )
+})
+
 export const useStartDeployment = ({
     deviceId,
     bleDeviceId,
@@ -116,6 +138,58 @@ export const useStartDeployment = ({
 
     // GPS Location
     const { getLocation, location: gpsLocation } = useGPSLocation()
+    // The phone's location request still on the way, if any: Try again waits
+    // for it rather than asking a second time
+    const locationRequestRef = useRef<Promise<GPSLocation | null> | null>(null)
+    // While "No location" or its Try again is open, a request that fails says
+    // nothing itself, so the GPS hook's alert does not stack on "No location"
+    const noLocationOpenRef = useRef(false)
+
+    /** Ask the phone where it is, keeping the request until it settles */
+    const requestLocation = useCallback(async (showAlert: boolean): Promise<GPSLocation | null> => {
+        const request = getLocation({ showAlert: () => showAlert && !noLocationOpenRef.current })
+        locationRequestRef.current = request
+        try {
+            return (await request) ?? null
+        } finally {
+            if (locationRequestRef.current === request) locationRequestRef.current = null
+        }
+    }, [getLocation])
+
+    /**
+     * Asks "No location" until the operator picks Start without location
+     * (null) or Try again brings a fix (returned). The start uses what this
+     * returns, because the press's closure still holds the hook's state from
+     * before Try again.
+     */
+    const locationOrStartWithout = useCallback(async (recordsGpsInImages: boolean): Promise<GPSLocation | null> => {
+        noLocationOpenRef.current = true
+        try {
+            while (await askNoLocation(recordsGpsInImages) === 'retry') {
+                const fix = await (locationRequestRef.current ?? requestLocation(false))
+                if (fix) return fix
+            }
+            return null
+        } finally {
+            noLocationOpenRef.current = false
+        }
+    }, [requestLocation])
+
+    // The map open on Start Monitoring, if any: drag the pin to the camera (#601)
+    const [locationPrompt, setLocationPrompt] = useState<StartLocationPrompt | null>(null)
+
+    /** Opens the map until the operator places the pin (returned) or, with no fix, starts without one (null) */
+    const askPin = useCallback((fix: StartLocation | null, start: MapPoint) =>
+        new Promise<StartLocation | null>(resolve => {
+            setLocationPrompt({
+                fix,
+                start,
+                resolve: location => {
+                    setLocationPrompt(null)
+                    resolve(location)
+                },
+            })
+        }), [])
 
     // Advanced Settings State
     const [batteryLevel, setBatteryLevel] = useState<number | null>(initPayload?.batteryLevel ?? null)
@@ -269,8 +343,8 @@ export const useStartDeployment = ({
             if (initialProjectId || deviceId) {
                 loadProjectAndDevice()
             }
-            getLocation()
-        }, [initialProjectId, deviceId, loadProjectAndDevice, getLocation])
+            requestLocation(true)
+        }, [initialProjectId, deviceId, loadProjectAndDevice, requestLocation])
     )
 
     // From the phone's roles, so offline too (#450)
@@ -398,18 +472,31 @@ export const useStartDeployment = ({
         })
     }, [])
 
+    // The self-test the pre-deployment checks found, on screen in the warnings.
+    // Once shown, bit 12 is acknowledged in the background so the camera stops
+    // reporting it on every connection. Its warning stays for this visit (#589).
+    useSelfTestAck({
+        session: bleSession,
+        bits: initPayload?.selfTestBits ?? null,
+        bleVersion: initPayload?.deviceFirmwareVersion,
+    })
+
+    // The record's DevEUI, null when it has none, undefined until the record is read
+    const recordDeviceEui = device ? (device.deviceEui || null) : undefined
+
     // Test whether the LoRaWAN network hears the camera, once per connection,
     // with the same test as the LoRaWAN Signal row (#348, #552). A failure
-    // warns and never stops the deployment. Keyed on the camera's id, not its
-    // record, which changes often: each test uses one of the camera's 10
-    // downlinks a day on The Things Network.
+    // warns and never stops the deployment. Keyed on the camera's id and its
+    // DevEUI, not its record, which changes often: each test uses one of the
+    // camera's 10 downlinks a day on The Things Network. It waits for the
+    // record, because a camera with no DevEUI on it is sent nothing (#619).
     useEffect(() => {
         let isMounted = true;
         const checkLorawan = async () => {
-             if (project?.lorawan_required && bleDevice?.connected && bleSession) {
+             if (project?.lorawan_required && bleDevice?.connected && bleSession && recordDeviceEui !== undefined) {
                   log('[Deployment] Project requires LoRaWAN. Testing the network...')
                   // While the camera tries again the warning says so; the result replaces it (#560)
-                  const result = await testLorawan(bleSession, bleDevice.id, attempt => {
+                  const result = await testLorawan(bleSession, bleDevice.id, recordDeviceEui, attempt => {
                       if (isMounted) setOwnWarning(LORAWAN_REQUIRED_WARNING, lorawanRetryingWarning(attempt))
                   })
                   log(`[Deployment] LoRaWAN test: ${result.outcome}${result.signal ? `, RSSI ${result.signal.rssi} dBm, SNR ${result.signal.snr} dB` : ''}`)
@@ -420,7 +507,7 @@ export const useStartDeployment = ({
         }
         checkLorawan()
         return () => { isMounted = false }
-    }, [project?.lorawan_required, bleDevice?.connected, bleDevice?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+    }, [project?.lorawan_required, bleDevice?.connected, bleDevice?.id, recordDeviceEui]) // eslint-disable-line react-hooks/exhaustive-deps
 
     // A camera with no DevEUI on its record sends messages that reach no
     // project (#552). Needs no connection.
@@ -446,7 +533,7 @@ export const useStartDeployment = ({
                     bleSession?.execute(commandRegistry.disconnect).finally(() => disconnectDevice(bleDevice)).catch((err: any) => logWarn('[Deployment] Auto-disconnect failed:', err))
                 }
 
-                navigation.navigate('Home')
+                navigation.navigate('Home', undefined, { pop: true })
             }
         })
 
@@ -460,7 +547,7 @@ export const useStartDeployment = ({
                 logWarn('[Monitor] Connection lost. Auto-navigating to home.')
                 Alert.alert('Connection Lost', 'Connection lost. The device continues recording.', [{ text: 'OK' }])
                 isNavigatingAway.current = true
-                navigation.navigate('Home')
+                navigation.navigate('Home', undefined, { pop: true })
             } else {
                 // During setup the screen says so itself and offers Reconnect, keeping
                 // what was entered (#571). An alert raised while the phone camera was in
@@ -521,9 +608,9 @@ export const useStartDeployment = ({
             // A night sensor that did not start usually needs a power cycle, not a cable (#477)
             const hasNightSensorError = health.includes(NIGHT_SENSOR_WARNING)
             Alert.alert(
-                hasSdCardError ? 'No SD Card' : hasCameraError ? 'Critical AI Processor Error' : 'AI Processor Not Responding',
+                hasSdCardError ? 'SD Card Missing or Unreadable' : hasCameraError ? 'Critical AI Processor Error' : 'AI Processor Not Responding',
                 hasSdCardError
-                    ? `The device reports no SD card. Every image and setting a deployment writes goes to the card, so monitoring cannot start without one. ${SD_CARD_POWER_CYCLE_HINT}`
+                    ? `${SD_CARD_UNREADABLE} Every image and setting a deployment writes goes to the card, so monitoring cannot start without one. ${SD_CARD_POWER_CYCLE_HINT}`
                     : hasCameraError
                         ? `The AI processor has reported a critical camera or hardware error. Starting monitoring is blocked. ${hasNightSensorError ? HM0360_POWER_CYCLE_HINT : 'Please check the camera module connections or hardware configuration.'}`
                         : 'The AI processor did not wake up during pre-deployment checks. The device cannot start monitoring. Please try reconnecting or check the hardware.',
@@ -570,11 +657,46 @@ export const useStartDeployment = ({
         }
         if (openDeployment.kind === 'unchecked') progress.addLog(openDeployment.message)
 
+        // 0c. No location fix: the deployment would have no place on the map,
+        // and the camera would stamp 0,0 on a project's GPS photos. A fix
+        // worse than 30 m would place it wrong: on #588, two blocks off from
+        // an indoor fix. Asked after every check that can stop the start, so
+        // nobody chooses for a start that is refused anyway, and before the
+        // first camera command: the getops below starts the AI processor's
+        // 1000 ms window for the model sync, which an open question would let
+        // run out. With no fix the map starts at the last known position; with
+        // none, "No location" asks as before, and a fix its Try again brings
+        // is checked like any other (#601).
+        let startLocation: StartLocation | null = gpsLocation
+        let placed = false
+        if (!startLocation) {
+            progress.setFinishStep('Finding the location...')
+            const lastKnown = await lastKnownPosition()
+            if (lastKnown) {
+                startLocation = await askPin(null, lastKnown)
+                placed = true
+            } else {
+                startLocation = await locationOrStartWithout(!!project.record_gps_in_images)
+            }
+        }
+        if (startLocation && !placed && needsPin(startLocation)) {
+            progress.setFinishStep('Checking the location...')
+            startLocation = await askPin(startLocation, startLocation)
+            placed = true
+        }
+        if (!startLocation) log('[Deployment] No location fix, starting without one')
+        else if (placed) log(`[Deployment] Location placed on the map: ${startLocation.latitude}, ${startLocation.longitude}`)
+
         const cb = {
             addLog: progress.addLog,
             setStep: progress.setFinishStep,
             setProgress: progress.setFinishProgress,
         }
+
+        // LoRaWAN on as the project asks, but off for a camera with no DevEUI
+        // on its record, as in a project without it (#619): no metrics read,
+        // op32 0 and 0 on the record, and no check-in request
+        const lorawanOn = deploymentLorawanOn(project.lorawan_required, device?.deviceEui)
 
         try {
             progress.addLog('Retrieving current parameters...')
@@ -601,7 +723,7 @@ export const useStartDeployment = ({
             let lorawanRssi: number | undefined
             let lorawanSnr: number | undefined
 
-            if (bleDevice && project?.lorawan_required) {
+            if (bleDevice && lorawanOn) {
                 try {
                     progress.addLog('Reading LoRaWAN metrics...')
                     const networkResp = await bleSession?.execute(commandRegistry.network)
@@ -631,10 +753,10 @@ export const useStartDeployment = ({
                 setupBy: user.id,
                 locationName: locationName || 'Automated Deployment',
                 cameraHeight: formState.cameraHeight ? parseFloat(formState.cameraHeight) : undefined,
-                latitude: gpsLocation?.latitude,
-                longitude: gpsLocation?.longitude,
-                altitude: gpsLocation?.altitude,
-                accuracy: gpsLocation?.accuracy === null ? undefined : gpsLocation?.accuracy,
+                latitude: startLocation?.latitude,
+                longitude: startLocation?.longitude,
+                altitude: startLocation?.altitude ?? undefined,
+                accuracy: startLocation?.accuracy ?? undefined,
                 captureMethodId: project.capture_method_id,
                 aiModelId: project.model_id,
                 deviceEui: device?.deviceEui,
@@ -644,7 +766,7 @@ export const useStartDeployment = ({
                 bleFirmwareId: firmwareIds.bleFirmwareId,
                 himaxFirmwareId: firmwareIds.himaxFirmwareId,
                 // What configuration writes as op32 below, for silence (#532)
-                lorawanPingMinutes: deploymentPingMinutes(project.lorawan_required ?? false, resolveLorawanPingMinutes(project), currentOps) ?? undefined,
+                lorawanPingMinutes: deploymentPingMinutes(lorawanOn, resolveLorawanPingMinutes(project), currentOps) ?? undefined,
                 lorawanRssiAtStart: lorawanRssi,
                 lorawanSnrAtStart: lorawanSnr,
                 startComments: formState.notes,
@@ -684,7 +806,7 @@ export const useStartDeployment = ({
                     captureMethodId: project.capture_method_id,
                     timelapseInterval: project.timelapse_interval_seconds || 300,
                     recordGpsInImages: project.record_gps_in_images || false,
-                    gpsLocation,
+                    gpsLocation: startLocation,
                     flash: project,
                     // The same value the screen shows the operator (#316)
                     mdSensitivity: mdSensitivityLevel(sensitivityLabel),
@@ -697,8 +819,9 @@ export const useStartDeployment = ({
                     // #342. The reset sets op16 to 60, the firmware's default.
                     detectionThreshold: project,
                     // LoRaWAN on or off (op32) as the project asks: its check-in
-                    // period when it is required (#551), 0 (never join) when not
-                    lorawanRequired: project.lorawan_required ?? false,
+                    // period when it is required (#551), 0 (never join) when not,
+                    // or when the camera's record has no DevEUI (#619)
+                    lorawanRequired: lorawanOn,
                     lorawanPingMinutes: resolveLorawanPingMinutes(project),
                 }, cb, opsAfterReset)
             } catch (configError) {
@@ -906,9 +1029,10 @@ export const useStartDeployment = ({
             }
 
             // Last: the camera's first check-in now, on this deployment, rather
-            // than a whole period later when the LoRaWAN test joined it already
+            // than a whole period later when the LoRaWAN test joined it already.
+            // With no DevEUI on the record the log says LoRaWAN is off instead (#619).
             if (project.lorawan_required && bleSession) {
-                progress.addLog(describeLorawanCheckIn(await requestLorawanCheckIn(bleSession)))
+                progress.addLog(lorawanOn ? describeLorawanCheckIn(await requestLorawanCheckIn(bleSession)) : LORAWAN_OFF_NO_DEVEUI)
             }
 
             progress.setFinishStep(FINISH_STEP_COMPLETE)
@@ -938,7 +1062,7 @@ export const useStartDeployment = ({
             }
             isStartDeploymentInProgress.current = false
         }
-    }, [formState.cameraHeight, formState.notes, bleDevice, bleSession, project, user, deviceId, startConfigure, progress, monitoring, batteryLevel, device?.deviceEui, gpsLocation, locationName, sdCardStatus?.free, sdCardStatus?.total, aiProcessorFailed, initPayload?.deviceFirmwareVersion, initPayload?.himaxFirmwareVersion, initErrors.deviceHealth, deploymentPhotoPaths, sensitivityLabel])
+    }, [formState.cameraHeight, formState.notes, bleDevice, bleSession, project, user, deviceId, startConfigure, progress, monitoring, batteryLevel, device?.deviceEui, gpsLocation, locationName, sdCardStatus?.free, sdCardStatus?.total, aiProcessorFailed, initPayload?.deviceFirmwareVersion, initPayload?.himaxFirmwareVersion, initErrors.deviceHealth, deploymentPhotoPaths, sensitivityLabel, locationOrStartWithout, askPin])
 
     const handleFinishDismiss = useCallback(() => {
         progress.setIsFinishing(false)
@@ -1009,7 +1133,7 @@ export const useStartDeployment = ({
                         }
                         // eslint-disable-next-line no-bitwise
                         if (bits !== null && (bits & (1 << SelfTestBit.AI_NO_SD_CARD))) {
-                            Alert.alert('No SD Card Detected', `The device reports no SD card. ${SD_CARD_POWER_CYCLE_HINT}`, [{ text: 'OK' }])
+                            Alert.alert('SD Card Missing or Unreadable', `${SD_CARD_UNREADABLE} ${SD_CARD_POWER_CYCLE_HINT}`, [{ text: 'OK' }])
                             setSdCardStatus(null)
                             return
                         }
@@ -1017,11 +1141,6 @@ export const useStartDeployment = ({
                         logWarn('Selftest check failed during SD card error handling:', selftestErr)
                     }
 
-                    if (err.message.includes('AI NACK')) {
-                         Alert.alert('SD Card Error', 'The SD card check failed (NACK). Please make sure a formatted SD card is inserted.', [{ text: 'OK' }])
-                         setSdCardStatus(null)
-                         return
-                    }
                     throw err; // Re-throw if it was some other error (e.g. timeout)
                 }
             }
@@ -1067,5 +1186,7 @@ export const useStartDeployment = ({
         isDfuInProgress,
         // The link dropped during setup, and reconnecting in place (#571)
         connectionLost, isReconnecting, reconnectFailed, handleReconnect,
+        // The map that places the deployment when the fix is not good enough (#601)
+        locationPrompt,
     }
 }

@@ -1,0 +1,21 @@
+# Bench replay fixture, from scripts/bench-log-to-replay.js
+# Source: 2026-12-01_update-software-caae/nrf.log, 14:57:09.973 to 14:57:40.221
+# What: Device Check's motion step on WILD-CAAE (BLE 0.30.64, AI WW500_C02 03:12:41 Nov 30 2026,
+# debug app on dev). The AI processor stopped answering after a motion wake (Seeed 285). The BLE
+# processor took the AE registers as the reply to the first `AI capture 10 500`, at 14:57:00.041,
+# so no line came for it. For the burst Device Check sent again, and for every AI command after,
+# it said "AI processor not responding" 10 s on, while the app went on sending the burst and
+# `AI setop 18 0` until the camera was unplugged (#615).
+# Edits: starts at the second burst and ends at the second `AI setop 18 0`, the commands this
+# replay sends. The two bursts sent between them are left out. The app's resend of
+# `AI setop 18 0` went out 8 s on, at 76.822 in the source; the app now sends it once more on the
+# line (#615), so it sits just after the line. The second line keeps its bench gap, 10.086 s
+# after the first: the BLE processor sent the held resend on at the first line.
+#
+# Seconds from the first step; ">" the app writes, "<" the camera sends.
+   0.000 > AI capture 10 500
+  10.017 < AI processor not responding
+  30.120 > AI setop 18 0
+  30.248 < AI processor not responding
+  30.300 > AI setop 18 0
+  40.334 < AI processor not responding

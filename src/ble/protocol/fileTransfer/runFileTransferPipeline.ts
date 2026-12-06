@@ -26,8 +26,7 @@ import BleManager from 'react-native-ble-manager'
 import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
 import { writeBinaryToDevice } from '../../transport'
 import { bleEventBus, BleEvent } from '../eventBus'
-import { DeviceSignal } from '../deviceSignals'
-import { SLEEP_REFUSAL_WAIT_MS, waitForNextSleep } from '../deviceSleep'
+import { SLEEP_REFUSAL_MAX_RESENDS, sleepRefusalResends } from '../deviceSleep'
 import { bleTransport } from '../bleTransportController'
 import { TextStreamScope } from '../textStreamScope'
 import { crc16ccitt } from './crc16ccitt'
@@ -53,7 +52,10 @@ import {
   SILENCE_TIMEOUT_MS,
   FileTxErrorCode,
   getErrorMessage,
+  FILE_OPEN_REFUSED_ASLEEP_MESSAGE,
 } from './fileTransferTypes'
+import { selfTestCache } from '../selfTestCache'
+import { SelfTestBit, decodeSelfTest } from '../../../utils/deviceSelfTest'
 import { log, logError, logWarn } from '../../../utils/logger'
 
 // Same pattern as NativeModulesSection.tsx — Metro bundles package.json at build time
@@ -108,9 +110,25 @@ const MAX_SESSION_RETRIES = 2
  *  finish its sleep/wake cycle after a failed transfer. */
 const SESSION_RETRY_DELAY_MS = 3_000
 
-/** What the person reads for an `ftx err N`: the words for N, with the line kept for whoever reads the log (#555) */
-function deviceErrorMessage(line: string, code: number): string {
-  return `${getErrorMessage(code)} (${line.trim()})`
+/**
+ * The error for an `ftx err N`: the words for N, with the line kept for
+ * whoever reads the log (#555).
+ *
+ * `ftx err 6` blames the card only when the camera says it has none: its
+ * last final self-test reading (bit 15 clear, so bit 11 is real) has bit 11
+ * set. That error is `noSdCard`, which fails the transfer at once, since a
+ * missing card refuses every start. Otherwise the refusal came from an AI
+ * processor going to sleep, started again after each Sleep, and the last one
+ * says the camera went to sleep (#602). The last final reading, not the
+ * latest: a restart wakes the camera, whose provisional reading arrives before
+ * the refusal and its final one after it.
+ */
+function deviceError(line: string, code: number, deviceId: string): FileTransferError {
+  const reading = code === FileTxErrorCode.FILE_OPEN_FAIL ? selfTestCache.getLastFinal(deviceId) : null
+  const noCard = reading !== null
+    && decodeSelfTest(reading.bits).some(issue => issue.bit === SelfTestBit.AI_NO_SD_CARD)
+  const text = code === FileTxErrorCode.FILE_OPEN_FAIL && !noCard ? FILE_OPEN_REFUSED_ASLEEP_MESSAGE : getErrorMessage(code)
+  return new FileTransferError('DEVICE_ERROR', `${text} (${line.trim()})`, code, noCard)
 }
 
 // ─── Main Pipeline ───────────────────────────────────────────────────
@@ -291,10 +309,10 @@ export async function runFileTransferPipeline(
     return 'No transfer response for 15 seconds, device may be stuck'
   }
 
-  let sleptSinceFileStart = false
-  const sleepHandler = (event: BleEvent & { type: 'DEVICE_SIGNAL' }) => {
-    if (event.deviceId === peripheral.id && event.signal === DeviceSignal.SLEEP) sleptSinceFileStart = true
-  }
+  // A FILE_START refused as the camera went to sleep (`ftx err 6`) is started
+  // again after each Sleep, up to SLEEP_REFUSAL_MAX_RESENDS times, by the rule
+  // every request refused that way follows (deviceSleep.ts, #555)
+  let sleepRefusals: ReturnType<typeof sleepRefusalResends> | null = null
 
   const silencePromise = new Promise<never>((_resolve, reject) => {
     silenceReject = reject
@@ -372,7 +390,7 @@ export async function runFileTransferPipeline(
       const result = matchAck(line, expected)
       if (result.type === 'accept') return true
       if (result.type === 'error') {
-        throw new FileTransferError('DEVICE_ERROR', deviceErrorMessage(line, result.code), result.code)
+        throw deviceError(line, result.code, peripheral.id)
       }
       if (result.type === 'ignore' && __DEV__) {
         logIgnoredAck(result)
@@ -429,9 +447,9 @@ export async function runFileTransferPipeline(
     bleEventBus.on('textLine', silenceHandler)
     resetSilenceTimer()
 
-    // Whether the camera said Sleep since the last FILE_START. A file it
-    // refused as it went to sleep is started once more after that Sleep (#555).
-    bleEventBus.on('deviceSignal', sleepHandler)
+    // Listens for the camera's Sleep from here on, so one that comes with a
+    // refusal of the FILE_START counts for it
+    sleepRefusals = sleepRefusalResends(peripheral.id, abortSignal)
 
     // ── Session retry loop ─────────────────────────────────────────
     // On ftx err 7 (SD write fail), the device closes the file and
@@ -439,7 +457,6 @@ export async function runFileTransferPipeline(
     // This is typically caused by the Himax 1000ms inactivity timer
     // firing between packets when the BLE round-trip is too slow.
     let sessionAttempt = 0
-    let startedAgainAfterSleep = false
 
     while (true) {
       // Reset progress state for this attempt
@@ -459,7 +476,7 @@ export async function runFileTransferPipeline(
         const fileStartT0 = Date.now()
         const startAckPromise = prepareAckWait({ phase: 'start' }, FILE_START_ACK_TIMEOUT_MS)
         if (isDisconnected) throw new FileTransferError('DISCONNECTED', 'Device disconnected before FILE_START')
-        sleptSinceFileStart = false
+        sleepRefusals.sending()
         await writeBinaryToDevice(peripheral, startPacket, writeWithResponse, WRITE_TIMEOUT_MS)
         log(`[FileTransfer] FILE_START sent: ${filename} (${data.length} bytes) [attempt ${sessionAttempt + 1}]`)
 
@@ -541,7 +558,7 @@ export async function runFileTransferPipeline(
             wake?.()
           } else if (line.startsWith('ftx err ')) {
             const code = parseInt(line.split(' ')[2], 10)
-            streamErr = new FileTransferError('DEVICE_ERROR', deviceErrorMessage(line, code), code)
+            streamErr = deviceError(line, code, peripheral.id)
             wake?.()
           }
         }
@@ -659,17 +676,18 @@ export async function runFileTransferPipeline(
 
         log(`[FileTransfer] Session error caught: instanceof=${isFileTransferError}, reason=${sessionErr?.reason}, errorCode=${sessionErr?.errorCode} (type=${typeof sessionErr?.errorCode}), isRecoverable=${isRecoverable}`)
 
-        sessionAttempt++
-
         // ftx err 6: the AI processor could not open the file. One that had
         // begun to sleep has unmounted the card and refuses it, then says
-        // Sleep; a new FILE_START wakes it with the card mounted. Started once
-        // more after that Sleep, never on a timer (#555). A card that is
-        // really missing refuses again, and that refusal is the one shown.
-        const refusedOpen = isFileTransferError && hasDeviceErrorReason && sessionErr?.errorCode === FileTxErrorCode.FILE_OPEN_FAIL
-        if (refusedOpen && !startedAgainAfterSleep) {
-          startedAgainAfterSleep = true
-          const slept = sleptSinceFileStart || await waitForNextSleep(peripheral.id, SLEEP_REFUSAL_WAIT_MS, abortSignal)
+        // Sleep; a new FILE_START wakes it with the card mounted. Started
+        // again after each Sleep, never on a timer, up to
+        // SLEEP_REFUSAL_MAX_RESENDS times (isSleepRefusal, #555), and outside
+        // the session retries below. The resend wakes the camera and can meet
+        // the same window again (Seeed #305). The last refusal is the one
+        // shown. A camera whose last final self-test says it has no card is
+        // not started again at all: it refuses every time (`noSdCard`,
+        // deviceError, #602).
+        if (sleepRefusals.mayResend(sessionErr)) {
+          const slept = await sleepRefusals.waitForSleep()
           if (disconnectOccurred) {
             throw new FileTransferError('DISCONNECTED', 'Device disconnected while waiting for it to sleep')
           }
@@ -677,11 +695,13 @@ export async function runFileTransferPipeline(
             throw new FileTransferError('ABORTED', 'Transfer cancelled while waiting for the device to sleep')
           }
           if (slept) {
-            log(`[FileTransfer] ${filename} refused as the camera went to sleep (ftx err 6); starting it again after its Sleep`)
+            log(`[FileTransfer] ${filename} refused as the camera went to sleep (ftx err 6); starting it again after its Sleep (${sleepRefusals.resends()} of ${SLEEP_REFUSAL_MAX_RESENDS})`)
             emitProgress('starting')
             continue
           }
         }
+
+        sessionAttempt++
 
         if (isRecoverable && sessionAttempt <= MAX_SESSION_RETRIES) {
           log(`[FileTransfer] ⚠️ ftx err 7 (SD write fail) — retrying full session (attempt ${sessionAttempt + 1}/${MAX_SESSION_RETRIES + 1})`)
@@ -733,7 +753,7 @@ export async function runFileTransferPipeline(
     stream.destroy()
     if (silenceTimer) clearTimeout(silenceTimer)
     bleEventBus.removeListener('textLine', silenceHandler)
-    bleEventBus.removeListener('deviceSignal', sleepHandler)
+    sleepRefusals?.stop()
     disconnectCleanup?.()
     if (abortSignal && abortHandler) {
       abortSignal.removeEventListener('abort', abortHandler)

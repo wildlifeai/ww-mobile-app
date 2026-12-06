@@ -14,7 +14,7 @@ The WW500 device contains two processors with independent firmware:
 This document covers the **HX6538 firmware update** — flashing a firmware image (`<filename>.IMG` derived dynamically in 8.3 format or defaulting to `OUTPUT.IMG`) from the device's SD card to the Himax processor's XIP flash.
 
 > [!IMPORTANT]
-> **The normal update flashes two images, not one.** The two A/B slots hold the two **camera-variant** builds (RP3 and HM0360), and the device must end up running the variant matching its physical camera. The app orchestrates both passes automatically, see [Dual-Image Update](#dual-image-update-camera-variant-pair). A single-image update happens only from the engineer view's Advanced picker, for an explicit SD filename or a build whose other camera has no build in the catalogue. The one-tap update needs both, see [One camera's build only](#one-cameras-build-only).
+> **The normal update flashes two images, not one.** The two A/B slots hold the two **camera-variant** builds (RP3 and HM0360), and the device must end up running the variant matching its physical camera. The app sends both images to the SD card, then installs each in turn, see [Dual-Image Update](#dual-image-update-camera-variant-pair). A single-image update happens only from the engineer view's Advanced picker, for an explicit SD filename, an [image picked on the phone](#an-image-from-the-phone) or a build whose other camera has no build in the catalogue. The one-tap update needs both, see [One camera's build only](#one-cameras-build-only).
 >
 > Budget **~8–9 minutes** for a full pair from the cloud (transfer dominates), or 20–60 seconds per image when it is already staged on the SD card.
 
@@ -86,7 +86,7 @@ Mobile App                     nRF52840                         HX6538
 | Screen / module | File | Context |
 |-----------------|------|---------|
 | Firmware Status | `FirmwareStatusScreen.tsx` | Shows BLE + Himax versions, triggers update; up to date, the button is Reinstall, to flash a build by hand (#575) |
-| Firmware Update | `FirmwareUpdateScreen.tsx` | Update progress UI (presentational): the build picker, the SD-card or cloud source and the transfer cards |
+| Firmware Update | `FirmwareUpdateScreen.tsx` | Update progress UI (presentational): the build picker, the SD-card or cloud source, an image from the phone and the transfer cards |
 | Update software | `SoftwareUpdateScreen.tsx` | Start Monitoring's one update for both processors, on the same hook |
 | **Update orchestration** | `screens/Devices/hooks/useFirmwareUpdate.ts` | **The actual flow:** UART phase listener, progress parsing, slot/transfer logic, and the post-update reset/sleep sequence. Start here when changing behaviour. |
 
@@ -97,7 +97,7 @@ Why it sends two images is under [Dual-Image Update](#dual-image-update-camera-v
 ### Command Registration (`commandRegistry.ts`)
 
 ```typescript
-aifirmware: createSingleLineCommand<boolean>(
+aifirmware: createSingleLineCommand<AiFirmwareReply>(
     'aifirmware',
     (filename: string, crc?: string) => crc ? `AI firmware ${filename} ${crc}` : `AI firmware ${filename}`,
     /Firmware update (OK|FAILED)(?: \(error (-?\d+)\))?/i,
@@ -105,9 +105,9 @@ aifirmware: createSingleLineCommand<boolean>(
       if (match[1].toUpperCase() === 'FAILED') {
          const errorCode = match[2] ? parseInt(match[2], 10) : NaN;
          const errorMsg = FIRMWARE_ERROR_CODES[errorCode] ?? `unknown error (${match[2] ?? '?'})`;
-         throw new Error(`Firmware update failed: ${errorMsg}`);
+         throw firmwareRefused(`Firmware update failed: ${errorMsg}`, { kind: 'failed', code: Number.isNaN(errorCode) ? null : errorCode });
       }
-      return true;
+      return { kind: 'installed' };
     },
     {
       timeoutMs: 120000,               // 2 minute timeout
@@ -116,7 +116,11 @@ aifirmware: createSingleLineCommand<boolean>(
       isLongRunning: true,             // Pauses heartbeats
       requiresExclusiveLock: true,     // Acquires transport lock
       // The CRC check's refusals, before flash is touched
-      failureRegex: /^Error: (?:CRC mismatch .*Flash NOT modified|cannot read '[^']*' for CRC check)/i,
+      failureRegex: new RegExp(`${FIRMWARE_CRC_MISMATCH.source}|${FIRMWARE_CRC_READ_REFUSAL.source}`, 'i'),
+      failureError: (line, message) =>
+        firmwareRefused(message, FIRMWARE_CRC_READ_REFUSAL.test(line) ? { kind: 'cannot_read' } : { kind: 'crc_mismatch' }),
+      // `Error: cannot read '<path>' for CRC check`: usually the card unmounted for the sleep
+      sleepRefusalRegex: FIRMWARE_CRC_READ_REFUSAL,
     }
 )
 ```
@@ -125,9 +129,10 @@ aifirmware: createSingleLineCommand<boolean>(
 - Sends `"AI firmware <filename> [crc]"` over BLE NUS (with CRC validation if provided)
 - Waits up to **120 seconds** for `/Firmware update (OK|FAILED)/i`
 - All intermediate lines (`Wake`, `Error bits`, progress) are **ignored**
-- On `OK` → returns `true`; on `FAILED` → throws with error code
+- On `OK` → resolves `{ kind: 'installed' }`; on `FAILED` → throws, and `aiFirmwareRefusal(error)` reads `{ kind: 'failed', code }` with the firmware's error code. The four replies are the type `AiFirmwareReply` in `commandRegistry.ts`, and `aiFirmwareRefusal` reads which refusal an error was from a mark the command put on it, so the update flow never matches the reply's text
 - On the CRC check's refusal, `Error: CRC mismatch - file 0x%04X, expected 0x%04X. Flash NOT modified.` or `Error: cannot read '%s' for CRC check (%d)`, it throws at once. Until #374 it waited out the 120 s, and the timeout then ran the pass again
-- **No retries** — firmware flash is never automatically retried
+- `Error: cannot read '%s' for CRC check (%d)` is a sleep refusal: an AI processor preparing for sleep has unmounted the card, and nothing was written to flash. `runCommandPipeline` sends the same command again after each Sleep, three times at most, as for every request refused that way ([BLE_Architecture.md](BLE_Architecture.md), Victor, 4 December 2026). A file that is not on the card gets the same line every time, so it fails after the third Sleep
+- **No retries** otherwise: a CRC mismatch, a `FAILED` or a timeout is never sent again
 
 ### Pipeline Execution
 
@@ -158,7 +163,7 @@ After `"Firmware update OK..."` the app advances to the `rebooting` phase and se
 
 **Source:** [`useFirmwareUpdate.runHimaxUpdate()`](../../src/screens/Devices/hooks/useFirmwareUpdate.ts)
 
-Slot A and Slot B each hold one **camera-variant** build. `xip_update_firmware_from_sd()` always writes the *inactive* slot and flips the selector, so each flash leaves the device running the image just written. Updating both variants therefore requires two full passes, and **the order determines which camera the device ends on**.
+Slot A and Slot B each hold one **camera-variant** build. `xip_update_firmware_from_sd()` always writes the *inactive* slot and flips the selector, so each flash leaves the device running the image just written. Updating both variants therefore requires two installs, each followed by a restart, and **the order determines which camera the device ends on**. Both images go to the SD card before either is installed (#627, from Seeed's advice of 3 December 2026), so a transfer that fails changes nothing on the camera.
 
 ### Pair resolution
 
@@ -185,35 +190,54 @@ A camera already on the one build there is still reads up to date.
 AI slots  →  "Active slot 1 running 'RP3 (day/colour)'. Slot A: 'HM0360 (night/IR)', Slot B: 'RP3 (day/colour)'. Auto-switch: off"
 ```
 
-The app queries `AI slots` to learn the running variant, then flashes **the other variant first and the device's current variant last**, so the device finishes on the (now updated) camera it started with. An update this phone left unfinished ends on the camera that update started on instead, see [An update that stopped between images](#an-update-that-stopped-between-images).
+The app queries `AI slots` to learn the running variant, then installs **the other variant first and the device's current variant last**, so the device finishes on the (now updated) camera it started with. The two images are sent to the card in the same order. An update this phone left unfinished ends on the camera that update started on instead, see [An update that stopped between images](#an-update-that-stopped-between-images).
 
 "Active slot" is the selector, the slot the bootloader starts **next**, not always the one running: `firmware` and `switchslot` move it before the camera restarts. "running" is the camera the running image is built for. A slot's label is written by its image's first cold boot, and `firmware` resets the written slot's to `unknown`, so straight after a write the selected slot reads `unknown` while the other still names the running camera. Labels name a camera, not a build: no command reports the other slot's build.
 
 > [!NOTE]
 > On firmware without the `slots` command the query fails, the default order is used, and a warning is logged. Correctness is unaffected — only which camera ends up active.
 
-### Per-pass sequence
+### The sequence: send both, then install each
 
-| Stage | Phase | Detail |
-|-------|-------|--------|
-| Check the slot | `preflight` | `AI ver` and `AI slots` before each image. The camera must run the image in its selected slot, and after an image of this update, that image's camera; if not, it is restarted once (`AI reset`, `AI dpd`, Sleep, Wake), and if still not, the update stops with "The camera did not restart into its new image. Nothing more was written." `firmware` writes the slot opposite the selector, so a camera still on its previous image would take the write on the slot it runs from. A camera already running this image (a retried pass whose write landed) skips it. Firmware without `slots` skips the check. |
-| Download | `downloading` | Cloud source only. Skipped when flashing from the SD card. `FirmwareService.ensureFirmwareDownloaded` uses the copy in the phone's cache (`documentDirectory/firmware/`) when it is there at the release's size, which needs no connection. The offline pre-download keeps the latest image of each variant there after every sync, and the pre-flight card says "On this phone: Downloaded" when both are (#333). |
-| Check the card | `sending` | SD-card source only. `AI crc <file>` reads the CRC16-CCITT and size of the file already on the card, and the app compares them with the release's `firmware.crc_checksum` and `file_size_bytes` before anything touches flash. See below. |
-| Transfer | `transferring` | `runFileTransferPipeline` stages the `.IMG` into `/MANIFEST/`. The Firmware Update screen's download and transfer cards name this pass's image, the hook's `passImage`, not the build picked under Advanced (#436). The pipeline's whole-file CRC16 is reused as the `AI firmware` CRC argument. It sends one `ver` first and refuses on [BLE firmware below the floor](File-Transfer-Protocol.md#the-ble-firmware-floor), so an old nRF needs its BLE update before the Himax one. |
-| Flash | `sending` → `flashing` | `AI firmware <file> <0xCRC>`. The phase advances to `flashing` on an 8-second timer because the HX goes silent during erase/write. |
-| Reboot | `rebooting` | `AI reset`, `AI dpd`, then the `Sleep` and the boot's `Wake`, with nothing sent meanwhile. The next pass's slot check confirms the camera came back on the new image. |
+Until #627 the update sent image 1, installed it and restarted the camera into it, and only then sent image 2. A transfer that failed after the first install left the two slots on different builds (bench, 3 December 2026), and the 500 KB second transfer had to start just after a restart, when the AI processor is most likely asleep or going to sleep (Seeed issue 305). Now only the short `AI firmware` crosses each restart.
 
-A pass that fails with a transient error (`Session Reset`, `DEVICE_DISCONNECTED`, or a timeout; the `AI reset` routinely drops the session) is **retried once** after `waitForAiReady(25000)` hears the device again, and the retry starts with the slot check, so an image whose write landed is not written over the other camera's slot.
+| Step | Phase | Detail |
+|------|-------|--------|
+| 1. Read the camera | `preflight` | `AI ver` and `AI slots`, and this phone's record. A camera finishing an update, or not running from its selected slot, is restarted first. |
+| 2. Check the card | `preflight` | `AI dir` once, then `AI crc <file>` for each image it lists, compared with the release's `crc_checksum` and `file_size_bytes`; for a release with no CRC, with the CRC this phone's last transfer of it computed, from the record. A match is not sent again, whatever the source, so a later run sends only what is missing. Advanced's "Send the files again" skips this step and sends every image. A name `dir` does not list is sent: `dir` lists the camera's current folder, not always MANIFEST. See [below](#flashing-a-file-already-on-the-card). |
+| 3. Download | `downloading` | Every image to send, before either transfer. `FirmwareService.ensureFirmwareDownloaded` uses the copy in the phone's cache (`documentDirectory/firmware/`) when it is there at the release's size, which needs no connection. The offline pre-download keeps the latest image of each variant there after every sync, unless Software updates is switched off in [Settings, Offline](../onboarding/03-DATA-AND-SYNC.md#what-the-phone-keeps-settings-offline) (#345), and the pre-flight card says "On this phone: Downloaded" when both are (#333). |
+| 4. Send | `transferring` | One `ver`, then `runFileTransferPipeline` for each image into `/MANIFEST/`, back to back. The `ver` reading goes to both transfers (`bleFirmwareVersion`), so the second sends none: AI firmware before Seeed PR 312 goes back to its op8 sleep timer (1 to 2 s) as soon as a transfer ends, so image 2's `FILE_START` must follow image 1's `ftx ack end` with nothing between. One that misses relies on the transfer's start again after Sleep (`ftx err 6`, [ble.md](../../.agents/skills/references/ble.md)). Firmware with Seeed PR 312 stays awake 10 s after a transfer. Each transfer's whole-file CRC16 is that image's `AI firmware` CRC. The pipeline refuses on [BLE firmware below the floor](File-Transfer-Protocol.md#the-ble-firmware-floor). The screen's download and transfer cards name the image being sent, the hook's `passImage` (#436). |
+| 5. Install image 1 | `sending` → `flashing` | The slot check, then `AI firmware <file> <0xCRC>`, and its reply, below. The phase advances to `flashing` on an 8-second timer because the HX goes silent during erase/write. |
+| 6. Restart | `rebooting` | `AI reset`, `AI dpd`, then the `Sleep` and the boot's `Wake`, with nothing sent meanwhile. |
+| 7. Install image 2 | `preflight` → `rebooting` | After that wake: the slot check, which must find image 1's camera running from its selected slot, `AI firmware`, and a restart into it. |
+| 8. Verify | `verifying` | Below. |
+
+**The slot check**, before each install: `AI ver` and `AI slots`. The camera must run the image in its selected slot, and after an image of this update, that image's camera; if not, it is restarted once (`AI reset`, `AI dpd`, Sleep, Wake), and if still not, the update stops with "The camera did not restart into its new image. Nothing more was written." `firmware` writes the slot opposite the selector, so a camera still on its previous image would take the write on the slot it runs from. A camera already running this image (a retried install that landed) skips it. Firmware without `slots` skips the check.
+
+**What `AI firmware` answers** (`firmware` in Seeed `CLI-FATFS-commands.c`, read by `aiFirmwareRefusal` in [`commandRegistry.ts`](../../src/ble/protocol/commandRegistry.ts), [above](#command-registration-commandregistryts)):
+
+| Reply | Means | The update |
+|---|---|---|
+| `Firmware CRC 0xNNNN matched. Firmware update OK. Executes at next reset.` | Installed | Restarts the camera into it, then goes on |
+| `Error: CRC mismatch - file 0x..., expected 0x.... Flash NOT modified.` | The card holds an old or partial file of that name | Sends the file again and installs once more. A second refusal stops the update: nothing written, no restart |
+| `Error: cannot read '<path>' for CRC check (n)` | Step 2 has just made sure the file is there, so the card was unmounted for a sleep | The command layer sends it again after each Sleep, three times at most (#628). Still refused: stops, nothing written, no restart, "Try again" |
+| `Firmware update FAILED (error n). Existing firmware unchanged.` | Flash erase, write or verify failed ([codes](#hx6538-firmware-errors)) | Stops and says the firmware is unchanged; no restart |
+
+A step that fails with a transient error (`Session Reset`, `DEVICE_DISCONNECTED`, or a timeout; the `AI reset` routinely drops the session) is **retried once** after `waitForAiReady(25000)` hears the device again: the sending as a whole, which skips an image already sent, and each install, which starts with the slot check, so an install that landed is not written over the other camera's slot.
+
+A transfer that fails, or a send that is cancelled, stops the update with nothing installed and no record kept: the camera reads as it did, outdated. The files that went across stay on the card, and the next run, from either update screen or Start Monitoring, finds them there and sends only the rest.
 
 ### With the Bluetooth firmware behind too
 
-Seeed PR #284 and ww-hardware PR #77 change how the two processors signal each other, and a camera with one of them new and the other old takes no file (#527). So the Bluetooth update is not offered while the AI processor has an update waiting, unless that AI update is already half done ([`utils/firmwareOrder.ts`](../../src/utils/firmwareOrder.ts)); Firmware Status, in the Engineer Console, says "Update the AI processor first" instead. The order that follows:
+Seeed PR #284 and ww-hardware PR #77 change how the two processors signal each other, and a camera with one of them new and the other old takes no file (#527). Its AI commands fare no better: with new AI and old Bluetooth every AI message reaches the BLE processor 4 s late, so it decides the AI processor is not responding, and with old AI and new Bluetooth only the first AI message of each wake gets through (bench, 8 and 21 November 2026, #527). So the Bluetooth update is not offered while the AI processor has an update waiting, unless that AI update is already half done ([`utils/firmwareOrder.ts`](../../src/utils/firmwareOrder.ts)); Firmware Status, in the Engineer Console, says "Update the AI processor first" instead. The order that follows:
 
-1. The AI update installs image 1 and restarts into it. Image 2 cannot go across with the old Bluetooth, so the update stops at "1 of 2 images installed".
+1. The AI update sends both images, installs image 1 and stops before the restart, with image 2 on the card: "Image 1 of 2 Installed", then update the Bluetooth firmware from Firmware Status, then Finish update. The update screen reads `ver` before it starts and, when the Bluetooth firmware is older than the catalogue's by release number (`bleIsBehind`, as Update software judges it), passes `stopAfterFirstImage` and says so before the update runs (#627). Image 2's install, its slot check and `AI firmware`, cannot go across with the old Bluetooth; until #627 the update restarted into image 1 and then timed out on it.
 2. The Bluetooth update is offered now, and needs no AI processor. In this state the AI processor answers nothing and the firmware check runs out of time, so it is this phone's record of the update that says it is half done (`useFirmwareStatus`). Another phone, without the record, offers neither update.
-3. Finish update writes image 2 with both processors new.
+3. Finish update installs image 2 from the card with both processors new, and sends nothing.
 
-Start Monitoring's **Update software** runs this order in one go (#529, [`utils/softwareUpdate.ts`](../../src/utils/softwareUpdate.ts)): with both processors behind, the AI update with `stopAfterFirstImage`, the Bluetooth update, then the AI update again, which finishes from the record. Image 1 is written without the restart: the new Bluetooth firmware resets the AI processor when it boots and the finish restarts the camera first, and across the change that restart only waited out its timeouts (36 s). With one behind, only that one. The order is the same on either side of the change.
+Start Monitoring's **Update software** runs this order in one go (#529, [`utils/softwareUpdate.ts`](../../src/utils/softwareUpdate.ts)): with both processors behind, the AI update with `stopAfterFirstImage`, which sends both images and installs image 1, then the Bluetooth update, then the AI update again, which installs image 2 from the card and finishes from the record. Image 1 is installed without the restart: the new Bluetooth firmware resets the AI processor when it boots and the finish restarts the camera first, and across the change that restart only waited out its timeouts (36 s). With one behind, only that one. The order is the same on either side of the change.
+
+**Why the Bluetooth update stays between the two installs** (#627, 4 December 2026). With both files on the card before anything is installed, no file crosses a mismatched pair whatever the order. Each `AI firmware` still has to: it needs the AI processor to answer, so both processors old or both new. Image 1's install goes while both are old, and image 2's needs the camera restarted into image 1, which makes the AI processor new. The Bluetooth update is that restart: it makes the Bluetooth processor new and resets the AI processor into image 1, so image 2's install meets both new. Anywhere else fails: before the sends, the sends and both installs meet old AI with new Bluetooth; between the sends and the first install, both installs do; and after the second install cannot be reached, since image 2's install would meet new AI with old Bluetooth.
 
 The AI build that contains Seeed PR #284 and Bluetooth 0.30.61 (ww-hardware PR #77) go into the firmware catalogue together: the app cannot tell the AI builds apart, since `AI ver` is only a build stamp.
 
@@ -237,6 +261,39 @@ When there is nothing to check against — an SD-card-only file with no matching
 a row whose `crc_checksum` is null, as every nRF row currently is — the app says so in the log
 rather than letting an unverified flash look checked.
 
+Since #627 the pair update checks the card this way for every image, whatever the source, and
+sends only an image that is missing or does not match. A row with no CRC is checked against the
+CRC this phone's last transfer of it computed, when the record of an unfinished update holds one;
+with neither, the file is sent again, unless the engineer chose the card. An `AI crc` that does
+not answer (firmware from before May 2026 has none) leaves the check to `AI firmware`, whose CRC
+mismatch sends the file again.
+
+The firmware has no command to delete a file, so once both images are on the card a repeated test
+of the update sends nothing. Under Advanced, **Send the files again** (off by default) skips the
+card check and sends every image from the cloud, read off the catalogue as before (#627, Charles
+Palmer's request). It counts only while Advanced is open, for "Update both cameras" and "Flash
+Selected Build".
+
+### An image from the phone
+
+**Source:** [`services/aiImageFile.ts`](../../src/services/aiImageFile.ts), [`utils/aiImage.ts`](../../src/utils/aiImage.ts) (#629)
+
+Under Advanced, **Flash an image from this phone** picks an `.img` from the phone, for a test
+build that is not in the catalogue, and sends and installs it as one image, like a card file
+named by hand: no pair, no record, the camera restarted into it. Its CRC is the one the transfer
+computes. What the file says about itself:
+
+| | Read from | When it does not say |
+|---|---|---|
+| An AI image at all | The first four bytes, `ckBS`, the secure-boot container's magic every slot starts with (`SB_CONTAINER_MAGIC` in Seeed `xip_manager.c`), and a size that fits a 1 MB slot | Nothing is sent: "Not an AI processor image" |
+| The build | `ww500_md.c` builds `AI ver` from `__TIME__` and `__DATE__`, NUL-ended strings the linker puts side by side (`09:03:13`, NUL padding, `Oct  9 2026`), and the board name, `WW500_C02`, its own string. Library code carries other times and dates, never side by side | The name falls back as the website's does (`R_OUT.IMG`, `H_OUT.IMG`) |
+| The camera | `app_get_camera_string()`, `"RP3"` or `"HM0360"` as a string of its own. Every build holds both slot labels, but with their descriptions. Failing that, a local build's camera-named copy, `R6A09858.IMG` (Seeed `image_gen.mk`) | The engineer is asked: Colour (RP3) or Night-IR (HM0360) |
+
+The name on the card is `firmware83Filename(build, null, camera)`, the name the website gives the
+same build, so a test build that later reaches the catalogue is found on the card. A local
+build's own copy is named for the time of the make, a minute or two after `__TIME__`, and is not
+used. Checked against six local builds of Seeed `dev` (8 and 9 October 2026, both cameras).
+
 ### Verification (`verifyAndComplete`)
 
 Runs once, after the final pass:
@@ -251,9 +308,9 @@ All three are **non-fatal**, with one exception: a pair update must leave the ca
 
 **Source:** [`services/himaxUpdateRecord.ts`](../../src/services/himaxUpdateRecord.ts), [`utils/himaxFirmwareState.ts`](../../src/utils/himaxFirmwareState.ts)
 
-A pair update cut short between its two images, by a dropped link, a killed app or a flat phone, leaves the camera on the other camera, with the other slot on an older build. The camera cannot show it: `AI ver` names the running build and `AI slots` names cameras, so on 9 October 2026 a camera stopped during image 2's transfer read `Active slot 0 running 'RP3 (day/colour)'. Slot A: 'RP3 (day/colour)', Slot B: 'HM0360 (night/IR)'`, the same as after a full update, and Firmware Status said "Up to date: 9 Oct build" (#374).
+A pair update cut short between its two installs, by a dropped link, a killed app or a flat phone, leaves the camera on the other camera, with the other slot on an older build. One cut short before its first install changed nothing. The camera cannot show it: `AI ver` names the running build and `AI slots` names cameras, so on 9 October 2026 a camera stopped during image 2's transfer read `Active slot 0 running 'RP3 (day/colour)'. Slot A: 'RP3 (day/colour)', Slot B: 'HM0360 (night/IR)'`, the same as after a full update, and Firmware Status said "Up to date: 9 Oct build" (#374).
 
-So the phone that runs a pair update keeps a record of it, per device, under `himaxUpdate:pending:<device id>`: the camera it ends on (the one running when it started), the selector and `AI ver` before the first write, the pair, and two counts. `sent` is saved **before** each `AI firmware`, since a write whose reply is lost may still have landed, and `flashed` after the OK. An update that stops before its first write leaves no record; a single-image update and firmware without `slots` write none.
+So the phone that runs a pair update keeps a record of it, per device, under `himaxUpdate:pending:<device id>`: the camera it ends on (the one running when it started), the selector and `AI ver` before the first install, the pair in install order, and two counts. `sent` is saved **before** each `AI firmware`, since an install whose reply is lost may still have landed, and `flashed`, the images installed, after the OK. Since #627 each image of the pair also says whether it is on the card (`onCard`: sent, or found there with the right CRC) and the CRC it is installed with (`crc`). A record saved before then has neither and still loads; finishing from one checks the card. The record is first written just before the first install, so an update that stops before it, a failed transfer included, leaves none: it changed nothing on the camera, and the files it sent stay on the card for the next run. A single-image update and firmware without `slots` write none.
 
 | The camera, against the record | Reads as | The record |
 |---|---|---|
@@ -264,7 +321,7 @@ So the phone that runs a pair update keeps a record of it, per device, under `hi
 
 Firmware Status, the update screens and Start Monitoring read it, and Start Monitoring's banner says "Software update not finished" (#529). Firmware Status and Start Monitoring's firmware check make this judgement through one function, `himaxStatus` (#464): a check on connect used to compare `AI ver` with the newest build of either camera, and warned of newer AI firmware whenever the other camera's build was newer. That warning line is gone since #529. The check Start Monitoring runs on connect sends nothing (#268), so it reads the record against the `AI ver` it already has: unfinished unless the camera runs the end camera's new build.
 
-**Finishing** is the Update button, and "Try again" after a failed pass is the same: the update reads the record and finishes it. It restarts the camera first, so it runs the slot its selector names, then writes the end camera's image alone when the camera runs the other camera's latest build from its selected slot (one transfer, one `AI firmware`), and both images otherwise, as when a newer pair is out. It ends on the record's end camera. Before #374 "Try again" ran the whole pair ordered by the camera then running, which was image 1's, so it ended on the wrong camera.
+**Finishing** is the Update button, and "Try again" after a failed install is the same: the update reads the record and finishes it. It restarts the camera first, so it runs the slot its selector names, then installs the end camera's image alone when the camera runs the other camera's latest build from its selected slot (one `AI firmware`, and a transfer only when the card does not hold the image already), and both images otherwise, as when a newer pair is out. It ends on the record's end camera. Before #374 "Try again" ran the whole pair ordered by the camera then running, which was image 1's, so it ended on the wrong camera.
 
 **The limit: the record is on the phone that ran the update.** Another phone, or the same one after a reinstall, sees the camera alone: running the other camera at its latest build reads up to date, and an older one, outdated. And a record whose update another phone finished reads unfinished until this phone finishes it, which rewrites both images and ends on the right camera. Closing the gap needs the firmware to report each slot's build.
 
@@ -372,10 +429,11 @@ The slot selector is only updated after a successful write **and** verify, so a 
 | Error | Cause |
 |-------|-------|
 | `TIMEOUT` | No response within 120 seconds |
-| `Firmware update failed (error X)` | HX6538 reported failure |
-| `aifirmware failed: Error: CRC mismatch ... Flash NOT modified.` | The file on the card does not match the CRC sent; refused before flash is touched |
+| `Firmware update failed: <reason>. The camera's firmware is unchanged, so it was not restarted.` | HX6538 reported failure (`FAILED (error n)`) |
+| `The camera refused <file>: the file on its SD card does not match (CRC mismatch). Nothing was written.` | The file on the card did not match the CRC sent, twice: once before the file was sent again, and once after |
+| `The camera could not read <file> from its SD card, as happens when it is going to sleep. Nothing was written. Try again.` | `Error: cannot read '<path>' for CRC check`, on a file the update had just made sure of, four times running, each after a Sleep |
 | `The camera did not restart into its new image. Nothing more was written.` | The slot check before a write, or the end check, found the camera still on its previous image after a restart |
-| Device disconnects | BLE link lost during update |
+| `BLE connection lost halfway through the update.` | The BLE link dropped during the update, outside a camera restart |
 
 ---
 
@@ -407,9 +465,10 @@ The parser ([`useFirmwareUpdate.ts`](../../src/screens/Devices/hooks/useFirmware
 | **Flash only** (image already on SD) | 20–60 seconds per image |
 | **BLE transfer** of one image | ~1.5 minutes (~472 KB at 5.3 KB/s) |
 | **Full pair from cloud** | ~4–5 minutes (worked out, not timed) |
+| Between the two transfers | Nothing sent: both downloads and the `ver` come first |
 | `flashing` phase timer | 8 seconds after `sending` (HX goes silent during flash) |
-| Restart after each image | `AI reset`, `AI dpd`, then up to 20 s for `Sleep` and 15 s for `Wake` |
-| Wait before a retried pass | `waitForAiReady(25000)` |
+| Restart after each install | `AI reset`, `AI dpd`, then up to 20 s for `Sleep` and 15 s for `Wake` |
+| Wait before a retried step | `waitForAiReady(25000)` |
 | `AI reset` timeout | 8 seconds, no retries |
 | Max image size | 1 MB (flash slot size) |
 
@@ -432,14 +491,22 @@ The parser ([`useFirmwareUpdate.ts`](../../src/screens/Devices/hooks/useFirmware
 - [ ] Update completes within 120 seconds
 
 ### Dual-image pair
-- [ ] `AI slots` reports the running variant before the first pass
-- [ ] The device's **current** variant is flashed **last** (check the pass order in the log)
-- [ ] The camera restarts after each image (`AI reset`, `AI dpd`, `Sleep`, `Wake`), and `AI slots` before image 2 shows image 1's camera from the selected slot
-- [ ] Stopped between images: Firmware Status reads "Update not finished", and Finish update sends one `AI firmware` and ends on the camera the update started on
-- [ ] A link drop during a pass retries once and then succeeds
+- [ ] `AI slots` reports the running variant before anything is sent
+- [ ] Both transfers come before the first `AI firmware`, and image 2's `FILE_START` straight after image 1's `ftx ack end`, with no command between (BLE console)
+- [ ] The device's **current** variant is installed **last** (check the order in the log)
+- [ ] The camera restarts after each install (`AI reset`, `AI dpd`, `Sleep`, `Wake`), and `AI slots` before install 2 shows image 1's camera from the selected slot
+- [ ] Image 2's transfer fails: nothing installed, both slots as before, and the next run sends image 2 only
+- [ ] Send the files again, with both images on the card: both sent, no `AI dir` or `AI crc` during the update
+- [ ] With the Bluetooth firmware behind, the Engineer Console's update says so, sends both, installs image 1 with no `AI reset`, and shows "Image 1 of 2 Installed"; after the Bluetooth update, Finish update sends no file
+- [ ] Stopped between installs: Firmware Status reads "Update not finished", and Finish update sends no file and one `AI firmware`, and ends on the camera the update started on
+- [ ] A link drop during the sends or an install retries once and then succeeds
 - [ ] Single-variant fallback logs "Only one camera variant available"
-- [ ] The transfer card names the file in that pass's `Target firmware filename` log line, for both images
+- [ ] The transfer card names the file in that transfer's `Sending <file> to the SD card` log line, for both images
 - [ ] With one camera's build in the catalogue, the update screen and Firmware Status name the missing camera
+
+### An image from the phone
+- [ ] A local build's `output.img` is named as the website names its build, and sent and installed with the transfer's CRC
+- [ ] A file that does not say its camera asks; Cancel sends nothing; a Bluetooth `.zip` is refused
 
 ### Post-Update
 - [ ] App shows success → sends `AI reset`
@@ -450,7 +517,9 @@ The parser ([`useFirmwareUpdate.ts`](../../src/screens/Devices/hooks/useFirmware
 
 ### Failure Cases
 - [ ] Missing target image file → error -1 → app shows failure
-- [ ] CRC refusal (`Flash NOT modified`) → app shows failure at once, with no retry
+- [ ] CRC refusal (`Flash NOT modified`) → the file is sent again and installed; a second refusal shows failure with no restart
+- [ ] `Firmware update FAILED (error n)` → failure, the firmware unchanged, no `AI reset`
+- [ ] `cannot read ... for CRC check` → `AI firmware` sent again after each Sleep, three times at most, then the failure
 - [ ] BLE disconnect during update → app shows failure, device firmware unchanged
 - [ ] 120-second timeout → app shows failure
 
@@ -462,6 +531,7 @@ The parser ([`useFirmwareUpdate.ts`](../../src/screens/Devices/hooks/useFirmware
 |------|---------|
 | `src/screens/Devices/hooks/useFirmwareUpdate.ts` | **Primary flow:** UART phase listener, progress parsing, reset/sleep sequence |
 | `src/services/himaxUpdateRecord.ts` | This phone's record of a pair update, for finishing one that stopped |
+| `src/services/aiImageFile.ts`, `src/utils/aiImage.ts` | An image picked on the phone, and what it says about its build and camera |
 | `src/utils/himaxFirmwareState.ts` | Up to date, outdated or unfinished, and what finishing writes |
 | `src/services/himaxStatus.ts` | That judgement for one camera, shared by Firmware Status and the check Start Monitoring runs on connect (#464) |
 | `src/utils/versionUtils.ts` | Which AI build is the latest: `newestAiBuildFirst` |
@@ -473,4 +543,4 @@ The parser ([`useFirmwareUpdate.ts`](../../src/screens/Devices/hooks/useFirmware
 
 ---
 
-*Last Updated: June 15, 2026*
+*Last Updated: December 6, 2026*

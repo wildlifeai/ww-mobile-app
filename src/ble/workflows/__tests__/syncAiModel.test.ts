@@ -4,15 +4,26 @@ import ReferenceDataService from '../../../services/ReferenceDataService'
 import { runFileTransferPipeline } from '../../protocol/fileTransfer'
 import { crc16ccitt } from '../../protocol/fileTransfer/crc16ccitt'
 import { FileTransferError } from '../../protocol/fileTransfer/fileTransferTypes'
+import { AI_NOT_ANSWERING_MSG, commandRegistry } from '../../protocol/commandRegistry'
 
 jest.mock('../../../utils/logger', () => ({
     log: jest.fn(),
     logWarn: jest.fn(),
     logError: jest.fn(),
 }))
+/** The holds on the phone's model cache now out, from the plain function below that resetAllMocks leaves working. */
+const mockModelHolds = { out: 0 }
 jest.mock('../../../services/AiModelService', () => ({
     __esModule: true,
     default: {
+        holdCache: () => {
+            mockModelHolds.out++
+            let released = false
+            return () => {
+                if (!released) mockModelHolds.out--
+                released = true
+            }
+        },
         getModelById: jest.fn(),
         getModelFileExtensions: jest.fn(),
         ensureFilesDownloaded: jest.fn(),
@@ -219,6 +230,23 @@ describe('syncAiModel when the model files cannot be downloaded', () => {
         expect(sent).toContain('AI loadmodel 7 1')
     })
 
+    // #345: Settings, Offline may switch the project off, and the pre-download
+    // would then remove the model while the step reads it
+    it('holds the model cache on the phone while it reads the files, and lets it go after, refused or not', async () => {
+        const holdsWhileRead: number[] = []
+        ;(AiModelService.ensureFilesDownloaded as jest.Mock).mockImplementation(async () => {
+            holdsWhileRead.push(mockModelHolds.out)
+            return { modelUri: 'file://m', labelsUri: 'file://l' }
+        })
+        await syncAiModel({} as any, device([]).session as any, MODEL_ID, callbacks(), true, ops())
+        expect(holdsWhileRead).toEqual([1])
+        expect(mockModelHolds.out).toBe(0)
+
+        ;(AiModelService.ensureFilesDownloaded as jest.Mock).mockRejectedValue(offline)
+        await expect(syncAiModel({} as any, device([]).session as any, MODEL_ID, callbacks(), true, ops())).rejects.toThrow()
+        expect(mockModelHolds.out).toBe(0)
+    })
+
     it('sends the copy already on the phone without a connection', async () => {
         ;(AiModelService.isDownloaded as jest.Mock).mockResolvedValue(true)
         ;(AiModelService.ensureFilesDownloaded as jest.Mock).mockResolvedValue({ modelUri: 'file://m', labelsUri: 'file://l' })
@@ -327,6 +355,19 @@ describe('syncAiModel with a model the camera cannot load', () => {
         expect(cb.addLog).toHaveBeenCalledWith('The camera did not answer loadmodel for "Rat Detection", stopping')
         expect(cb.addLog).not.toHaveBeenCalledWith('AI model loaded successfully')
         expect(cb.addLog).not.toHaveBeenCalledWith(expect.stringMatching(/update FAILED/))
+    })
+
+    it('stops on "AI processor not responding" to loadmodel, with the way out (#615)', async () => {
+        const { session } = device([], async () => {
+            const command = commandRegistry.loadmodel(7, 1)
+            command.collect('AI processor not responding')
+            return command.getResult()
+        })
+        const cb = callbacks()
+
+        await expect(syncAiModel({} as any, session as any, MODEL_ID, cb, true, ops)).rejects.toThrow(AI_NOT_ANSWERING_MSG)
+
+        expect(cb.addLog).toHaveBeenCalledWith('The camera did not answer loadmodel for "Rat Detection", stopping')
     })
 
     it('keeps a loadmodel the camera refuses a warning, since a camera that replies is still running', async () => {

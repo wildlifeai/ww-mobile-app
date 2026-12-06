@@ -38,18 +38,18 @@ jest.mock('../ui/HelpDialog', () => {
     }
 })
 
-const mount = () => {
+const mount = async () => {
     const onRunCommand = jest.fn()
-    render(<CommandReferenceModal visible onDismiss={jest.fn()} onRunCommand={onRunCommand} />)
+    await render(<CommandReferenceModal visible onDismiss={jest.fn()} onRunCommand={onRunCommand} />)
     return onRunCommand
 }
 
-const openGroup = (title: string) => fireEvent.press(screen.getByTestId(`group-${title}`))
+const openGroup = async (title: string) => await fireEvent.press(screen.getByTestId(`group-${title}`))
 const runFor = (name: CommandNames) => screen.getByTestId(`run-${name}`)
 
 describe('CommandReferenceModal layout', () => {
-    it('opens with every category closed and the processors as plain headings', () => {
-        mount()
+    it('opens with every category closed and the processors as plain headings', async () => {
+        await mount()
 
         expect(screen.getByText('BLE Processor')).toBeTruthy()
         expect(screen.getByText('AI Processor')).toBeTruthy()
@@ -58,24 +58,24 @@ describe('CommandReferenceModal layout', () => {
         expect(screen.queryByText(COMMANDS_HELP)).toBeNull()
     })
 
-    it('keeps one category open at a time', () => {
-        mount()
+    it('keeps one category open at a time', async () => {
+        await mount()
 
-        openGroup('Camera Functions')
+        await openGroup('Camera Functions')
         expect(runFor(CommandNames.capture_one)).toBeTruthy()
 
-        openGroup('Clock')
+        await openGroup('Clock')
         expect(runFor(CommandNames.getutc)).toBeTruthy()
         expect(screen.queryByTestId(`run-${CommandNames.capture_one}`)).toBeNull()
 
-        openGroup('Clock')
+        await openGroup('Clock')
         expect(screen.queryByTestId(`run-${CommandNames.getutc}`)).toBeNull()
     })
 
-    it('shows how the list works behind the ?', () => {
-        mount()
+    it('shows how the list works behind the ?', async () => {
+        await mount()
 
-        fireEvent.press(screen.getByTestId('commands-help'))
+        await fireEvent.press(screen.getByTestId('commands-help'))
         expect(screen.getByText(COMMANDS_HELP)).toBeTruthy()
     })
 })
@@ -83,36 +83,36 @@ describe('CommandReferenceModal layout', () => {
 // #300: tapping Run on a command that takes values asks for them, and only
 // Send, with every value valid, reaches the device.
 describe('CommandReferenceModal values', () => {
-    it('takes an op by name for setop', () => {
-        const onRunCommand = mount()
-        openGroup('Operational Parameters')
+    it('takes an op by name for setop', async () => {
+        const onRunCommand = await mount()
+        await openGroup('Operational Parameters')
 
-        fireEvent.press(runFor(CommandNames.setop))
+        await fireEvent.press(runFor(CommandNames.setop))
         expect(onRunCommand).not.toHaveBeenCalled()
-        fireEvent.press(screen.getByText('Send'))
+        await fireEvent.press(screen.getByText('Send'))
         expect(onRunCommand).not.toHaveBeenCalled()
 
-        fireEvent.changeText(screen.getByLabelText('Index'), 'md_interval')
+        await fireEvent.changeText(screen.getByLabelText('Index'), 'md_interval')
         expect(screen.getByText('op11 MD_INTERVAL')).toBeTruthy()
-        fireEvent.changeText(screen.getByLabelText('Value'), '1000')
+        await fireEvent.changeText(screen.getByLabelText('Value'), '1000')
 
-        fireEvent.press(screen.getByText('Send'))
+        await fireEvent.press(screen.getByText('Send'))
         expect(onRunCommand).toHaveBeenCalledWith(CommandNames.setop, ['11', '1000'])
     })
 
-    it('sends a command that takes no values at once', () => {
-        const onRunCommand = mount()
-        openGroup('Operational Parameters')
+    it('sends a command that takes no values at once', async () => {
+        const onRunCommand = await mount()
+        await openGroup('Operational Parameters')
 
-        fireEvent.press(runFor(CommandNames.getop_all))
+        await fireEvent.press(runFor(CommandNames.getop_all))
         expect(onRunCommand).toHaveBeenCalledWith(CommandNames.getop_all)
     })
 
-    it('takes one photo in one tap, with no form', () => {
-        const onRunCommand = mount()
-        openGroup('Camera Functions')
+    it('takes one photo in one tap, with no form', async () => {
+        const onRunCommand = await mount()
+        await openGroup('Camera Functions')
 
-        fireEvent.press(runFor(CommandNames.capture_one))
+        await fireEvent.press(runFor(CommandNames.capture_one))
         expect(onRunCommand).toHaveBeenCalledTimes(1)
         expect(onRunCommand).toHaveBeenCalledWith(CommandNames.capture_one)
         expect(screen.queryByText('Send')).toBeNull()

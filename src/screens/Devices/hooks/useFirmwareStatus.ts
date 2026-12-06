@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 
 import { createBleSession } from '../../../ble/session/createBleSession'
-import { commandRegistry } from '../../../ble/protocol/commandRegistry'
+import { AI_NOT_ANSWERING_MSG, commandRegistry, isAiNotResponding, isCameraBusy } from '../../../ble/protocol/commandRegistry'
 import ReferenceDataService from '../../../services/ReferenceDataService'
 import Firmware from '../../../database/models/Firmware'
 import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
@@ -45,9 +45,23 @@ export interface UseFirmwareStatusReturn {
     isChecking: boolean
     lastChecked: Date | null
     statuses: Record<'ble' | 'himax', FirmwareComponentStatus>
+    /** Runs the check, or, while one runs, returns that one (#613) */
     checkStatus: () => Promise<void>
     errorMsg: string | null
 }
+
+/** The Bluetooth row for the version `ver` gave, null when it gave none, against the catalogue's latest */
+const bleRow = (currentVersion: string | null, latest: Firmware | null): FirmwareComponentStatus => ({
+    type: 'ble',
+    currentVersion: currentVersion || 'Unknown',
+    latestVersion: latest?.version || 'Unknown',
+    latestFirmware: latest,
+    isOutdated: !!latest?.version && currentVersion !== latest.version,
+})
+
+/** A row the check never read says so, rather than "Checking…" once the check is over */
+const readOrUnknown = (row: FirmwareComponentStatus): FirmwareComponentStatus =>
+    (row.currentVersion ? row : { ...row, currentVersion: 'Unknown' })
 
 export function useFirmwareStatus({ device, initialBleVersion, initialHimaxVersion }: UseFirmwareStatusOptions): UseFirmwareStatusReturn {
     const [isChecking, setIsChecking] = useState(false)
@@ -61,12 +75,14 @@ export function useFirmwareStatus({ device, initialBleVersion, initialHimaxVersi
 
     const isMounted = useRef(true)
     const hasRunActiveCheck = useRef(false)
+    // The check in progress, which a second call joins
+    const running = useRef<Promise<void> | null>(null)
     useEffect(() => {
         isMounted.current = true
         return () => { isMounted.current = false }
     }, [])
 
-    const checkStatus = useCallback(async () => {
+    const runCheck = useCallback(async () => {
         if (!device?.connected) {
             // Never a silent no-op: this left the screen on its spinner forever
             // when the device slept/disconnected before the check ran
@@ -118,6 +134,17 @@ export function useFirmwareStatus({ device, initialBleVersion, initialHimaxVersi
                 logWarn('[FirmwareStatus] Failed to read BLE version:', e)
             }
 
+            // The Bluetooth row now, whatever the AI processor does next: a
+            // hung one hid the version the BLE processor had given (#613)
+            if (currentBleVersion && isMounted.current && !timedOut) {
+                const ble = bleRow(currentBleVersion, latestBle)
+                setStatuses(prev => ({ ...prev, ble }))
+            }
+
+            // Both AI queries end on the BLE processor's "AI processor not
+            // responding", as every AI command does (#613, #615). Without that,
+            // `AI ver` and `AI slots` each waited 8 s twice on a hung AI
+            // processor, past the deadline.
             try {
                 // Query Himax version. The nRF wakes the Himax for any `AI` command,
                 // so no separate wake is needed; `aiver` already allows for the
@@ -125,35 +152,38 @@ export function useFirmwareStatus({ device, initialBleVersion, initialHimaxVersi
                 const rawHimaxVer = await session.execute(() => commandRegistry.aiver()) as string
                 currentHimaxVersion = himaxVersionOf(rawHimaxVer)
             } catch (e) {
+                // Not heard, and no `AI slots` either: the catch below judges
+                // the camera as it does at the deadline. `Busy` ends the check
+                // too, with its own words: the camera is fine, it was answering
+                // something else (ww-hardware PR 100)
+                if (isAiNotResponding(e) || isCameraBusy(e)) throw e
                 logWarn('[FirmwareStatus] Failed to read Himax version:', e)
             }
 
             // Which camera is running, to compare with that camera's build,
             // and whether it runs from the slot that boots next (#374)
             let slots: SlotsReply | null = null
+            let aiStoppedAnswering = false
             try {
                 slots = await session.execute(() => commandRegistry.slots())
             } catch (e) {
+                // A version heard is judged without the slots, none as above
+                aiStoppedAnswering = isAiNotResponding(e)
+                if (aiStoppedAnswering && !currentHimaxVersion) throw e
                 logWarn('[FirmwareStatus] Failed to read the AI slots (older firmware?):', e)
             }
 
             if (!isMounted.current || timedOut) return
 
             // 3. Compute Outdated Flags (himax: per camera, and an unfinished update, see himaxStatus)
-            const bleOutdated = !!latestBle?.version && currentBleVersion !== latestBle.version
             const himaxState = await himaxStatus(device.id, currentHimaxVersion, slots,
                 { RP3: latestRp3, HM0360: latestHm0360, any: latestHimax })
 
             if (!isMounted.current || timedOut) return
 
+            if (aiStoppedAnswering) setErrorMsg(AI_NOT_ANSWERING_MSG)
             setStatuses({
-                ble: {
-                    type: 'ble',
-                    currentVersion: currentBleVersion || 'Unknown',
-                    latestVersion: latestBle?.version || 'Unknown',
-                    latestFirmware: latestBle,
-                    isOutdated: bleOutdated,
-                },
+                ble: bleRow(currentBleVersion, latestBle),
                 himax: {
                     type: 'himax',
                     currentVersion: currentHimaxVersion || 'Unknown',
@@ -172,8 +202,17 @@ export function useFirmwareStatus({ device, initialBleVersion, initialHimaxVersi
 
         } catch (error) {
             if (!isMounted.current) return
-            const msg = error instanceof Error ? error.message : String(error)
-            logError('[FirmwareStatus] Check failed:', error)
+            // The BLE processor said the AI processor is not answering (#613):
+            // the check ends there, and the way out is a restart, not a wake
+            const notAnswering = isAiNotResponding(error)
+            const msg = notAnswering ? AI_NOT_ANSWERING_MSG : error instanceof Error ? error.message : String(error)
+            if (notAnswering) {
+                logWarn('[FirmwareStatus] The AI processor is not answering:', error)
+            } else if (isCameraBusy(error)) {
+                logWarn('[FirmwareStatus] The camera was busy:', error)
+            } else {
+                logError('[FirmwareStatus] Check failed:', error)
+            }
             setErrorMsg(msg)
             // A camera whose AI processor is across Seeed PR 284 and whose BLE
             // processor is not NACKs every AI command, so the check runs out of
@@ -181,7 +220,8 @@ export function useFirmwareStatus({ device, initialBleVersion, initialHimaxVersi
             // update stops in at image 2, and this phone's record of it is what
             // releases the Bluetooth update (utils/firmwareOrder.ts). So when
             // the record says an update is half done, say so, with the BLE
-            // version if it was heard. Without one, keep the last verdict.
+            // version if it was heard. Without one, keep the last verdict. An
+            // AI processor that is not answering is judged the same way (#613).
             if (heard.latest) {
                 const latest = heard.latest
                 const himaxState = await himaxStatus(device.id, null, null, latest)
@@ -192,13 +232,7 @@ export function useFirmwareStatus({ device, initialBleVersion, initialHimaxVersi
                     // no earlier check, and without them Check Firmware reads
                     // "Not checked" (bench, 21 November 2026)
                     setStatuses(prev => ({
-                        ble: bleVersion === undefined ? prev.ble : {
-                            type: 'ble',
-                            currentVersion: bleVersion || 'Unknown',
-                            latestVersion: latestBle?.version || 'Unknown',
-                            latestFirmware: latestBle ?? null,
-                            isOutdated: !!latestBle?.version && bleVersion !== latestBle.version,
-                        },
+                        ble: bleVersion === undefined ? prev.ble : bleRow(bleVersion, latestBle ?? null),
                         himax: {
                             type: 'himax',
                             currentVersion: 'Unknown',
@@ -210,6 +244,10 @@ export function useFirmwareStatus({ device, initialBleVersion, initialHimaxVersi
                     }))
                 }
             }
+            // With no last verdict, a row this check did not read says so (#613)
+            if (isMounted.current) {
+                setStatuses(prev => ({ ble: readOrUnknown(prev.ble), himax: readOrUnknown(prev.himax) }))
+            }
         } finally {
             clearTimeout(deadlineTimer)
             if (isMounted.current) {
@@ -217,6 +255,16 @@ export function useFirmwareStatus({ device, initialBleVersion, initialHimaxVersi
             }
         }
     }, [device?.id, device?.connected]) // eslint-disable-line react-hooks/exhaustive-deps
+
+    // One check at a time (#613). On 3 December 2026 the screen's focus and
+    // this hook's connect effect both started one, and every query went out
+    // twice, one check behind the other, past the deadline.
+    const checkStatus = useCallback((): Promise<void> => {
+        if (running.current) return running.current
+        const check = runCheck().finally(() => { running.current = null })
+        running.current = check
+        return check
+    }, [runCheck])
 
     // Auto-check on mount or connection
     useEffect(() => {

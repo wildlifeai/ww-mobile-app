@@ -30,14 +30,14 @@ const signedIn = {
 }
 
 const invite = async (email: string) => {
-	renderWithProviders(
+	await renderWithProviders(
 		<InviteMemberCard projectId="project-1" onInviteSent={jest.fn()} styles={{}} />,
 		{ preloadedState: signedIn },
 	)
 	// react-native-paper is mocked in tests/setup/sanitySetup.ts, so the one
 	// input on the card is a bare TextInput with an empty value
-	fireEvent.changeText(screen.getByDisplayValue(""), email)
-	fireEvent.press(screen.getByText("Send Invite"))
+	await fireEvent.changeText(screen.getByDisplayValue(""), email)
+	await fireEvent.press(screen.getByText("Send Invite"))
 }
 
 describe("InviteMemberCard (#308)", () => {
@@ -76,8 +76,8 @@ describe("InviteMemberCard (#308)", () => {
 	})
 
 	// #363: Android offered the phone's saved logins on this field
-	it("keeps the address field out of autofill", () => {
-		renderWithProviders(
+	it("keeps the address field out of autofill", async () => {
+		await renderWithProviders(
 			<InviteMemberCard projectId="project-1" onInviteSent={jest.fn()} styles={{}} />,
 			{ preloadedState: signedIn },
 		)

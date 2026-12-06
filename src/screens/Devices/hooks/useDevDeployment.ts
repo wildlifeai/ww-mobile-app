@@ -30,8 +30,8 @@ import { useBleSession } from '../../../hooks/useBleSession'
 import { commandRegistry } from '../../../ble/protocol/commandRegistry'
 import { useBleActions } from '../../../providers/BleEngineProvider'
 import { deploymentPingMinutes, useDeploymentConfiguration } from '../../../hooks/useDeploymentConfiguration'
-import { resolveLorawanPingMinutes } from '../../../utils/projectLorawanPing'
-import { requestLorawanCheckIn, describeLorawanCheckIn } from '../../../ble/workflows/lorawanPing'
+import { deploymentLorawanOn, resolveLorawanPingMinutes } from '../../../utils/projectLorawanPing'
+import { requestLorawanCheckIn, describeLorawanCheckIn, LORAWAN_OFF_NO_DEVEUI } from '../../../ble/workflows/lorawanPing'
 import { useBle } from '../../../hooks/useBle'
 import { useGPSLocation } from '../../../hooks/useGPSLocation'
 import { useDeviceSettings, OP_PARAMETER, FACTORY_DEFAULTS } from '../../../hooks/useDeviceSettings'
@@ -41,7 +41,7 @@ import { useCameraSwitch, CAMERA_VARIANT_LABELS, type CameraVariant } from '../.
 import { useDeviceSelfTest } from '../../../hooks/useDeviceSelfTest'
 import { checkSdCard } from '../../../ble/workflows/checkSdCard'
 import { selfTestCache } from '../../../ble/protocol/selfTestCache'
-import { SelfTestBit, parseSelfTestBits, isBootPreset, formatSelfTestBits, SD_CARD_POWER_CYCLE_HINT } from '../../../utils/deviceSelfTest'
+import { SelfTestBit, parseSelfTestBits, isBootPreset, formatSelfTestBits, SD_CARD_POWER_CYCLE_HINT, SD_CARD_UNREADABLE } from '../../../utils/deviceSelfTest'
 import {
     resolveProjectFlash, formatUtcMinutes, describeProjectFlash, flashColumnsFromFields,
     flashWindowFromLocal, flashWindowToLocal, localUtcOffsetMinutes,
@@ -583,7 +583,7 @@ export const useDevDeployment = ({
             return
         }
         if (sdCardMissing) {
-            Alert.alert('No SD Card', `The device reports no SD card. Every image and setting a deployment writes goes to the card, so it cannot start without one. ${SD_CARD_POWER_CYCLE_HINT}`)
+            Alert.alert('SD Card Missing or Unreadable', `${SD_CARD_UNREADABLE} Every image and setting a deployment writes goes to the card, so it cannot start without one. ${SD_CARD_POWER_CYCLE_HINT}`)
             return
         }
         // A viewer's deployment is refused by the server, so it stops here,
@@ -600,7 +600,7 @@ export const useDevDeployment = ({
         // only through the console has none, and its deployment used to be
         // saved with no camera: never uploaded, and never found again (#480).
         // This writes the phone's database only, never the camera; it reads
-        // the camera's DevEUI for a new row (#536).
+        // the camera's DevEUI for a new row, or a server row with none (#536, #620).
         let cameraRow = device
         if (!cameraRow) {
             setSubmitting(true)
@@ -653,6 +653,10 @@ export const useDevDeployment = ({
             setStep: progress.setFinishStep,
             setProgress: progress.setFinishProgress,
         }
+
+        // The switch, but LoRaWAN off for a camera with no DevEUI on its
+        // record, as Start Monitoring decides it (#619)
+        const lorawanOn = deploymentLorawanOn(lorawanOverride, cameraRow.deviceEui)
 
         try {
             // 0. Camera. First, before anything reads the device: a switch
@@ -770,7 +774,7 @@ export const useDevDeployment = ({
                 bleFirmwareId: firmwareIds.bleFirmwareId,
                 himaxFirmwareId: firmwareIds.himaxFirmwareId,
                 // What configuration writes as op32 below, for silence (#532)
-                lorawanPingMinutes: deploymentPingMinutes(lorawanOverride, resolveLorawanPingMinutes(project), currentOps) ?? undefined,
+                lorawanPingMinutes: deploymentPingMinutes(lorawanOn, resolveLorawanPingMinutes(project), currentOps) ?? undefined,
                 batteryLevelAtStart: batteryLevel ?? undefined,
                 sdCardTotalKbAtStart: sdCardStatus?.total,
                 sdCardAvailableKbAtStart: sdCardStatus?.free,
@@ -803,8 +807,9 @@ export const useDevDeployment = ({
                 // screen is tried at the threshold the project would deploy it at.
                 detectionThreshold: project,
                 // LoRaWAN on or off (op32) from this screen's switch, the
-                // value it saves to the project, at the project's check-in period (#551)
-                lorawanRequired: lorawanOverride,
+                // value it saves to the project, at the project's check-in period (#551),
+                // and off for a camera with no DevEUI on its record (#619)
+                lorawanRequired: lorawanOn,
                 lorawanPingMinutes: resolveLorawanPingMinutes(project),
             }, cb, opsAfterReset)
 
@@ -835,7 +840,7 @@ export const useDevDeployment = ({
 
             // 8. The camera's first check-in now, on this deployment, as Start Monitoring asks for it
             if (lorawanOverride) {
-                progress.addLog(describeLorawanCheckIn(await requestLorawanCheckIn(session)))
+                progress.addLog(lorawanOn ? describeLorawanCheckIn(await requestLorawanCheckIn(session)) : LORAWAN_OFF_NO_DEVEUI)
             }
 
             // 9. Done

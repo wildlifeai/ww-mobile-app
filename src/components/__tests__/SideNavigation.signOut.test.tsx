@@ -64,8 +64,8 @@ jest.mock('react-native-paper', () => {
 // The first render loads React Native's lazily required modules, about 16 s
 // on a cold run here, so it happens once under its own limit and the tests
 // keep the default.
-beforeAll(() => {
-    render(<SideNavigation drawerControls={jest.fn()} />).unmount()
+beforeAll(async () => {
+    await (await render(<SideNavigation drawerControls={jest.fn()} />)).unmount()
 }, 60000)
 
 beforeEach(() => {
@@ -76,9 +76,9 @@ beforeEach(() => {
 describe('SideNavigation Sign out', () => {
     it('ends the Supabase session, then clears the app state and closes the drawer', async () => {
         const drawerControls = jest.fn()
-        render(<SideNavigation drawerControls={drawerControls} />)
+        await render(<SideNavigation drawerControls={drawerControls} />)
 
-        fireEvent.press(screen.getByTestId('sign-out-button'))
+        await fireEvent.press(screen.getByTestId('sign-out-button'))
 
         await waitFor(() => expect(mockDispatch).toHaveBeenCalledWith(logoutAction()))
         expect(mockAuthLogout).toHaveBeenCalledTimes(1)
@@ -87,9 +87,9 @@ describe('SideNavigation Sign out', () => {
 
     it('still clears the app state when the sign-out fails', async () => {
         mockAuthLogout.mockRejectedValue(new Error('storage unavailable'))
-        render(<SideNavigation drawerControls={jest.fn()} />)
+        await render(<SideNavigation drawerControls={jest.fn()} />)
 
-        fireEvent.press(screen.getByTestId('sign-out-button'))
+        await fireEvent.press(screen.getByTestId('sign-out-button'))
 
         await waitFor(() => expect(mockDispatch).toHaveBeenCalledWith(logoutAction()))
     })

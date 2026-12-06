@@ -46,10 +46,21 @@ The scanner looks the camera up by its Bluetooth id, on the phone first
 3. **Otherwise it registers the camera** (`DeviceService.createDevice`), which queues its
    `CREATE`. In no organisation: a camera belongs to none (ww-backend #327), so a field user
    invited to one project registers the camera in their hand (#501). First it reads the camera's
-   DevEUI with `get deveui` and puts it in the `CREATE` as `device_eui` (#536), the only time the
-   server takes it from the app. A refusal, no answer within 3 s, all zeros or the firmware's
-   built-in default (`00:80:E1:01:01:01:01:01`, shared by every camera not given its own)
-   registers the camera without one; a camera taken from the server in step 2 is asked nothing.
+   DevEUI with `get deveui` and puts it in the `CREATE` as `device_eui` (#536). A refusal, no
+   answer within 3 s, all zeros or the firmware's built-in default (`00:80:E1:01:01:01:01:01`,
+   shared by every camera not given its own) registers the camera without one; a camera taken
+   from the server in step 2 is asked only when its row has none (next section).
+
+### A camera whose record has no DevEUI
+
+A camera registered before 0.0.72 has no DevEUI on its record, so the server cannot link its
+LoRaWAN messages and Start Monitoring deploys it with LoRaWAN off (#619). When the scanner
+connects to one, on the phone or taken from the server in step 2, it reads the DevEUI with the
+same `get deveui` and the same rules (`fillDeviceEui` in `cameraRegistration.ts`, #620), saves it
+on the record and queues a device `UPDATE`, which waits on the phone until a sync gets through;
+the server fills a camera's empty DevEUI once (ww-backend #420). A record that has one is never
+changed and the camera is asked nothing. A failed read or save is logged and the connection
+carries on.
 
 The Engineer Console connects without any of this, so a camera met only through it has no
 device on the phone. The Dev Deployment Test runs the same steps 2 and 3 when Start is pressed on
@@ -101,7 +112,7 @@ flowchart TD
 
 ### BLE Initialization
 
-BLE initialization happens **upstream** in the Scanner connection flow, and the results reach this screen via the `initPayload` navigation parameter. Connecting is **read-only**: it sends six commands and writes nothing (since #268, Sep 2026; it used to send thirteen, including a factory reset):
+BLE initialization happens **upstream** in the Scanner connection flow, and the results reach this screen via the `initPayload` navigation parameter. Connecting is **read-only**: it sends six commands and writes nothing (since #268, Sep 2026; it used to send thirteen, including a factory reset), plus `get deveui` before them when the phone has no DevEUI for the camera ([Part 1](#a-camera-this-phone-has-not-met), #536, #620). The one write a connection makes is to a camera with an open deployment, [its GPS](#the-cameras-gps-on-connection) (#601):
 
 | Step | Commands | Notes |
 |---|---|---|
@@ -128,10 +139,11 @@ BLE initialization happens **upstream** in the Scanner connection flow, and the 
 On this screen:
 - `isInitializing` is hardcoded to `false` (initialization is already complete)
 - `initErrors` displays any warnings from the upstream checks (e.g., LoRaWAN connectivity). A fault is listed under "Hardware:" and the banner asks for a report; a minor line (a low battery, a card nearly full, `utils/initWarnings.ts`) is not, and a banner of minor lines only has **Dismiss**, which holds until a new line arrives. Until 26 October 2026 every line asked for a report, and people reported their batteries
+- **Settings file damaged (self-test bit 12):** from BLE 0.30.64 the camera keeps bit 12 in every reading until it has been reported, by an acknowledged LoRaWAN uplink or by the app. Once the banner has shown it, the screen sends `selftest ack` with the reading the checks found, in the background and once per reading (`useSelfTestAck`). The line stays on the banner until the person leaves the screen; the reply, `Error bits = 0x....` after the clear, only goes to the log, and the next connection's reading has no bit 12. Older BLE firmware is sent nothing, `Unrecognised` counts as done, and the server is not told (Victor, 29 and 30 November 2026; #589). The Device Check does the same once its results are on screen
 - `useBleSession` + `useBleActions` maintain the BLE heartbeat during form entry, but only while the app is in front. Out of the app (the Site Photo's phone camera, a permission prompt) the heartbeat stops, and after 60 s the camera drops the link
 - **The link drops during setup:** the screen says so at the top (`CameraDisconnectedBanner`) and offers **Reconnect**: press the camera's middle button, then tap it, and `connectDevice` reconnects to the same camera. Project, notes, site photo, site name and camera height are kept. Until then Camera View, Test Motion Detection and LoRaWAN Signal are off, the battery and SD card popups say the camera is not connected and show their numbers as the last reading, and Start asks for Reconnect. Until #571 an alert came instead, often unseen behind the phone camera, and its OK left the screen and lost the form
 - **BLE query optimization:** On screen mount, the firmware versions are resolved silently from `initPayload` rather than actively querying the connected device over BLE. Before #268 the hook re-queried the device whenever the snapshot looked outdated, which on a bench build was every time.
-- **Focus state recheck:** When the screen regains focus (e.g., after the operator navigates back from a successful firmware update), the active BLE query `checkStatus()` is run to refresh the firmware status and clear the software update banner automatically.
+- **Focus state recheck:** When the screen regains focus (e.g., after the operator navigates back from a successful firmware update), the active BLE query `checkStatus()` is run to refresh the firmware status and clear the software update banner automatically. A call while a check runs joins that check rather than starting a second (#613).
 
 ### User Form
 
@@ -159,7 +171,7 @@ From the top:
 | Model readiness line | | Only when the project has a model: "Model ready on this phone", or "Model not downloaded: connect to download". Offline, a start with a model the phone lacks stops unless the camera already carries it (#333). Refreshes when the pre-download lands the files. |
 | Camera View | Action | The Watcher's own picture, to aim it (`useCapturePreview`, the same capture as Capture Picture). Tapping takes the picture at once; the popup shows it with Take Another, and the row keeps it as a thumbnail. |
 | Test Motion Detection | Action | Activity Detection projects only. Tapping starts a 20-photo test at the project's sensitivity, 19 frames since the first photo is the reference, at the motion interval the deployment writes; the popup shows the 16×16 grid live, and the row then says Motion seen or No motion (a frame counts only if it would have woken the camera, #500). The firmware runs the capture, so it cannot be stopped: Close leaves it running. |
-| LoRaWAN Signal | Action | Only if `project.lorawan_required`. Tapping tests whether the network hears the camera, with no phone signal needed and no setting changed: `ping`, and a one-off `join` first when LoRaWAN is off or not joined; the camera's own lines then say whether the network answered and how strong its signal was at the camera. A failed attempt is not the result: the camera tries again by itself, and the test follows it to `Joined.`, an acknowledgement or `... failed after N retries`, the popup and the screen's warning saying "trying again (attempt N)" meanwhile; the popup can be closed, and the result shows on the row (#560). The row says Heard by the network, Weak signal, No gateway answered, Not heard, Busy or No answer, and the popup gives the RSSI and SNR. The screen runs the same test once per connection once the project is chosen, and warns unless the network heard the camera well; a warning never stops the start (#552). It also warns, connected or not, when the camera's record has no DevEUI, because its messages would then reach no project. Both read `src/ble/workflows/lorawanPing.ts` (#348) and share a test already under way; the nRF's lines are in the [console guide](04-ENGINEER-CONSOLE.md). Each test sends a real uplink, whose acknowledgement is one of the camera's 10 downlinks a day on The Things Network. Its messages arrive before the deployment starts, so they stay off the deployment; the deployment asks for its own first check-in at the end (step F). |
+| LoRaWAN Signal | Action | Only if `project.lorawan_required`. Tapping tests whether the network hears the camera, with no phone signal needed and no setting changed: `ping`, and a one-off `join` first when LoRaWAN is off or not joined; the camera's own lines then say whether the network answered and how strong its signal was at the camera. A failed attempt is not the result: the camera tries again by itself, and the test follows it to `Joined.`, an acknowledgement or `... failed after N retries`, the popup and the screen's warning saying "trying again (attempt N)" meanwhile; the popup can be closed, and the result shows on the row (#560). The row says Heard by the network, Weak signal, No gateway answered, Not heard, Busy or No answer, and the popup gives the RSSI and SNR. The screen runs the same test once per connection once the project is chosen, and warns unless the network heard the camera well; a warning never stops the start (#552). It also warns, connected or not, when the camera's record has no DevEUI, because its messages would then reach no project. Such a camera is not tested, from the row or the screen, and is sent neither `ping` nor `join`: the row says Not tested, and the screen adds that the network test was skipped (#619). A join can end with the BLE processor in its RESET state, which drops every command until a power cycle (WILD-JEI5, 3 December 2026, ww-hardware #97). Both read `src/ble/workflows/lorawanPing.ts` (#348) and share a test already under way; the nRF's lines are in the [console guide](04-ENGINEER-CONSOLE.md). Each test sends a real uplink, whose acknowledgement is one of the camera's 10 downlinks a day on The Things Network. Its messages arrive before the deployment starts, so they stay off the deployment; the deployment asks for its own first check-in at the end (step F). |
 | Notes | Input | Free text: deployment conditions, observations, bait used. |
 | Site Photo | Action | The phone's picture of the Watcher in place, so anyone in the project can find the camera again. Tapping opens the phone camera at once (no gallery since 26 October 2026), and the popup then lists the shots, up to five, with delete. They are stored on the deployment record. |
 | Advanced settings | Plain row | Collapsed by default. Contents below. |
@@ -179,7 +191,7 @@ Inside Advanced settings:
 | Element | Notes |
 |---------|-------|
 | Banner | "Software update available" or "Software update not finished", and **Update software**, nothing else, when `useSoftwareState` says so. A half-done update shows even when the AI processor does not answer, since across Seeed PR #284 that is the state it leaves. Optional: Start Monitoring is never blocked by it. |
-| `SoftwareUpdateScreen` | Runs every step the camera needs (`utils/softwareUpdate.ts`): AI image 1, the Bluetooth update, then the rest of the AI update, or only the steps that are behind. It starts on its own once the camera is read; below 30% battery it asks once, "It's on USB power, update anyway", for every step. One bar across the whole update, with the update's own step line and log lines under it. A stop says "The update stopped. Tap Update software to finish.", and the button reads the camera again and does what is left. |
+| `SoftwareUpdateScreen` | Runs every step the camera needs (`utils/softwareUpdate.ts`): both AI images to the card and image 1 installed, the Bluetooth update, then image 2 installed from the card, or only the steps that are behind ([why that order](../resources/Himax-Firmware-Update.md#with-the-bluetooth-firmware-behind-too)). A transfer that fails changes nothing on the camera, and the next run sends only what the card lacks (#627). It starts on its own once the camera is read; below 30% battery it asks once, "It's on USB power, update anyway", for every step. One bar across the whole update, with the update's own step line and log lines under it. A stop says "The update stopped. Tap Update software to finish.", and the button reads the camera again and does what is left. |
 
 What counts as behind for the person deploying: older than the catalogue (Bluetooth by release number, AI by build time) or half done. A camera newer than the catalogue reads up to date. An update also reads up to date while its files are not on the phone or a camera's AI build is missing (#437). The per-processor screens, downgrades and single images are the Engineer Console's.
 
@@ -193,11 +205,13 @@ When the user taps "Start Monitoring", `handleStartDeployment` in `useStartDeplo
 
 **Then, before step 1, it asks the server about the camera** (`DeploymentService.checkServerForOpenDeployment`, #448). The server allows one open deployment per camera ([the contract](../../.agents/skills/references/cross-repo-contracts.md)), and the scanner only knows the phone's own. An open deployment on the server that this phone does not hold, or holds and has not ended, **stops the start** with "Already Deployed", naming its project, who started it when the server will say, and when; nothing has been written to the camera. A deployment this account may read (in its projects, in an organisation it manages, or everywhere for a `ww_admin`) is described in full. One in any other project is not readable, so the check then asks `camera_open_deployment` with the camera's Bluetooth id (ww-backend #346), which says whether it is deployed anywhere and in which project, and nothing else: no start date, no person (#502). One this phone has ended, the end not uploaded yet, is not in the way either way. Offline, on a failed read or after 10 s without an answer, it says so in the progress log and carries on.
 
+**Last, it checks the location** (#601). The phone asks for its location as the screen opens (with Google Location Accuracy off, Google's dialog asking to turn it on may come once per visit, and No, thanks keeps the fix the phone has, #660), and a deployment started without one has no place on the map (`DeploymentMarker` skips it) and, when the project records GPS in its images, photos stamped 0,0 (A under [Device Configuration](#device-configuration-usedeploymentconfiguration)). A fix within 30 m (`GOOD_FIX_METRES` in `utils/startLocation.ts`) starts as it is. **A worse fix, or one with no accuracy, opens "Where is the camera?"** (`StartLocationPicker`), a satellite map with the pin on the fix and how close the fix is. On #588 an indoor fix placed a deployment two blocks off. Use this location with the pin left where it was keeps the fix; a dragged pin starts there, on the deployment record and on the camera, and the record gets no altitude or accuracy, since neither belongs to the new point (the camera gets altitude 0). Back does not close the map: the start waits on its answer. **With no fix at the press**, the map opens at the phone's last known position, of any age, with **Start without location** as a second button. With no last known position either, or no location permission, it asks "No location" (Victor, 30 November 2026), and the message names the photos only for a project that records GPS in them. **Start without location** carries on with no coordinates. **Try again** asks the phone again, or waits for the request still on the way, and a fix it brings is checked like any other; without one the same question comes back. While "No location" or its Try again is open, `getLocation`'s own "Location Error" and "Permission Denied" alerts stay off (its `showAlert` option), so they never stack on it. Both questions come after every check above, so nobody answers one for a start that is refused anyway, and before the first camera command, because the `getops` that opens step 1 starts the AI processor's 1000 ms window for the model sync.
+
 | Step | Action | Detail |
 |------|--------|--------|
 | 1 | AI Model Sync | Checks SD card (`dir`) for existing model files before downloading. Only transfers missing files via BLE. Issues `loadmodel` if OPs mismatch, never `erasemodel` first. Retries reference data sync if model not found locally, and **stops the deployment** if the project's model is still missing or has no firmware IDs (#290), or if it is on neither the camera (op14/op15) nor the card and its files cannot be had from the phone's cache or a download (#333), or if the transfer is refused because the camera's BLE firmware is below the [transfer floor](../resources/File-Transfer-Protocol.md#the-ble-firmware-floor) (#289), or if the phone's copy of the model is not a TFLite model, bytes 4 to 7 not `TFL3` (#428). Those four stops come before the deployment is created or anything is written to the device. It also stops when the camera never answers `loadmodel`, after the transfer, because a file the Himax cannot parse halts it (Seeed #241, #428). A failed transfer, or a `loadmodel` the camera refuses, stays a warning. The files are normally already on the phone: the [offline pre-download](./03-DATA-AND-SYNC.md#files-for-the-field) fetches them after each sync. Runs **before** time sync to stay within the firmware's 1000ms IMAGE task inactivity window. |
 | 2 | Time Sync | `setutc`, see [BLE Command Reference](./04-ENGINEER-CONSOLE.md#ble-command-reference). Handled by BLE module (not AI processor). |
-| 3 | Snapshot Data | Reads `battery`, `network` (if LoRaWAN required), and both builds for the record: `ver` and `AI ver`, from the screen's latest reading, which it takes again after Update software, or the connection's when none is passed; unknown or still being read, the camera is asked (#559). `resolveFirmwareIds` (`deploymentPipeline.ts`) finds their catalogue rows, `ver` unpadded (#534); the LoRaWAN message carries no firmware version, so the record is where the website reads it. A build not in the phone's catalogue (it syncs only active rows) is left out |
+| 3 | Snapshot Data | Reads `battery`, `network` (if LoRaWAN is on for the deployment, [F](#device-configuration-usedeploymentconfiguration)), and both builds for the record: `ver` and `AI ver`, from the screen's latest reading, which it takes again after Update software, or the connection's when none is passed; unknown or still being read, the camera is asked (#559). `resolveFirmwareIds` (`deploymentPipeline.ts`) finds their catalogue rows, `ver` unpadded (#534); the LoRaWAN message carries no firmware version, so the record is where the website reads it. A build not in the phone's catalogue (it syncs only active rows) is left out |
 | 4 | Create DB Record | `DeploymentService.createDeployment()` → `OutboxService` → `SupabaseSyncService` |
 | 5 | Reset to Defaults | `pipeline.resetOps()` calls `executeResetToDefaults()`, shared workflow that intelligently resets parameters, skips tracking counters, and clears AI models. |
 | 6 | Configure Device | `pipeline.configureDevice()`, applies [capture method OPs](./04-ENGINEER-CONSOLE.md#capture-method-op-mapping), deployment ID, GPS, the project's capture flash, its pictures per trigger and its detection threshold (C, D and E under [Device Configuration](#device-configuration-usedeploymentconfiguration)). It configures against the op table **`resetOps` returned**, not the pre-reset snapshot |
@@ -252,6 +266,13 @@ AI setgps 0°0'0.00"_N_0°0'0.00"_E_0.00_Above           (if recordGpsInImages i
 `formatGPSString` owns this format everywhere, the reset's zeroing included. The firmware turns
 underscores into spaces and needs six fields; the decimal `lat,lng,alt` sent here before #315 was
 one token it discarded, while still answering `Device GPS set`.
+
+A camera on its way to sleep refuses `setdid`, `setgps`, `setop`, `md`, `AI light` and
+`AI capture` with `Error: going to sleep, try again.` and sets nothing (Seeed #207, #296). No step
+here handles it: the command layer sends the same command again after each of the camera's
+`Sleep`s, three times at most, and only then fails the step with the refusal. The same rule
+covers ending a deployment and Update software's file transfers and `AI firmware`
+([BLE_Architecture.md](../resources/BLE_Architecture.md), "Sent again after Sleep").
 
 > [!IMPORTANT]
 > The legacy OP-based deployment ID approach (`setop 20..27` with UUID chunks) has been removed, firmware no longer supports those parameters. OP 19 and OP 20 are now image directory counters.
@@ -352,7 +373,17 @@ with Charles Palmer on 6 October 2026):
 ```
 AI setop 32 240   (LoRaWAN required: the project's period, every 4 hours by default, #532, #551)
 AI setop 32 0     (not required: never try to join, so no join failures without a gateway)
+AI setop 32 0     (required, but no DevEUI on the camera's record, #619)
 ```
+
+A camera with no DevEUI on its record is deployed as in a project without LoRaWAN
+(`deploymentLorawanOn` in `projectLorawanPing.ts`, Victor, 3 December 2026): its messages
+would reach no project, and a join it made on its own could leave its BLE processor stuck
+in RESET as the LoRaWAN test's did (above). No `network` read, OP 32 = 0, 0 on the
+record, so the website and the Remote check-in card show LoRaWAN off rather than Silent,
+and no first check-in; the log says "LoRaWAN: off for this deployment, the camera has no
+DevEUI on its record" instead, and the registration warning stays on the screen. Stop
+Monitoring's final check-in then gets `LoRaWAN is off` and says nothing.
 
 The period is set on the website, 60 to 1440 minutes, and the app's project form has no
 control for it, so a project made in the app gets the column default, 240 (ww-backend
@@ -365,11 +396,12 @@ The reset (step 5) has just written 720, the factory default, and a reset still 
 same one as `lorawan_ping_minutes`: the camera no longer sends its ping period, and the
 server judges silence from it (ww-backend #372). Firmware without the flash mode (OP 34)
 gets nothing written and records nothing. The Dev Deployment Test screen writes its own
-LoRaWAN switch the same way, at the selected project's period.
+LoRaWAN switch the same way, at the selected project's period, and off for a camera with
+no DevEUI on its record.
 Firmware without the flash mode (OP 34) is left alone: before ae_review OP 32 was
 `CAM_RESOLUTION`, the hi-res switch, and the reset skips it there too.
 
-The last step of a deployment that requires LoRaWAN, in both flows, is a `ping`
+The last step of a deployment that turns LoRaWAN on, in both flows, is a `ping`
 (`requestLorawanCheckIn` in `lorawanPing.ts`), so the camera's first check-in lands on the
 new deployment. Without it a camera that had already joined, through the LoRaWAN Signal
 test's one-off join or an earlier deployment, would only restart its check-in timer when
@@ -415,7 +447,29 @@ flowchart TD
 ```
 
 Stop Monitoring asks for end notes first: one **Notes** box, its examples behind its question
-mark, then Cancel or Confirm Stop (26 October 2026).
+mark, then Cancel or Confirm Stop (26 October 2026). Return adds a line, so a tap outside the box
+closes the keyboard, and on iOS the buttons sit above the keyboard while it is open (#610).
+
+### The camera's GPS on connection
+
+The one write a connection makes (#601, decided by Victor on 6 December 2026). When the scanner
+routes a camera here and the deployment's project records GPS in its images, it sends
+`AI getgps` after its own checks and before this screen opens, and `AI setgps` with the
+deployment's point when the camera's is more than 1 m away (`checkCameraGpsOnConnect` in
+`ble/workflows/cameraGps.ts`). That puts right a camera still stamping a location corrected
+since its start, on this phone or on the website ([Part 4](#part-4-correcting-a-deployments-location)).
+The activity log then opens with "Camera GPS set to the deployment's location", or with
+"Camera GPS not checked:" and the reason when a command did not get through; the next
+connection asks again. A project with GPS off is sent nothing, so its camera keeps the 0,0 the
+start wrote, and a deployment with no point sends nothing either. Neither does a connection whose
+own checks failed, nor the Engineer Console, Device Check or an update, which do not go through
+the scanner's routing.
+
+The firmware prints each fraction with `%d`, so `6.05` seconds come back as `6.5`
+([the contract](../../.agents/skills/references/cross-repo-contracts.md)). A reply that is exactly what the deployment's point prints is in
+step; otherwise every value the reply can stand for must be within 1 m, altitude included. Each
+command is tried once: a camera that does not answer costs the BLE processor's
+`AI processor not responding`, about 10 s, before this screen opens.
 
 ### Who may end it
 
@@ -443,7 +497,7 @@ is cached, and steps 6 and 7 read it.
 | 4 | - | Clear GPS | `AI setgps` with `formatGPSString(0, 0, 0)`, see A under [Device Configuration](#device-configuration-usedeploymentconfiguration) (non-blocking) |
 | 5 | 0.3 | Update Database | `DeploymentService.endDeployment()` |
 | 6 | 0.6 | Turn LoRaWAN off | `AI setop 32 0`, only where the cached op 32 is above 0 |
-| 7 | 0.6 | Quiesce Device | `quiesceDevice` with `isEndDeployment: true`: `AI setop 11 0` and `AI setop 7 0` where the cached ops differ |
+| 7 | 0.6 | Quiesce Device | `quiesceDevice` with `isEndDeployment: true`: `AI setop 11 0` and `AI setop 7 0` where the cached ops differ; one failing does not skip the other, and either failing is a warning (#607) |
 | 8 | 0.8 | Disconnect | `dis` |
 
 > [!IMPORTANT]
@@ -451,7 +505,7 @@ is cached, and steps 6 and 7 read it.
 > leaves op10 alone: it skips the camera enable `quiesceDevice` otherwise ends with.
 
 > [!NOTE]
-> **The camera's steps are best effort and capped** (#293), through `createEndDeploymentSession` in `src/ble/session/endDeploymentSession.ts`. The bulk fetch is a probe: one attempt, no retry. The first step the Himax does not answer gives up on the camera, and every later `AI` step is skipped without being sent. All of them together get 20 s, counted from the bulk fetch. `ping` and `dis` are exempt, because the nRF answers them itself. When the camera is given up on, the dialog says "Camera not answering" at once and ends on "Ended. The camera did not answer, so it keeps taking pictures", held for 6 s instead of 1.5 s: the record is ended, but the camera keeps this deployment's settings and goes on capturing. Before this, a camera asleep in its motion loop cost each step its full timeout and retries, about 40 s under a "Disconnecting" spinner (bench, 5 September 2026).
+> **The camera's steps are best effort and capped** (#293), through `createEndDeploymentSession` in `src/ble/session/endDeploymentSession.ts`. The bulk fetch is a probe: one attempt, no retry. The first step the Himax does not answer gives up on the camera, and every later `AI` step is skipped without being sent. All of them together get 20 s, counted from the bulk fetch. `ping` and `dis` are exempt, because the nRF answers them itself. A step the camera refuses on its way to sleep, as `setdid` did on WILD-W3CL (PR #564), is sent again on the camera's `Sleep` (see A under [Device Configuration](#device-configuration-usedeploymentconfiguration)), inside the same 20 s. When the camera is given up on, the dialog says "Camera not answering" at once and ends on "Ended. The camera did not answer, so it keeps taking pictures", held for 6 s instead of 1.5 s: the record is ended, but the camera keeps this deployment's settings and goes on capturing. Before this, a camera asleep in its motion loop cost each step its full timeout and retries, about 40 s under a "Disconnecting" spinner (bench, 5 September 2026).
 
 ### The final LoRaWAN check-in
 
@@ -486,6 +540,38 @@ If the device is not connected, the user can "Force End (Database Only)":
 
 ---
 
+## Part 4: Correcting a deployment's location
+
+**Screen:** `DeploymentLocationScreen.tsx` (`DeploymentLocation`)
+**Entry:** **Correct location** on the deployment of the Monitoring Summary, open or ended. It is
+there for a member, a project admin or a `ww_admin`, and not for a viewer (`locationRefusal` in
+`deploymentAccess.ts`), as `set_deployment_location` allows; the screen asks again and tells a
+viewer why not.
+
+A correction is for a point recorded wrong, an indoor fix or a pin left in the wrong place. A
+camera that moved is a new deployment, so a pin left more than 500 m from the stored point says
+"If the camera was moved, end this deployment and start a new one." Saving it anyway is allowed.
+
+- **The map** is Start Monitoring's ("Where is the camera?", `PinMap`): satellite, one pin on the
+  phone's fix and how close the fix is. With no fix the pin starts on the stored point, and Save
+  waits for a drag; with neither, the screen says so. The phone is asked without Google's
+  Location Accuracy dialog (`mayShowUserSettingsDialog: false`, #660), and a viewer is not asked.
+- **Changed by** names who made the last correction and when, from `location_changed_by` and
+  `location_changed_at`, pulled with the deployment.
+- **Save** keeps the fix as it is, altitude and accuracy included, or the dragged point with
+  neither (`pinnedLocation`). `DeploymentService.correctLocation` writes it to the phone and
+  queues one UPDATE with the point whole and `location_changed_at`, which works offline; the
+  server takes it through `set_deployment_location`, where the later correction wins
+  ([the contract](../../.agents/skills/references/cross-repo-contracts.md)).
+- **The camera** gets the new point with `AI setgps` when it is connected, the deployment is open
+  and the project records GPS (`sendCorrectedGps`). Otherwise, or when the camera does not take
+  it, [its next connection](#the-cameras-gps-on-connection) does.
+
+There is no way back to the phone's first fix: the server's `location_data` would hold it, but
+the app has never sent it, so it is empty for deployments started on a phone.
+
+---
+
 ## Troubleshooting
 
 ### Scanner Routing
@@ -501,18 +587,20 @@ If the device is not connected, the user can "Force End (Database Only)":
 
 | Issue | Cause | Fix |
 |-------|-------|-----|
-| "GPS Accuracy Too Low" | Weak signal (dense canopy) | Move to clearing for fix, then return |
+| "Where is the camera?" | The phone's fix was worse than 30 m, or it had none but knew a last position | Drag the pin to the camera on the satellite map, then Use this location. Leaving the pin where it is keeps the fix. Nothing was written to the camera. |
+| "No location" | The phone had no location fix and no last known position when Start Monitoring was pressed: location off, permission refused, or no signal (dense canopy) | Try again, after moving into the open if need be. Start without location leaves the deployment off the map, and its photos without GPS when the project records it. Nothing was written to the camera. |
 | "Deployment Initialisation Failed" | Device handshake timeout | Re-connect and keep phone close |
-| "Failed to Set Deployment ID" | BLE write error or AI NACK | Keep phone within 1m; app falls back to GPS-only |
-| "No SD Card Detected" | Stale selftest bits (false positive) | App now masks stale AI bits (8-15) before AI processor is woken. If warning persists after reconnection, the SD card is genuinely missing, or was put in while the camera was on (next row). |
-| "No SD Card" stays after the card is put back | A card inserted into a powered camera is never mounted: the warm boot fails FatFS `disk_initialize` with `FR_NOT_READY`, and bit 11 stays set on every wake | Power cycle the camera (unplug it or remove the battery), then reconnect. Checking again cannot clear it. Every message that reports bit 11 says so since #325. |
+| "Failed to Set Deployment ID" | BLE write error | Keep phone within 1m; app falls back to GPS-only |
+| "SD Card Missing or Unreadable" | Stale selftest bits (false positive) | App now masks stale AI bits (8-15) before AI processor is woken. If warning persists after reconnection, the SD card is genuinely missing, or was put in while the camera was on (next row). |
+| "SD Card Missing or Unreadable" stays after the card is put back | A card inserted into a powered camera is never mounted: the warm boot fails FatFS `disk_initialize` with `FR_NOT_READY`, and bit 11 stays set on every wake | Power cycle the camera (unplug it or remove the battery), then reconnect. Checking again cannot clear it. Every message that reports bit 11 says so since #325. |
+| "SD Card Missing or Unreadable" stays after a power cycle, with the card in | The card has no FAT32 filesystem: formatted exFAT on a PC, or left blank by a format the AI watchdog cut short (Seeed #313). Bit 11 cannot tell this from no card | Format the card as FAT32 on a computer, or use a new card, then power cycle the camera and reconnect. Formatting erases every photo on the card; the settings survive in flash. The app does not format cards ([why](../../.agents/skills/references/traps.md)). |
 | "Motion Detector Camera Error (Bit 9)", "Night-IR sensor (HM0360) not responding" | The HM0360 did not answer at boot. On the bench the usual cause was it not starting at power-on (Seeed #57, 6 of 22 runs on 14 October 2026). Restarting the AI processor does not clear it, because the HM0360 stays powered | Power cycle the camera, then reconnect. If it stays, check the HM0360 ribbon with the camera off. Every message that reports bit 9 says so since #477. |
 | "AI model update FAILED" | The files were on the phone but the transfer to the card failed, or the camera refused the `loadmodel`. The deployment carries on and records without classifying | Reconnect with the phone close to the camera and run the deployment again. |
 | "This project's AI model "..." is not a TFLite model" | The model's file in storage is something else, such as a ZIP archive (the dev backend's model `d0000000-...-0000000000a1` on 8 October 2026). Loading it would halt the camera (Seeed #241) | Replace the model's file with the TFLite model itself. Nothing was written to the camera, and downloading again brings the same file. |
 | "The camera did not confirm it loaded this project's AI model" | `loadmodel` went unanswered. The usual cause is a model file the Himax could not parse, which halts it: it answers commands but never captures or sleeps (Seeed #241) | Power cycle the camera (unplug it or remove the battery), reconnect and start again. No deployment was created. |
 | "This project's AI model ... is not on this phone" | The model did not come down with the reference data: phone offline, or the model is not `validated` or `deployed` | Get the phone online and start again, which syncs first. If it persists, check the model's status on the website. |
 | "The camera's software is too old for this model. Update software, then start monitoring." | The model has to be sent to the card and the camera's BLE firmware predates the relay FIFO the transfer needs ([the floor](../resources/File-Transfer-Protocol.md#the-ble-firmware-floor)). The Engineer Console's file tools say it in full: "This camera's BLE firmware is ..., and sending files to it needs ... or later" | Update software, then start again. Nothing was written to the camera. |
-| "This project's AI model "..." could not be downloaded" | The model is not on the camera or its card, and the phone could not download its files. Offline, it was assigned after the phone's last sync or the pre-download had not finished; online, the download itself failed | Check the connection, wait for the sync (the Start Monitoring screen then says "Model ready on this phone"), and start again. Nothing was written to the camera. |
+| "This project's AI model "..." could not be downloaded" | The model is not on the camera or its card, and the phone could not download its files. Offline, it was assigned after the phone's last sync, the pre-download had not finished, or the project is not kept in Settings, Offline (a project nobody has set is kept only once this phone has seen it with an active deployment, #345); online, the download itself failed | Check the connection, wait for the sync (the Start Monitoring screen then says "Model ready on this phone"), and start again. Before going out of signal, switch the project on in Settings, Offline. Nothing was written to the camera. |
 | "Cannot Start Monitoring": "You are a viewer in ..." or "You are not a member of ..." | This account may not deploy into the project: a viewer, or an organisation manager with no role in it (#450). The server would refuse the deployment | A project admin makes you a member, or pick a project you are a member of. Nothing was written to the camera. |
 | "Cannot Start Monitoring": "Your roles have not reached this phone yet ..." | No role of this account is on the phone, so it cannot tell | Connect so the app syncs, then start again. |
 | "Already Deployed": "This camera is still deployed in ..." | The server has an open deployment on this camera that this phone does not hold: another user's, one started on another phone and not pulled yet (#448), or one in a project this account is not in, named but without who or when (#502) | Whoever runs that deployment ends it. If it is yours, sync, then reconnect: the scanner sends the camera to End Deployment. Nothing was written to the camera. |
@@ -527,7 +615,16 @@ If the device is not connected, the user can "Force End (Database Only)":
 | "LoRaWAN: the final check-in did not get through" | No gateway in range where the camera was collected, or the camera not on the network | Nothing to do: the deployment ended and LoRaWAN is off. The website shows the end after the phone's next sync |
 | "Warning: LoRaWAN not turned off" | The camera did not confirm `AI setop 32 0` | The camera keeps checking in. Send `AI setop 32 0` from the [Engineer Console](./04-ENGINEER-CONSOLE.md) |
 | "Camera not answering" | The Himax did not answer the probe, usually asleep in its motion loop; the record is ended but the camera keeps capturing | Wake the camera with its button, reconnect, and clear it from the [Engineer Console](./04-ENGINEER-CONSOLE.md) |
+| "Camera GPS not checked: ..." in the activity log | The camera did not answer `AI getgps` or `AI setgps` on connection | Nothing to do: the next connection checks again. |
+
+### Correcting a Location
+
+| Issue | Cause | Fix |
+|-------|-------|-----|
+| No **Correct location** on the Monitoring Summary | This account is a viewer in the project, or its roles have not synced | A project admin makes you a member, or connect so the app syncs. |
+| "The pin is more than 500 m from this deployment's location" | The pin is far from the stored point | If the camera was moved, end this deployment and start a new one. If the stored point was wrong, Save. |
+| "Location saved": "The camera did not take the new location ..." | The camera was connected but did not answer `AI setgps` | Nothing to do: the correction is saved, and the camera gets it at its next connection. |
 
 ---
 
-*Last Updated: May 27, 2026*
+*Last Updated: December 6, 2026*

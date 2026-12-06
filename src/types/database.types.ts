@@ -27,6 +27,7 @@ export type Database = {
           status: string
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           completed_at?: string | null
           created_at?: string | null
@@ -64,6 +65,7 @@ export type Database = {
           updated_at: string | null
           value: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -98,6 +100,7 @@ export type Database = {
           organisation_id: string
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           created_by?: string | null
@@ -170,6 +173,7 @@ export type Database = {
           model_id: string
           organisation_id: string
         }
+        ComputedFields: never
         Insert: {
           model_id: string
           organisation_id: string
@@ -256,6 +260,7 @@ export type Database = {
           version: string
           version_number: number
         }
+        ComputedFields: never
         Insert: {
           compiled_format?: string | null
           created_at?: string | null
@@ -364,17 +369,20 @@ export type Database = {
           config: Json | null
           created_by: string | null
           deployment_id: string
+          gpu_seconds: number | null
           id: string
           model_id: string | null
           observation_count: number | null
           run_type: string
           started_at: string | null
         }
+        ComputedFields: never
         Insert: {
           completed_at?: string | null
           config?: Json | null
           created_by?: string | null
           deployment_id: string
+          gpu_seconds?: number | null
           id?: string
           model_id?: string | null
           observation_count?: number | null
@@ -386,6 +394,7 @@ export type Database = {
           config?: Json | null
           created_by?: string | null
           deployment_id?: string
+          gpu_seconds?: number | null
           id?: string
           model_id?: string | null
           observation_count?: number | null
@@ -455,21 +464,22 @@ export type Database = {
         Row: {
           created_at: string | null
           id: string
-          job_data: Json
+          job_data: NonNullable<Json>
           status: string
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           id: string
-          job_data: Json
+          job_data: NonNullable<Json>
           status?: string
           updated_at?: string | null
         }
         Update: {
           created_at?: string | null
           id?: string
-          job_data?: Json
+          job_data?: NonNullable<Json>
           status?: string
           updated_at?: string | null
         }
@@ -489,6 +499,7 @@ export type Database = {
           revoked_at: string | null
           scopes: string[]
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by?: string | null
@@ -618,6 +629,7 @@ export type Database = {
           updated_at: string | null
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           api_endpoint?: string | null
           app_version?: string | null
@@ -753,6 +765,7 @@ export type Database = {
           updated_at: string | null
           value: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -797,6 +810,7 @@ export type Database = {
           taxon_id: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           cluster_id: number
           confirmed_at?: string | null
@@ -940,190 +954,30 @@ export type Database = {
           },
         ]
       }
-      conservation_alerts: {
+      cost_months: {
         Row: {
-          acknowledged_at: string | null
-          acknowledged_by: string | null
-          alert_type: string
-          created_at: string | null
-          deployment_id: string | null
-          details: Json | null
-          first_seen: string | null
-          id: string
-          project_id: string
-          severity: string
-          taxon_id: string | null
-          updated_at: string | null
+          amount_nzd: number
+          line: string
+          month: string
+          updated_at: string
+          updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
-          acknowledged_at?: string | null
-          acknowledged_by?: string | null
-          alert_type: string
-          created_at?: string | null
-          deployment_id?: string | null
-          details?: Json | null
-          first_seen?: string | null
-          id?: string
-          project_id: string
-          severity?: string
-          taxon_id?: string | null
-          updated_at?: string | null
+          amount_nzd: number
+          line: string
+          month: string
+          updated_at?: string
+          updated_by?: string | null
         }
         Update: {
-          acknowledged_at?: string | null
-          acknowledged_by?: string | null
-          alert_type?: string
-          created_at?: string | null
-          deployment_id?: string | null
-          details?: Json | null
-          first_seen?: string | null
-          id?: string
-          project_id?: string
-          severity?: string
-          taxon_id?: string | null
-          updated_at?: string | null
+          amount_nzd?: number
+          line?: string
+          month?: string
+          updated_at?: string
+          updated_by?: string | null
         }
-        Relationships: [
-          {
-            foreignKeyName: "conservation_alerts_acknowledged_by_fkey"
-            columns: ["acknowledged_by"]
-            isOneToOne: false
-            referencedRelation: "organisation_members_detailed"
-            referencedColumns: ["user_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_acknowledged_by_fkey"
-            columns: ["acknowledged_by"]
-            isOneToOne: false
-            referencedRelation: "project_members_detailed"
-            referencedColumns: ["user_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_acknowledged_by_fkey"
-            columns: ["acknowledged_by"]
-            isOneToOne: false
-            referencedRelation: "user_access_summary"
-            referencedColumns: ["user_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_acknowledged_by_fkey"
-            columns: ["acknowledged_by"]
-            isOneToOne: false
-            referencedRelation: "user_roles_detailed"
-            referencedColumns: ["user_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_acknowledged_by_fkey"
-            columns: ["acknowledged_by"]
-            isOneToOne: false
-            referencedRelation: "users"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_deployment_id_fkey"
-            columns: ["deployment_id"]
-            isOneToOne: false
-            referencedRelation: "deployment_overview"
-            referencedColumns: ["deployment_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_deployment_id_fkey"
-            columns: ["deployment_id"]
-            isOneToOne: false
-            referencedRelation: "deployments"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_project_id_fkey"
-            columns: ["project_id"]
-            isOneToOne: false
-            referencedRelation: "deployment_overview"
-            referencedColumns: ["project_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_project_id_fkey"
-            columns: ["project_id"]
-            isOneToOne: false
-            referencedRelation: "project_members_detailed"
-            referencedColumns: ["project_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_project_id_fkey"
-            columns: ["project_id"]
-            isOneToOne: false
-            referencedRelation: "project_summary"
-            referencedColumns: ["project_id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_project_id_fkey"
-            columns: ["project_id"]
-            isOneToOne: false
-            referencedRelation: "projects"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_project_id_fkey"
-            columns: ["project_id"]
-            isOneToOne: false
-            referencedRelation: "projects_with_stats"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "conservation_alerts_taxon_id_fkey"
-            columns: ["taxon_id"]
-            isOneToOne: false
-            referencedRelation: "taxa"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      deployment_effort: {
-        Row: {
-          battery_failures: number
-          camera_uptime_hours: number
-          computed_at: string | null
-          deployment_id: string
-          false_trigger_rate: number
-          total_events: number
-          total_media: number
-          trap_nights: number
-        }
-        Insert: {
-          battery_failures?: number
-          camera_uptime_hours?: number
-          computed_at?: string | null
-          deployment_id: string
-          false_trigger_rate?: number
-          total_events?: number
-          total_media?: number
-          trap_nights?: number
-        }
-        Update: {
-          battery_failures?: number
-          camera_uptime_hours?: number
-          computed_at?: string | null
-          deployment_id?: string
-          false_trigger_rate?: number
-          total_events?: number
-          total_media?: number
-          trap_nights?: number
-        }
-        Relationships: [
-          {
-            foreignKeyName: "deployment_effort_deployment_id_fkey"
-            columns: ["deployment_id"]
-            isOneToOne: true
-            referencedRelation: "deployment_overview"
-            referencedColumns: ["deployment_id"]
-          },
-          {
-            foreignKeyName: "deployment_effort_deployment_id_fkey"
-            columns: ["deployment_id"]
-            isOneToOne: true
-            referencedRelation: "deployments"
-            referencedColumns: ["id"]
-          },
-        ]
+        Relationships: []
       }
       deployment_moves: {
         Row: {
@@ -1134,6 +988,7 @@ export type Database = {
           moved_by: string | null
           to_project_id: string
         }
+        ComputedFields: never
         Insert: {
           deployment_id: string
           from_project_id: string
@@ -1248,6 +1103,7 @@ export type Database = {
           updated_at: string | null
           value: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -1302,6 +1158,8 @@ export type Database = {
           id: string
           latitude: number | null
           location: unknown
+          location_changed_at: string | null
+          location_changed_by: string | null
           location_data: Json | null
           location_description: string | null
           location_name: string
@@ -1322,6 +1180,7 @@ export type Database = {
           timezone: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           accuracy?: number | null
           activity_detection_sensitivity_id?: number | null
@@ -1353,6 +1212,8 @@ export type Database = {
           id?: string
           latitude?: number | null
           location?: unknown
+          location_changed_at?: string | null
+          location_changed_by?: string | null
           location_data?: Json | null
           location_description?: string | null
           location_name: string
@@ -1404,6 +1265,8 @@ export type Database = {
           id?: string
           latitude?: number | null
           location?: unknown
+          location_changed_at?: string | null
+          location_changed_by?: string | null
           location_data?: Json | null
           location_description?: string | null
           location_name?: string
@@ -1534,6 +1397,7 @@ export type Database = {
           threshold_pct: number
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           backoff_steps_min?: number[]
           clear_window_min?: number
@@ -1620,6 +1484,7 @@ export type Database = {
           name: string
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           bluetooth_id: string
           created_at?: string | null
@@ -1641,66 +1506,6 @@ export type Database = {
           updated_at?: string | null
         }
         Relationships: []
-      }
-      ecological_shift_reports: {
-        Row: {
-          alert_level: string | null
-          changed_clusters: Json | null
-          computed_at: string | null
-          created_at: string | null
-          deployment_id: string
-          divergence: number | null
-          id: string
-          method: string | null
-          period_a_end: string
-          period_a_start: string
-          period_b_end: string
-          period_b_start: string
-        }
-        Insert: {
-          alert_level?: string | null
-          changed_clusters?: Json | null
-          computed_at?: string | null
-          created_at?: string | null
-          deployment_id: string
-          divergence?: number | null
-          id?: string
-          method?: string | null
-          period_a_end: string
-          period_a_start: string
-          period_b_end: string
-          period_b_start: string
-        }
-        Update: {
-          alert_level?: string | null
-          changed_clusters?: Json | null
-          computed_at?: string | null
-          created_at?: string | null
-          deployment_id?: string
-          divergence?: number | null
-          id?: string
-          method?: string | null
-          period_a_end?: string
-          period_a_start?: string
-          period_b_end?: string
-          period_b_start?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "ecological_shift_reports_deployment_id_fkey"
-            columns: ["deployment_id"]
-            isOneToOne: false
-            referencedRelation: "deployment_overview"
-            referencedColumns: ["deployment_id"]
-          },
-          {
-            foreignKeyName: "ecological_shift_reports_deployment_id_fkey"
-            columns: ["deployment_id"]
-            isOneToOne: false
-            referencedRelation: "deployments"
-            referencedColumns: ["id"]
-          },
-        ]
       }
       embedding_runs: {
         Row: {
@@ -1724,6 +1529,7 @@ export type Database = {
           status: string
           vector_space: string
         }
+        ComputedFields: never
         Insert: {
           clustering_method?: string | null
           clustering_params?: Json | null
@@ -1871,6 +1677,7 @@ export type Database = {
           updated_at: string | null
           version: string
         }
+        ComputedFields: never
         Insert: {
           build_date?: string | null
           camera_variant?: string | null
@@ -1916,6 +1723,7 @@ export type Database = {
           media_id: string
           original_filename: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           id?: string
@@ -1969,6 +1777,7 @@ export type Database = {
           updated_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           community_taxon?: string | null
           community_taxon_id?: string | null
@@ -2082,6 +1891,7 @@ export type Database = {
           updated_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           encrypted_token: string
@@ -2153,6 +1963,7 @@ export type Database = {
           reference: string
           score: number
         }
+        ComputedFields: never
         Insert: {
           checked_at?: string | null
           checked_by?: string | null
@@ -2253,6 +2064,7 @@ export type Database = {
           updated_at: string | null
           value: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -2287,6 +2099,7 @@ export type Database = {
           sent_at: string | null
           status: string
         }
+        ComputedFields: never
         Insert: {
           answered_at?: string | null
           deployment_id: string
@@ -2364,6 +2177,7 @@ export type Database = {
           revoked_at: string | null
           token_sha256: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -2430,30 +2244,40 @@ export type Database = {
           deployment_id: string | null
           device_eui: string
           device_id: string | null
+          gateway_count: number | null
           id: string
           processed_at: string | null
-          raw_payload: Json
+          raw_payload: NonNullable<Json>
           received_at: string | null
+          rssi: number | null
+          snr: number | null
           token_organisation_id: string | null
         }
+        ComputedFields: never
         Insert: {
           deployment_id?: string | null
           device_eui: string
           device_id?: string | null
+          gateway_count?: number | null
           id?: string
           processed_at?: string | null
-          raw_payload: Json
+          raw_payload: NonNullable<Json>
           received_at?: string | null
+          rssi?: number | null
+          snr?: number | null
           token_organisation_id?: string | null
         }
         Update: {
           deployment_id?: string | null
           device_eui?: string
           device_id?: string | null
+          gateway_count?: number | null
           id?: string
           processed_at?: string | null
-          raw_payload?: Json
+          raw_payload?: NonNullable<Json>
           received_at?: string | null
+          rssi?: number | null
+          snr?: number | null
           token_organisation_id?: string | null
         }
         Relationships: [
@@ -2500,6 +2324,7 @@ export type Database = {
           last_reset_reason: number | null
           lorawan_message_id: string
           model_output: string | null
+          nn_analyses: number | null
           nn_detections: number | null
           nn_positive_count: number | null
           nn_total_count: number | null
@@ -2511,6 +2336,7 @@ export type Database = {
           self_test_bits: number | null
           temperature_c: number | null
         }
+        ComputedFields: never
         Insert: {
           ai_failures?: number | null
           battery_level?: number | null
@@ -2523,6 +2349,7 @@ export type Database = {
           last_reset_reason?: number | null
           lorawan_message_id: string
           model_output?: string | null
+          nn_analyses?: number | null
           nn_detections?: number | null
           nn_positive_count?: number | null
           nn_total_count?: number | null
@@ -2546,6 +2373,7 @@ export type Database = {
           last_reset_reason?: number | null
           lorawan_message_id?: string
           model_output?: string | null
+          nn_analyses?: number | null
           nn_detections?: number | null
           nn_positive_count?: number | null
           nn_total_count?: number | null
@@ -2601,6 +2429,7 @@ export type Database = {
           updated_at: string | null
           uploaded_by: string | null
         }
+        ComputedFields: never
         Insert: {
           capture_method_id?: number | null
           created_at?: string | null
@@ -2677,6 +2506,7 @@ export type Database = {
           thumbnail_url: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           animal_crop_url?: string | null
           created_at?: string | null
@@ -2715,8 +2545,6 @@ export type Database = {
       }
       media_embeddings: {
         Row: {
-          active_learning_score: number | null
-          al_score_updated_at: string | null
           cluster_confidence: number | null
           cluster_id: number | null
           cluster_purity: string | null
@@ -2731,9 +2559,8 @@ export type Database = {
           umap_y: number | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
-          active_learning_score?: number | null
-          al_score_updated_at?: string | null
           cluster_confidence?: number | null
           cluster_id?: number | null
           cluster_purity?: string | null
@@ -2749,8 +2576,6 @@ export type Database = {
           updated_at?: string | null
         }
         Update: {
-          active_learning_score?: number | null
-          al_score_updated_at?: string | null
           cluster_confidence?: number | null
           cluster_id?: number | null
           cluster_purity?: string | null
@@ -2809,6 +2634,7 @@ export type Database = {
           value: number | null
           value_text: string | null
         }
+        ComputedFields: never
         Insert: {
           computed_at?: string
           deployment_id: string
@@ -2870,6 +2696,7 @@ export type Database = {
           updated_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           channels?: string[]
           created_at?: string | null
@@ -2970,9 +2797,11 @@ export type Database = {
       notifications: {
         Row: {
           body: string | null
+          channels: string[]
           created_at: string | null
           data: Json | null
           deployment_id: string | null
+          emailed_at: string | null
           id: string
           project_id: string | null
           read_at: string | null
@@ -2980,11 +2809,14 @@ export type Database = {
           type: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           body?: string | null
+          channels?: string[]
           created_at?: string | null
           data?: Json | null
           deployment_id?: string | null
+          emailed_at?: string | null
           id?: string
           project_id?: string | null
           read_at?: string | null
@@ -2994,9 +2826,11 @@ export type Database = {
         }
         Update: {
           body?: string | null
+          channels?: string[]
           created_at?: string | null
           data?: Json | null
           deployment_id?: string | null
+          emailed_at?: string | null
           id?: string
           project_id?: string | null
           read_at?: string | null
@@ -3111,6 +2945,7 @@ export type Database = {
           updated_at: string | null
           validated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           confidence?: number | null
           created_at?: string | null
@@ -3292,6 +3127,7 @@ export type Database = {
           updated_at: string | null
           vernacular_name: string | null
         }
+        ComputedFields: never
         Insert: {
           ai_origin?: string | null
           annotator_id?: string | null
@@ -3508,6 +3344,7 @@ export type Database = {
           slug: string
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           created_by?: string | null
@@ -3546,6 +3383,7 @@ export type Database = {
           status: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           expires_at?: string
@@ -3639,11 +3477,13 @@ export type Database = {
           photos_per_trigger: number
           project_image: string | null
           record_gps_in_images: boolean
+          restoration_site: boolean
           sampling_design_id: number | null
           timelapse_interval_seconds: number | null
           updated_at: string | null
           website: string | null
         }
+        ComputedFields: never
         Insert: {
           activity_detection_sensitivity_id?: number | null
           capture_method_id?: number | null
@@ -3672,6 +3512,7 @@ export type Database = {
           photos_per_trigger?: number
           project_image?: string | null
           record_gps_in_images?: boolean
+          restoration_site?: boolean
           sampling_design_id?: number | null
           timelapse_interval_seconds?: number | null
           updated_at?: string | null
@@ -3705,6 +3546,7 @@ export type Database = {
           photos_per_trigger?: number
           project_image?: string | null
           record_gps_in_images?: boolean
+          restoration_site?: boolean
           sampling_design_id?: number | null
           timelapse_interval_seconds?: number | null
           updated_at?: string | null
@@ -3783,6 +3625,37 @@ export type Database = {
           },
         ]
       }
+      protected_areas: {
+        Row: {
+          boundary: unknown
+          designation: string
+          id: number
+          loaded_at: string
+          name: string
+          source: string
+          source_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          boundary: unknown
+          designation: string
+          id?: never
+          loaded_at?: string
+          name: string
+          source: string
+          source_id: string
+        }
+        Update: {
+          boundary?: unknown
+          designation?: string
+          id?: never
+          loaded_at?: string
+          name?: string
+          source?: string
+          source_id?: string
+        }
+        Relationships: []
+      }
       sampling_designs: {
         Row: {
           created_at: string | null
@@ -3794,6 +3667,7 @@ export type Database = {
           updated_at: string | null
           value: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -3824,6 +3698,7 @@ export type Database = {
           srid: number
           srtext: string | null
         }
+        ComputedFields: never
         Insert: {
           auth_name?: string | null
           auth_srid?: number | null
@@ -3850,6 +3725,7 @@ export type Database = {
           taxon_id: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           gap_minutes?: number
@@ -3899,6 +3775,7 @@ export type Database = {
           species: string | null
           status: string
         }
+        ComputedFields: never
         Insert: {
           class?: string | null
           common_name?: string | null
@@ -3950,6 +3827,7 @@ export type Database = {
           updated_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           max_compute_seconds?: number | null
@@ -3984,6 +3862,7 @@ export type Database = {
           updated_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -4027,6 +3906,7 @@ export type Database = {
           surname: string
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           deleted_at?: string | null
@@ -4060,6 +3940,7 @@ export type Database = {
           battery_received_at: string | null
           counts_received_at: string | null
           deployment_id: string | null
+          gateway_count: number | null
           health_reasons: string[] | null
           health_received_at: string | null
           health_state: string | null
@@ -4070,10 +3951,14 @@ export type Database = {
           nn_total_count: number | null
           received_at: string | null
           reset_count: number | null
+          rssi: number | null
           sd_free_pct: number | null
           self_test_bits: number | null
+          signal_received_at: string | null
+          snr: number | null
           temperature_c: number | null
         }
+        ComputedFields: never
         Relationships: [
           {
             foreignKeyName: "lorawan_messages_deployment_id_fkey"
@@ -4125,6 +4010,7 @@ export type Database = {
           status_description: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Relationships: [
           {
             foreignKeyName: "deployments_ble_firmware_id_fkey"
@@ -4152,6 +4038,7 @@ export type Database = {
           srid: number | null
           type: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
       geometry_columns: {
@@ -4164,6 +4051,7 @@ export type Database = {
           srid: number | null
           type: string | null
         }
+        ComputedFields: never
         Insert: {
           coord_dimension?: number | null
           f_geometry_column?: unknown
@@ -4190,6 +4078,7 @@ export type Database = {
           scope_id_text: string | null
           scope_type: string | null
         }
+        ComputedFields: never
         Insert: {
           role?: string | null
           scope_id_text?: never
@@ -4217,6 +4106,7 @@ export type Database = {
           user_id: string | null
           user_name: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
       organisation_summary: {
@@ -4238,6 +4128,7 @@ export type Database = {
           slug: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
       project_members_detailed: {
@@ -4258,6 +4149,7 @@ export type Database = {
           user_id: string | null
           user_name: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
       project_species: {
@@ -4268,6 +4160,7 @@ export type Database = {
           uses: number | null
           vernacular_name: string | null
         }
+        ComputedFields: never
         Relationships: [
           {
             foreignKeyName: "deployments_project_id_fkey"
@@ -4337,6 +4230,7 @@ export type Database = {
           total_members: number | null
           updated_at: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
       projects_with_stats: {
@@ -4372,12 +4266,14 @@ export type Database = {
           photos_per_trigger: number | null
           project_image: string | null
           record_gps_in_images: boolean | null
+          restoration_site: boolean | null
           sampling_design_id: number | null
           sd_card_usage: number | null
           timelapse_interval_seconds: number | null
           updated_at: string | null
           website: string | null
         }
+        ComputedFields: never
         Insert: {
           activity_detection_sensitivity_id?: number | null
           battery_level?: never
@@ -4410,6 +4306,7 @@ export type Database = {
           photos_per_trigger?: number | null
           project_image?: string | null
           record_gps_in_images?: boolean | null
+          restoration_site?: boolean | null
           sampling_design_id?: number | null
           sd_card_usage?: never
           timelapse_interval_seconds?: number | null
@@ -4448,6 +4345,7 @@ export type Database = {
           photos_per_trigger?: number | null
           project_image?: string | null
           record_gps_in_images?: boolean | null
+          restoration_site?: boolean | null
           sampling_design_id?: number | null
           sd_card_usage?: never
           timelapse_interval_seconds?: number | null
@@ -4537,6 +4435,7 @@ export type Database = {
           organisation_name: string | null
           project_name: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
       user_access_summary: {
@@ -4555,6 +4454,7 @@ export type Database = {
           user_id: string | null
           user_name: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
       user_roles_detailed: {
@@ -4575,6 +4475,7 @@ export type Database = {
           user_id: string | null
           user_name: string | null
         }
+        ComputedFields: never
         Relationships: []
       }
     }
@@ -4587,8 +4488,14 @@ export type Database = {
         Args: { col: string; tbl: unknown }
         Returns: unknown
       }
-      _postgis_pgsql_version: { Args: never; Returns: string }
-      _postgis_scripts_pgsql_version: { Args: never; Returns: string }
+      _postgis_pgsql_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      _postgis_scripts_pgsql_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       _postgis_selectivity: {
         Args: { att_name: string; geom: unknown; mode?: string; tbl: unknown }
         Returns: number
@@ -4715,8 +4622,22 @@ export type Database = {
             }
             Returns: string
           }
+      admin_project_usage: {
+        Args: { p_month: string }
+        Returns: {
+          bytes_held: number
+          gpu_seconds: number
+          organisation_id: string
+          organisation_name: string
+          photos_uploaded: number
+          project_id: string
+          project_name: string
+          user_id: string
+          user_name: string
+        }[]
+      }
       admin_user_usage: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           compute_runs: number
           compute_seconds: number
@@ -4733,10 +4654,13 @@ export type Database = {
           user_id: string
         }[]
       }
-      caller_is_demo: { Args: never; Returns: boolean }
-      camera_alert_recipients: {
+      caller_is_demo: { Args: Record<PropertyKey, never>; Returns: boolean }
+      camera_alert_deliveries: {
         Args: { p_event_type: string; p_project_id: string }
-        Returns: string[]
+        Returns: {
+          channels: string[]
+          user_id: string
+        }[]
       }
       camera_health_reason_text: { Args: { p_code: string }; Returns: string }
       camera_health_state: {
@@ -4757,7 +4681,7 @@ export type Database = {
         Args: { p_project_id: string; p_setup_by: string }
         Returns: boolean
       }
-      can_read_device: { Args: never; Returns: boolean }
+      can_read_device: { Args: Record<PropertyKey, never>; Returns: boolean }
       can_read_project: {
         Args: {
           p_created_by: string
@@ -4787,7 +4711,10 @@ export type Database = {
           scientific_name: string
         }[]
       }
-      disablelongtransactions: { Args: never; Returns: string }
+      disablelongtransactions: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       dropgeometrycolumn:
         | {
             Args: {
@@ -4818,20 +4745,35 @@ export type Database = {
           }
         | { Args: { schema_name: string; table_name: string }; Returns: string }
         | { Args: { table_name: string }; Returns: string }
-      enablelongtransactions: { Args: never; Returns: string }
-      ensure_cloud_models: { Args: never; Returns: number }
+      enablelongtransactions: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      ensure_cloud_models: { Args: Record<PropertyKey, never>; Returns: number }
       equals: { Args: { geom1: unknown; geom2: unknown }; Returns: boolean }
       expire_lorawan_downlinks: {
         Args: { p_device_id?: string }
         Returns: number
       }
-      expire_old_invitations: { Args: never; Returns: number }
+      expire_old_invitations: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
+      fill_device_eui: {
+        Args: { p_device_eui: string; p_device_id: string }
+        Returns: boolean
+      }
       finish_lorawan_downlink: {
         Args: { p_error?: string; p_id: string }
         Returns: string
       }
       gbf_report_counts: {
-        Args: { p_from: string; p_project_ids: string[]; p_to: string }
+        Args: {
+          p_area?: string
+          p_from: string
+          p_project_ids: string[]
+          p_to: string
+        }
         Returns: Json
       }
       geometry: { Args: { "": string }; Returns: unknown }
@@ -4932,9 +4874,9 @@ export type Database = {
         Returns: boolean
       }
       geomfromewkt: { Args: { "": string }; Returns: unknown }
-      get_current_user_id: { Args: never; Returns: string }
+      get_current_user_id: { Args: Record<PropertyKey, never>; Returns: string }
       get_my_pending_invitations: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           created_at: string
           expires_at: string
@@ -5033,7 +4975,7 @@ export type Database = {
         Args: { organisation_id?: string; user_id?: string }
         Returns: string
       }
-      gettransactionid: { Args: never; Returns: unknown }
+      gettransactionid: { Args: Record<PropertyKey, never>; Returns: unknown }
       grid_facets: {
         Args: { p_deployment_ids: string[] }
         Returns: {
@@ -5075,11 +5017,31 @@ export type Database = {
         }[]
       }
       label_map_problems: { Args: { p_label_map: Json }; Returns: string[] }
+      link_lorawan_messages: {
+        Args: { p_deployment_id: string }
+        Returns: number
+      }
       local_hour_of: { Args: { p_ts: string; p_tz: string }; Returns: number }
-      longtransactionsenabled: { Args: never; Returns: boolean }
+      longtransactionsenabled: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
       lorawan_downlink_key_name: {
         Args: { p_application_id: string; p_cluster_address: string }
         Returns: string
+      }
+      lorawan_nn_rises: {
+        Args: {
+          p_deployment_id: string
+          p_positive_count: number
+          p_received_at: string
+          p_total_count: number
+        }
+        Returns: Record<string, unknown>
+      }
+      lorawan_rx_signal: {
+        Args: { p_raw_payload: Json }
+        Returns: Record<string, unknown>
       }
       lorawan_ttn_id_valid: { Args: { p_id: string }; Returns: boolean }
       match_media_embeddings: {
@@ -5102,7 +5064,7 @@ export type Database = {
         Returns: Json
       }
       my_upload_usage: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           compute_seconds: number
           max_compute_seconds: number
@@ -5114,7 +5076,10 @@ export type Database = {
         }[]
       }
       next_version_number: { Args: { p_family_id: string }; Returns: number }
-      notify_silent_cameras: { Args: never; Returns: number }
+      notify_silent_cameras: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       populate_geometry_columns:
         | { Args: { tbl_oid: unknown; use_typmod?: boolean }; Returns: number }
         | { Args: { use_typmod?: boolean }; Returns: string }
@@ -5130,21 +5095,60 @@ export type Database = {
         Args: { geomcolumn: string; geomschema: string; geomtable: string }
         Returns: string
       }
-      postgis_extensions_upgrade: { Args: never; Returns: string }
-      postgis_full_version: { Args: never; Returns: string }
-      postgis_geos_version: { Args: never; Returns: string }
-      postgis_lib_build_date: { Args: never; Returns: string }
-      postgis_lib_revision: { Args: never; Returns: string }
-      postgis_lib_version: { Args: never; Returns: string }
-      postgis_libjson_version: { Args: never; Returns: string }
-      postgis_liblwgeom_version: { Args: never; Returns: string }
-      postgis_libprotobuf_version: { Args: never; Returns: string }
-      postgis_libxml_version: { Args: never; Returns: string }
-      postgis_proj_version: { Args: never; Returns: string }
-      postgis_scripts_build_date: { Args: never; Returns: string }
-      postgis_scripts_installed: { Args: never; Returns: string }
-      postgis_scripts_released: { Args: never; Returns: string }
-      postgis_svn_version: { Args: never; Returns: string }
+      postgis_extensions_upgrade: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_full_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_geos_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_lib_build_date: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_lib_revision: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_lib_version: { Args: Record<PropertyKey, never>; Returns: string }
+      postgis_libjson_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_liblwgeom_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_libprotobuf_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_libxml_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_proj_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_scripts_build_date: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_scripts_installed: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_scripts_released: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      postgis_svn_version: { Args: Record<PropertyKey, never>; Returns: string }
       postgis_type_name: {
         Args: {
           coord_dimension: number
@@ -5153,11 +5157,45 @@ export type Database = {
         }
         Returns: string
       }
-      postgis_version: { Args: never; Returns: string }
-      postgis_wagyu_version: { Args: never; Returns: string }
+      postgis_version: { Args: Record<PropertyKey, never>; Returns: string }
+      postgis_wagyu_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      project_usage: {
+        Args: { p_month: string; p_project_id: string }
+        Returns: {
+          bytes_held: number
+          gpu_seconds: number
+          organisation_id: string
+          organisation_name: string
+          photos_uploaded: number
+          project_id: string
+          project_name: string
+          user_id: string
+          user_name: string
+        }[]
+      }
+      project_usage_rows: {
+        Args: { p_month: string; p_project_id: string }
+        Returns: {
+          bytes_held: number
+          gpu_seconds: number
+          organisation_id: string
+          organisation_name: string
+          photos_uploaded: number
+          project_id: string
+          project_name: string
+          user_id: string
+          user_name: string
+        }[]
+      }
       pull_changes: { Args: { last_pulled_at: number }; Returns: Json }
       push_changes: { Args: { changes: Json }; Returns: Json }
-      readable_deployment_ids: { Args: never; Returns: string[] }
+      readable_deployment_ids: {
+        Args: Record<PropertyKey, never>
+        Returns: string[]
+      }
       remove_lorawan_downlink_key: {
         Args: { p_application_id: string; p_cluster_address: string }
         Returns: boolean
@@ -5197,6 +5235,20 @@ export type Database = {
       send_project_invitation: {
         Args: { p_invitee_email: string; p_project_id: string; p_role?: string }
         Returns: string
+      }
+      set_deployment_location: {
+        Args: {
+          p_accuracy: number
+          p_altitude: number
+          p_changed_at?: string
+          p_deployment_id: string
+          p_latitude: number
+          p_location_description: string
+          p_location_name: string
+          p_longitude: number
+          p_timezone: string
+        }
+        Returns: Json
       }
       soft_delete_deployment: {
         Args: { p_deleted_at?: string; p_id: string }

@@ -50,14 +50,14 @@ describe("RemoveMemberDialog", () => {
 	let alert: jest.SpyInstance
 	const onSuccess = jest.fn()
 
-	const removeTama = () => {
-		render(
+	const removeTama = async () => {
+		await render(
 			<RemoveMemberDialog
 				projectId="project-1" visible member={tama} members={[admin, tama]} user={me}
 				onDismiss={jest.fn()} onSuccess={onSuccess}
 			/>,
 		)
-		fireEvent.press(screen.getByText("Remove"))
+		await fireEvent.press(screen.getByText("Remove"))
 	}
 
 	beforeEach(() => {
@@ -68,7 +68,7 @@ describe("RemoveMemberDialog", () => {
 	it("reports a removal the server made and refreshes the list", async () => {
 		;(removeProjectMember as jest.Mock).mockResolvedValue({ success: true, user_id: tama.id, project_id: "project-1" })
 
-		removeTama()
+		await removeTama()
 
 		await waitFor(() => expect(onSuccess).toHaveBeenCalled())
 		expect(removeProjectMember).toHaveBeenCalledWith({ project_id: "project-1", user_id: tama.id, removed_by: me.id })
@@ -80,7 +80,7 @@ describe("RemoveMemberDialog", () => {
 			refusal("not_allowed", "Only project admins can change members. Nothing was changed."),
 		)
 
-		removeTama()
+		await removeTama()
 
 		await waitFor(() => expect(alert).toHaveBeenCalled())
 		expect(alert).toHaveBeenCalledWith("Member not removed", "Only project admins can change members. Nothing was changed.")
@@ -92,7 +92,7 @@ describe("RemoveMemberDialog", () => {
 			refusal("offline", "Removing a member needs a connection. Try again when you are online."),
 		)
 
-		removeTama()
+		await removeTama()
 
 		await waitFor(() => expect(alert).toHaveBeenCalled())
 		expect(alert).toHaveBeenCalledWith("No connection", expect.stringContaining("needs a connection"))
@@ -104,14 +104,14 @@ describe("ChangeRoleDialog", () => {
 	let alert: jest.SpyInstance
 	const onSuccess = jest.fn()
 
-	const promoteTama = () => {
-		render(
+	const promoteTama = async () => {
+		await render(
 			<ChangeRoleDialog
 				projectId="project-1" visible member={tama} user={me}
 				onDismiss={jest.fn()} onSuccess={onSuccess}
 			/>,
 		)
-		fireEvent.press(screen.getByText("Change Role"))
+		await fireEvent.press(screen.getByText("Change Role"))
 	}
 
 	beforeEach(() => {
@@ -122,7 +122,7 @@ describe("ChangeRoleDialog", () => {
 	it("asks the server to make a member an admin", async () => {
 		;(updateProjectMemberRole as jest.Mock).mockResolvedValue({ success: true, user_id: tama.id, project_id: "project-1" })
 
-		promoteTama()
+		await promoteTama()
 
 		await waitFor(() => expect(onSuccess).toHaveBeenCalled())
 		expect(updateProjectMemberRole).toHaveBeenCalledWith({
@@ -135,7 +135,7 @@ describe("ChangeRoleDialog", () => {
 			refusal("last_admin", "A project needs at least one admin. Make someone else an admin first."),
 		)
 
-		promoteTama()
+		await promoteTama()
 
 		await waitFor(() => expect(alert).toHaveBeenCalled())
 		expect(alert).toHaveBeenCalledWith("Role not changed", expect.stringContaining("at least one admin"))
@@ -147,7 +147,7 @@ describe("ChangeRoleDialog", () => {
 			refusal("offline", "Changing a role needs a connection. Try again when you are online."),
 		)
 
-		promoteTama()
+		await promoteTama()
 
 		await waitFor(() => expect(alert).toHaveBeenCalled())
 		expect(alert).toHaveBeenCalledWith("No connection", expect.stringContaining("needs a connection"))

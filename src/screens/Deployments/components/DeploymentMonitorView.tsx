@@ -1,5 +1,5 @@
-import React, { useState, useCallback } from 'react'
-import { View, Text, StyleSheet, TouchableOpacity, KeyboardAvoidingView, Platform, TextInput, Alert } from 'react-native'
+import React, { useState, useCallback, useRef } from 'react'
+import { View, Text, StyleSheet, TouchableOpacity, KeyboardAvoidingView, Platform, TextInput, Alert, Keyboard, TouchableWithoutFeedback } from 'react-native'
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useExtendedTheme } from '../../../theme'
@@ -20,6 +20,8 @@ interface Props {
   isStoppingMonitoring?: boolean
   /** Why this account may not end the deployment (#450): Stop says so instead of asking for notes */
   stopBlockedReason?: string | null
+  /** What the connection did besides reading, such as setting the camera's GPS, for the activity log (#601) */
+  connectNotes?: string[]
 }
 
 const formatTime = (ms: number) => {
@@ -43,15 +45,26 @@ export const DeploymentMonitorView: React.FC<Props> = ({
   onStopMonitoring,
   isStoppingMonitoring,
   stopBlockedReason,
+  connectNotes,
 }) => {
   const { colors } = useExtendedTheme()
   const { bottom } = useSafeAreaInsets()
   // No image-count polls while the deployment is ending: they share the queue
   // with the end sequence, and one held its `dis` up by 16 s (#293).
-  const { stats, activityLog } = useDeploymentMonitor(device, deploymentStartTime, { pausePolling: isStoppingMonitoring })
+  const { stats, activityLog } = useDeploymentMonitor(device, deploymentStartTime, { pausePolling: isStoppingMonitoring, connectNotes })
 
   const [isEnteringNotes, setIsEnteringNotes] = useState(false)
   const [endNotes, setEndNotes] = useState('')
+
+  // The notes page's top in the window, taken from the notes area at its top: the
+  // header, and the offline banner when it shows. KeyboardAvoidingView measures
+  // itself against its parent, so without this offset it pads too little and the
+  // keyboard covers Confirm Stop on iOS (#610).
+  const notesAreaRef = useRef<View>(null)
+  const [notesPageTop, setNotesPageTop] = useState(0)
+  const measureNotesPageTop = useCallback(() => {
+    notesAreaRef.current?.measureInWindow((_x, y) => setNotesPageTop(y))
+  }, [])
 
   const showMotion = captureMethodId === 1 || captureMethodId === 3
   const showTimelapse = captureMethodId === 2 || captureMethodId === 3
@@ -80,20 +93,24 @@ export const DeploymentMonitorView: React.FC<Props> = ({
       <KeyboardAvoidingView 
         style={[styles.container, { backgroundColor: colors.background }]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={notesPageTop}
       >
-        <View style={styles.notesScrollContainer}>
-          {/* Just the box: its title on the border, the examples in its help (26 October 2026) */}
-          <FieldBox title="Notes" onHelp={() => Alert.alert('Notes', END_NOTES_HELP)} style={styles.notesBox}>
-            <TextInput
-              multiline
-              textAlignVertical="top"
-              value={endNotes}
-              onChangeText={setEndNotes}
-              accessibilityLabel="Notes"
-              style={[styles.notesPageInput, { color: colors.onSurface, borderColor: colors.outline }]}
-            />
-          </FieldBox>
-        </View>
+        {/* Return adds a new line, so a tap outside the box closes the keyboard (#610) */}
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+          <View ref={notesAreaRef} onLayout={measureNotesPageTop} style={styles.notesScrollContainer} testID="end-notes-area">
+            {/* Just the box: its title on the border, the examples in its help (26 October 2026) */}
+            <FieldBox title="Notes" onHelp={() => Alert.alert('Notes', END_NOTES_HELP)} style={styles.notesBox}>
+              <TextInput
+                multiline
+                textAlignVertical="top"
+                value={endNotes}
+                onChangeText={setEndNotes}
+                accessibilityLabel="Notes"
+                style={[styles.notesPageInput, { color: colors.onSurface, borderColor: colors.outline }]}
+              />
+            </FieldBox>
+          </View>
+        </TouchableWithoutFeedback>
         <View style={[styles.notesPageFooter, { paddingBottom: bottom + 16, borderTopColor: colors.surfaceVariant }]}>
           <TouchableOpacity
             style={[styles.notesCancelBtn, { borderColor: colors.outline }]}

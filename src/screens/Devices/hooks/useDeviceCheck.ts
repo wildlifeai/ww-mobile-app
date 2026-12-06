@@ -2,9 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
 import { createBleSession } from '../../../ble/session/createBleSession'
+import { commandRegistry } from '../../../ble/protocol/commandRegistry'
+import { useBleActions } from '../../../providers/BleEngineProvider'
+import { useBleSession } from '../../../hooks/useBleSession'
 import { useCameraSwitch } from '../../../hooks/useCameraSwitch'
+import { useSelfTestAck } from '../../../hooks/useSelfTestAck'
 import {
-    CHECK_STEPS, CheckPhoto, CheckStepId, CheckStepState, overallVerdict, runDeviceCheck,
+    CHECK_STEPS, CheckPhoto, CheckStepId, CheckStepState, DeviceCheckReport, overallVerdict, runDeviceCheck,
 } from '../../../ble/workflows/deviceCheck'
 import { LensVerdict } from '../../../utils/deviceCheck/lensSweep'
 import { CheckReference, loadReference, saveReference } from '../../../utils/deviceCheck/reference'
@@ -28,10 +32,17 @@ const pendingSteps = (): Steps =>
 /**
  * Screen state for the Device Check. The check itself is `runDeviceCheck`;
  * this hook gives it a session, the camera switch, and a way to ask the
- * operator, and keeps what it reports for the screen.
+ * operator, keeps what it reports for the screen, and acknowledges self-test
+ * bit 12 in the background once the results have shown it (#589).
  *
  * Leaving the screen stops the check at its next step and answers any open
  * question with No. The check still puts the device back on its way out.
+ *
+ * When the check stopped on "AI processor not responding", `restartCamera`
+ * does what the step's advice says (#654): the BLE processor's `reset`, then
+ * the disconnect it waits for. The camera advertises again only after its
+ * middle button; `connect` then calls the same `connectDevice` as the
+ * Engineer Console's Connect, which writes nothing to the camera.
  */
 export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefined }) => {
     const [steps, setSteps] = useState<Steps>(pendingSteps)
@@ -44,6 +55,10 @@ export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefi
     const [lens, setLens] = useState<{ verdict: LensVerdict; movesFreely: boolean } | null>(null)
     const [reference, setReference] = useState<CheckReference | null>(null)
     const [cameraStage, setCameraStage] = useState('')
+    const [report, setReport] = useState<DeviceCheckReport | null>(null)
+    // Restart camera (#654): offered until it has been sent, once per run
+    const [restart, setRestart] = useState<'idle' | 'sending' | 'sent'>('idle')
+    const [connecting, setConnecting] = useState(false)
 
     const mountedRef = useRef(true)
     const cancelledRef = useRef(false)
@@ -84,10 +99,12 @@ export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefi
         setPhotos({})
         setLens(null)
         setNotice(null)
+        setReport(null)
+        setRestart('idle')
         setFinished(false)
         setRunning(true)
         try {
-            await runDeviceCheck({
+            const result = await runDeviceCheck({
                 session: createBleSession(device),
                 deviceId: device.id,
                 referencePeak: reference?.lensPeak ?? null,
@@ -120,6 +137,7 @@ export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefi
                 onLens: ifMounted((verdict: LensVerdict, movesFreely: boolean) => setLens({ verdict, movesFreely })),
                 cancelled: () => cancelledRef.current,
             })
+            if (mountedRef.current) setReport(result)
         } catch (e) {
             logError('[DeviceCheck] the check stopped:', e)
         } finally {
@@ -133,6 +151,46 @@ export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefi
             }
         }
     }, [device, running, reference])
+
+    // The results are on screen once the check is over: a bit 12 in the first
+    // step's self-test is acknowledged then, in the background, so the camera
+    // stops reporting it. The step and the verdict stay as shown (#589).
+    const ackSession = useBleSession(device)
+    useSelfTestAck({
+        session: ackSession,
+        bits: finished ? report?.selfTestBits ?? null : null,
+        bleVersion: report?.bleVersion,
+    })
+
+    // Restart camera (#654). The provider's BLE actions: the same
+    // `connectDevice` and `disconnectDevice` as the console's Connect and back
+    // arrow, without a second copy of useBle and its start-up effects.
+    const { connectDevice, disconnectDevice } = useBleActions()
+
+    const restartCamera = useCallback(async () => {
+        if (!device?.connected || restart !== 'idle') return
+        setRestart('sending')
+        // The BLE processor answers `reset` itself, hung AI processor or not,
+        // and resets once the link is gone: that cold-boots the AI processor.
+        // A lost answer still disconnects; the step's advice says to power
+        // cycle if the next run stops the same way.
+        await createBleSession(device).execute(() => commandRegistry.reset())
+            .catch((e) => logWarn('[DeviceCheck] reset was not answered:', e))
+        await disconnectDevice(device)
+        if (mountedRef.current) setRestart('sent')
+    }, [device, restart, disconnectDevice])
+
+    const connect = useCallback(async () => {
+        if (!device || device.connected || connecting) return
+        setConnecting(true)
+        try {
+            await connectDevice(device)
+        } catch (e) {
+            logWarn('[DeviceCheck] connect failed:', e)
+        } finally {
+            if (mountedRef.current) setConnecting(false)
+        }
+    }, [device, connecting, connectDevice])
 
     const answer = useCallback((yes: boolean) => answerRef.current?.(yes), [])
 
@@ -173,5 +231,11 @@ export const useDeviceCheck = ({ device }: { device: ExtendedPeripheral | undefi
         cameraStage,
         start,
         stop,
+        /** The check stopped on "AI processor not responding" and no restart has been sent since */
+        offerRestart: finished && !!report?.aiNotAnswering && restart !== 'sent',
+        restartCamera,
+        restarting: restart === 'sending',
+        connect,
+        connecting,
     }
 }

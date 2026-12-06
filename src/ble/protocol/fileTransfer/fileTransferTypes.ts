@@ -62,6 +62,14 @@ export const ERROR_MESSAGES: Record<number, string> = {
   [FileTxErrorCode.MALFORMED_FRAME]:  'Device received a malformed frame. Please report this issue.',
 }
 
+/**
+ * What `ftx err 6` says when the camera has not reported a missing card (#602).
+ * An AI processor that has begun to sleep unmounts the card and refuses the
+ * file with the same code as a missing card (Seeed #305), and that is the
+ * usual cause, so the card text above is kept for a self-test that says so.
+ */
+export const FILE_OPEN_REFUSED_ASLEEP_MESSAGE = 'The camera went to sleep before it could take the file. Try again.'
+
 export function getErrorMessage(code: number): string {
   return ERROR_MESSAGES[code] ?? `SD card error (code ${code}). Check the SD card and try again.`
 }
@@ -106,6 +114,12 @@ export class FileTransferError extends Error {
     public readonly reason: FileTransferFailureReason,
     message: string,
     public readonly errorCode?: number,
+    /**
+     * An `ftx err 6` from a camera whose last final self-test reported no SD
+     * card (bit 11). Worded as the card, and never started again after a
+     * Sleep: a missing card refuses every time (`isSleepRefusal`, #602).
+     */
+    public readonly noSdCard: boolean = false,
   ) {
     super(message)
     this.name = 'FileTransferError'

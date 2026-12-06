@@ -1,4 +1,4 @@
-
+import { FileTransferError, FileTxErrorCode } from './fileTransfer/fileTransferTypes';
 
 export interface CommandContext<T = any> {
   id: string;
@@ -63,6 +63,23 @@ export interface CommandDefinitionOptions {
    failureRegex?: RegExp;
    /** The error message for a line `failureRegex` matched; `<name> failed: <line>` by default */
    failureMessage?: (line: string) => string;
+   /**
+    * The error for a line `failureRegex` matched, given its message, when a
+    * caller acts on which failure it was: `aifirmware` marks its refusals for
+    * `aiFirmwareRefusal`, so no caller reads the error's text.
+    */
+   failureError?: (line: string, message: string) => Error;
+   /**
+    * A failure line of this command's own, besides SLEEP_REFUSAL, that asks for
+    * the command again after the AI processor's next Sleep (`isSleepRefusal`).
+    * `failureRegex` must match it too.
+    */
+   sleepRefusalRegex?: RegExp;
+   /**
+    * A command for which `Busy` is a reply of its own, not BUSY_LINE: only
+    * `ping`, whose `Busy` means the LoRaWAN radio is already in use.
+    */
+   busyIsReply?: boolean;
    responseMode?: 'single_line' | 'multi_line' | 'fire_and_forget' | 'stream';
    idempotent?: boolean;
    safeDuringStreaming?: boolean;
@@ -80,22 +97,226 @@ export interface CommandDefinitionOptions {
 export const CAPTURE_FAILED_LINE = /^Capture failed after \d+ of \d+ images/i;
 
 /**
- * The replies of `AI capture` and `AI light` that ask for the command again
- * after the processor's next Sleep:
- * - `Error: no captures until after the first sleep.`, between a cold boot and
- *   the first sleep. A cold boot follows power-on, RESET, `AI reset`,
- *   `AI switchslot`, a firmware update, and the AI processor resetting itself
- *   after a fault (#476).
+ * The replies that ask for the command again after the AI processor's next
+ * Sleep:
+ * - `Error: no captures until after the first sleep.`, to `AI capture` and
+ *   `AI light` between a cold boot and the first sleep. A cold boot follows
+ *   power-on, RESET, `AI reset`, `AI switchslot`, a firmware update, and the
+ *   AI processor resetting itself after a fault (#476).
  * - `Error: going to sleep, try again.`, while the processor is already on
- *   its way to sleep (Seeed #296; #535). Since Seeed #207 `setop`, `setdid`,
- *   `setgps` and `md` give it too, and their `^Error:` patterns catch it.
- * runCommandPipeline waits for that Sleep and sends the command once more, so
- * no screen has to.
+ *   its way to sleep: `capture` and `light` (Seeed #296; #535), and since
+ *   Seeed #207 `setop`, `setdid`, `setgps` and `md`, whose `^Error:` patterns
+ *   catch it.
+ * Any command whose `failureRegex` matches one of these ends on it as a sleep
+ * refusal (`isSleepRefusal`), and runCommandPipeline sends it again after the
+ * next Sleep, up to SLEEP_REFUSAL_MAX_RESENDS times (deviceSleep.ts), so no
+ * screen has to.
  */
-export const SLEEP_REFUSAL = /^Error: (?:no captures until after the first sleep|going to sleep, try again)/i;
+const SLEEP_REFUSAL = /^Error: (?:no captures until after the first sleep|going to sleep, try again)/i;
 
-/** Either of the two, for the commands that capture. */
-const CAPTURE_REFUSED = new RegExp(`${CAPTURE_FAILED_LINE.source}|${SLEEP_REFUSAL.source}`, 'i');
+/**
+ * TEMPORARY WORKAROUND until the AI firmware is fixed (Seeed issue 321;
+ * bench, WILD-DKOB, 6 December 2026): an `AI capture` that reaches the AI
+ * processor while it is taking its own photos, the burst of a motion or
+ * timelapse wake, is answered `About to capture ...` and then dropped. The
+ * image task cannot start a capture in `NN Processing` or `Wait For Timer`,
+ * and its only word is this unprompted line, 30 to 380 ms later
+ * (flagUnexpectedEvent in the Seeed repo's image_task.c), seen 6 times in 6.
+ * Only a command from the CLI starts a capture while the processor is awake,
+ * and the app sends one command at a time, so the line means the capture the
+ * app is waiting for was dropped. `capture` and `captureBurst` end on it as a
+ * sleep refusal, so runCommandPipeline sends them again after the burst's
+ * Sleep (`isSleepRefusal`), and no screen waits out its timeout. Remove this,
+ * and CAPTURE_DROPPED_MSG, once the Seeed issue 321 fix is in production.
+ */
+export const CAPTURE_DROPPED_LINE = /^IMAGE task unhandled event 'Image Event Start Capture'/i;
+
+/** A capture dropped during the camera's own bursts every time, three resends included, or with no Sleep to send it again after. */
+export const CAPTURE_DROPPED_MSG = 'The camera was busy taking its own photos and did not take this one. Try again.';
+
+/** Every line that ends a capture without its photos: CAPTURE_FAILED_LINE, SLEEP_REFUSAL, CAPTURE_DROPPED_LINE. */
+const CAPTURE_REFUSED = new RegExp(`${CAPTURE_FAILED_LINE.source}|${SLEEP_REFUSAL.source}|${CAPTURE_DROPPED_LINE.source}`, 'i');
+
+/** The camera's own words for a failed capture, or CAPTURE_DROPPED_MSG for a dropped one. */
+const captureFailureMessage = (line: string): string =>
+  CAPTURE_DROPPED_LINE.test(line) ? CAPTURE_DROPPED_MSG : line.trim();
+
+/**
+ * `AI firmware <file> 0xCRC`'s refusal when it cannot read the file for its
+ * CRC check, `Error: cannot read '<path>' for CRC check (<n>)`, from
+ * prvFirmwareCommand in the Seeed repo's CLI-FATFS-commands.c. It comes before
+ * flash is touched, so nothing was written. Its usual cause is the card
+ * unmounted for the sleep, so it is a sleep refusal for `aifirmware` (Charles
+ * Palmer's update advice, Seeed `dev` 9a217a24). A file that is not on the
+ * card gets the same line, after every Sleep.
+ */
+const FIRMWARE_CRC_READ_REFUSAL = /^Error: cannot read '[^']*' for CRC check/i;
+
+/** The mark a command's error carries when it ended on a sleep refusal. */
+interface SleepRefusalMark {
+  sleepRefusal?: true;
+}
+
+/**
+ * Whether `error` refused a request only because the AI processor was on its
+ * way to sleep, or had not slept since a cold boot, so the same request works
+ * once the processor has said Sleep. The processor does not queue a refused
+ * request, and the message after its Sleep wakes it and is handled normally
+ * (Charles Palmer's update advice, Seeed `dev` 9a217a24). Three kinds:
+ * - a command that ended on SLEEP_REFUSAL, or on its own `sleepRefusalRegex`
+ *   (`aifirmware`'s FIRMWARE_CRC_READ_REFUSAL; `capture`'s and
+ *   `captureBurst`'s CAPTURE_DROPPED_LINE, a capture dropped during the
+ *   camera's own burst, which works once that burst has ended in Sleep);
+ * - a FILE_START refused with `ftx err 6` (FILE_OPEN_FAIL): the card is
+ *   unmounted for the sleep. Since Seeed PR #312 it comes at once, before that
+ *   about 4 s after the FILE_START (Seeed #305). A missing card gives the same
+ *   code, so an `ftx err 6` from a camera whose last final self-test reported
+ *   no card (`noSdCard`, set by the file transfer) is not one (#602).
+ * runCommandPipeline and runFileTransferPipeline send the request again after
+ * each Sleep (`sleepRefusalResends`, deviceSleep.ts).
+ */
+export function isSleepRefusal(error: unknown): boolean {
+  if (error instanceof FileTransferError) {
+    return error.reason === 'DEVICE_ERROR' && error.errorCode === FileTxErrorCode.FILE_OPEN_FAIL && !error.noSdCard;
+  }
+  return error instanceof Error && (error as Error & SleepRefusalMark).sleepRefusal === true;
+}
+
+/** The error a command ends with on `line`, its failure line, marked when it is a sleep refusal. */
+function commandFailure(name: string, line: string, options?: CommandDefinitionOptions): Error {
+  const message = options?.failureMessage?.(line) ?? `${name} failed: ${line}`;
+  const error: Error & SleepRefusalMark = options?.failureError?.(line, message) ?? new Error(message);
+  if (SLEEP_REFUSAL.test(line) || options?.sleepRefusalRegex?.test(line)) error.sleepRefusal = true;
+  return error;
+}
+
+/**
+ * What `AI firmware <file> 0xCRC` answered, from prvFirmwareCommand in the
+ * Seeed repo's CLI-FATFS-commands.c. It checks the file's CRC before it
+ * touches flash, so only `installed` changed anything:
+ * - `installed`: `Firmware CRC 0xNNNN matched. Firmware update OK. Executes at
+ *   next reset.` (or `Firmware update OK` without a CRC). The image is in the
+ *   inactive slot and runs from the next boot of any kind. `aifirmware`
+ *   resolves with it.
+ * - `crc_mismatch`: `Error: CRC mismatch - file 0x..., expected 0x.... Flash
+ *   NOT modified.` The card holds an old or partial file of that name.
+ * - `cannot_read`: `Error: cannot read '<path>' for CRC check (<n>)`, still
+ *   after the SLEEP_REFUSAL_MAX_RESENDS resends that follow each Sleep: the
+ *   file is not on the card, or the card keeps being unmounted. Nothing was
+ *   written.
+ * - `failed`: `Firmware update FAILED (error n). Existing firmware unchanged.`,
+ *   `code` being n (FIRMWARE_ERROR_CODES), null when the line has none.
+ * `aifirmware` ends on the last three, and `aiFirmwareRefusal` reads which.
+ */
+export type AiFirmwareReply =
+  | { kind: 'installed' }
+  | { kind: 'crc_mismatch' }
+  | { kind: 'cannot_read' }
+  | { kind: 'failed'; code: number | null };
+
+/** The replies `aifirmware` ends on instead of resolving. */
+export type AiFirmwareRefusal = Exclude<AiFirmwareReply, { kind: 'installed' }>;
+
+/** `AI firmware`'s CRC check: the file on the card does not have the CRC it was sent with. */
+const FIRMWARE_CRC_MISMATCH = /^Error: CRC mismatch .*Flash NOT modified/i;
+
+/** The mark the error of an `aifirmware` refusal carries. */
+interface FirmwareRefusalMark {
+  aiFirmwareRefusal?: AiFirmwareRefusal;
+}
+
+/** An `aifirmware` error with `message`, marked as `refusal`. */
+const firmwareRefused = (message: string, refusal: AiFirmwareRefusal): Error => {
+  const error: Error & FirmwareRefusalMark = new Error(message);
+  error.aiFirmwareRefusal = refusal;
+  return error;
+};
+
+/**
+ * Which refusal an `aifirmware` ended on (`AiFirmwareReply`), or null for
+ * anything else: a timeout, a dropped link, a cancel, which the caller's own
+ * retry decides about. Read from the mark the command put on its error, never
+ * from the error's text. `cannot_read` comes only once the resends after
+ * Sleep are used up.
+ */
+export function aiFirmwareRefusal(error: unknown): AiFirmwareRefusal | null {
+  return error instanceof Error ? (error as Error & FirmwareRefusalMark).aiFirmwareRefusal ?? null : null;
+}
+
+/**
+ * The BLE processor's word that the AI processor did not answer: an AI command
+ * it sent had no reply within 10 s, or it could not deliver one (no Wake after
+ * two pulses, no IDLE within 3 s of the Wake, the command crossed Sleep twice).
+ * Exactly this text, with no count and no reason (ww-hardware aiStateMachine.c,
+ * BLE 0.30.64). It can arrive with no app command outstanding, since the BLE
+ * processor sends `AI sdused` of its own, and a late reply can still follow it.
+ * The BLE processor sets self-test bit 1 with it (aiMonitor.c), so the next
+ * self-test reading puts it on the health banner. Every `AI ` command ends on
+ * it (`endOnBleEndings`).
+ */
+const AI_NOT_RESPONDING_LINE = /^AI processor not responding$/;
+
+/**
+ * What a command that ended on AI_NOT_RESPONDING_LINE says, as its error's
+ * message (#613, #615). A hung AI processor is awake, so waking it does
+ * nothing: the BLE processor's `reset` restarts the camera once the link
+ * drops, and the camera then advertises again only after its middle button.
+ */
+export const AI_NOT_ANSWERING_MSG =
+  'The AI processor is not answering. Restart the camera: send reset in the Engineer Console and disconnect, or power cycle it. Then press its middle button to reconnect.';
+
+/**
+ * The BLE processor's word that it did not take a write: a second command
+ * while one is still waiting for the AI processor, or a write that came
+ * before the one ahead of it was read. The whole line, and nothing was sent
+ * on or changed (ww-hardware issue 98, BLE 0.30.65). The app sends one
+ * command at a time, so it should not come; a server op request held by the
+ * BLE processor is the likely cause. The command ends on it and is not sent
+ * again: "no timed resend", agreed on ww-hardware issue 98 (5 December 2026).
+ * `ping` keeps its own `Busy`, the LoRaWAN radio's (`busyIsReply`).
+ */
+const BUSY_LINE = /^Busy$/;
+
+/** What a command that ended on BUSY_LINE says, as its error's message. */
+export const CAMERA_BUSY_MSG = 'The camera is busy with another request. Try again.';
+
+/** The mark the error of a command that ended on BUSY_LINE carries. */
+interface CameraBusyMark {
+  cameraBusy?: true;
+}
+
+/** Whether `error` is a command that BUSY_LINE ended. runCommandPipeline never sends one again. */
+export const isCameraBusy = (error: unknown): boolean =>
+  error instanceof Error && (error as Error & CameraBusyMark).cameraBusy === true;
+
+/** The mark the error of a command that ended on AI_NOT_RESPONDING_LINE carries. */
+interface AiNotRespondingMark {
+  aiNotResponding?: true;
+}
+
+/** Whether `error` is a command that AI_NOT_RESPONDING_LINE ended. runCommandPipeline sends one once more at most, and never on BLE 0.30.66 or later. */
+export const isAiNotResponding = (error: unknown): boolean =>
+  error instanceof Error && (error as Error & AiNotRespondingMark).aiNotResponding === true;
+
+/**
+ * How long an `AI ` command waits before the app gives up on it (#615). The
+ * BLE processor ends every one it takes with its reply or
+ * AI_NOT_RESPONDING_LINE, about 30 s at worst (ww-hardware Fault_Handling.md,
+ * "What the app sees"), and its own `sdused` can hold ours back by up to 10 s
+ * more. So the app's timer never races that message. It fires only when the
+ * camera dropped the write without a word, or the app did not recognise the
+ * reply, and runCommandPipeline sends the command again once at most.
+ */
+export const AI_REPLY_BACKSTOP_MS = 40000;
+
+/** The mark an `AI ` command's TIMEOUT carries: nothing ended it within AI_REPLY_BACKSTOP_MS. */
+interface AiNoAnswerMark {
+  aiNoAnswer?: true;
+}
+
+/** Whether `error` is an `AI ` command's TIMEOUT, past AI_REPLY_BACKSTOP_MS. runCommandPipeline retries one once at most. */
+export const isAiNoAnswerTimeout = (error: unknown): boolean =>
+  error instanceof Error && (error as Error & AiNoAnswerMark).aiNoAnswer === true;
 
 /**
  * Helper to create a simple single-line matching command.
@@ -114,7 +335,7 @@ export function createSingleLineCommand<T>(
     let matchedString: string | null = null;
     let failedString: string | null = null;
 
-    return {
+    return endOnBleEndings<T>({
       id: `${name}_${Date.now()}`,
       name,
       timeoutMs: options?.timeoutMs,
@@ -137,14 +358,14 @@ export function createSingleLineCommand<T>(
       },
       isComplete: () => matchedString !== null || failedString !== null,
       parser: () => {
-        if (failedString) throw new Error(options?.failureMessage?.(failedString) ?? `${name} failed: ${failedString}`);
+        if (failedString) throw commandFailure(name, failedString, options);
         if (!matchedString) throw new Error(`${name}: Result accessed before complete`);
         const match = matchedString.match(regex);
         if (!match) throw new Error(`${name}: Parse failure on getResult`);
         return _parseResult(match, matchedString);
       },
       getResult: function() { return this.parser(); }
-    };
+    }, options);
   };
 }
 
@@ -164,7 +385,7 @@ export function createMultiLineCommand<T>(
     let isDone = false;
     let failedString: string | null = null;
 
-    return {
+    return endOnBleEndings<T>({
       id: `${name}_${Date.now()}`,
       name,
       timeoutMs: options?.timeoutMs,
@@ -191,7 +412,7 @@ export function createMultiLineCommand<T>(
       },
       isComplete: () => isDone,
       parser: () => {
-        if (failedString) throw new Error(options?.failureMessage?.(failedString) ?? `${name} failed: ${failedString}`);
+        if (failedString) throw commandFailure(name, failedString, options);
         if (!isDone) throw new Error(`${name}: Result accessed before complete`);
         return parseResult(lines);
       },
@@ -201,8 +422,83 @@ export function createMultiLineCommand<T>(
           isDone = true;
         }
       }
-    };
+    }, options);
   };
+}
+
+/**
+ * `command`, ended at once by the BLE processor's two lines that are not its
+ * reply. BUSY_LINE ends any command but `ping`, with an error that says
+ * CAMERA_BUSY_MSG (`isCameraBusy`). AI_NOT_RESPONDING_LINE ends an `AI `
+ * command, with an error that says AI_NOT_ANSWERING_MSG (`isAiNotResponding`).
+ * No normal reply takes the BLE processor's 10 s, so the line means the AI
+ * processor is hung, or the command was dropped (#615). On BLE firmware older
+ * than 0.30.66 (ww-hardware issues 98 and 99) it can also be the end of the
+ * BLE processor's own `sdused`, so runCommandPipeline sends a command that
+ * retries at all once more on it there, and on a camera whose version it has
+ * not read (MIN_BLE_FIRMWARE_NOT_RESPONDING_IS_HANG, #644). A late reply
+ * changes nothing once the line has ended the command. A command the BLE
+ * processor answers itself never takes the line.
+ *
+ * The app's own timer for an `AI ` command is AI_REPLY_BACKSTOP_MS at least,
+ * so the line always comes first; on a hung AI processor the bench saw the
+ * old 8 s timer resend `AI ver` 2 s before the line (5 Dec 2026).
+ */
+function endOnBleEndings<T>(command: CommandContext<T>, options?: CommandDefinitionOptions): CommandContext<T> {
+  const isBusy = (line: string): boolean => !options?.busyIsReply && BUSY_LINE.test(line);
+  let busy = false;
+  // Read from the bytes the command sends, once they are known
+  let forAi: boolean | undefined;
+  const isAi = (): boolean => {
+    if (forAi === undefined) forAi = command.build().startsWith('AI ');
+    return forAi;
+  };
+  const isNotResponding = (line: string): boolean => AI_NOT_RESPONDING_LINE.test(line) && isAi();
+  let notResponding = false;
+  const parser = (): T => {
+    if (busy) throw cameraBusyError();
+    if (notResponding) {
+      const error: Error & AiNotRespondingMark = new Error(AI_NOT_ANSWERING_MSG);
+      error.aiNotResponding = true;
+      throw error;
+    }
+    return command.parser();
+  };
+  return {
+    ...command,
+    get timeoutMs() {
+      return isAi() ? Math.max(command.timeoutMs ?? 0, AI_REPLY_BACKSTOP_MS) : command.timeoutMs;
+    },
+    onTimeout: () => {
+      command.onTimeout?.();
+      if (!isAi() || command.isComplete()) return;
+      const error: Error & AiNoAnswerMark = new Error('TIMEOUT');
+      error.aiNoAnswer = true;
+      throw error;
+    },
+    failureMatcher: (line: string) => isBusy(line) || isNotResponding(line) || command.failureMatcher(line),
+    match: (line: string) => isBusy(line) || isNotResponding(line) || command.match(line),
+    collect: (line: string) => {
+      if (busy || notResponding) return;
+      if (isBusy(line)) {
+        busy = true;
+      } else if (isNotResponding(line)) {
+        notResponding = true;
+      } else {
+        command.collect(line);
+      }
+    },
+    isComplete: () => busy || notResponding || command.isComplete(),
+    parser,
+    getResult: parser,
+  };
+}
+
+/** The error a command that ended on BUSY_LINE throws. */
+function cameraBusyError(): Error {
+  const error: Error & CameraBusyMark = new Error(CAMERA_BUSY_MSG);
+  error.cameraBusy = true;
+  return error;
 }
 
 /** A BLE (nRF) firmware version as numbers, from `parseBleFirmwareVersion`. */
@@ -234,6 +530,15 @@ export function parseBleFirmwareVersion(reply: string | null | undefined): BleFi
     minor: parseInt(match[2], 10),
     patch: parseInt(match[3], 10),
   };
+}
+
+/**
+ * Below zero when `a` is older than `b`, zero when they are the same build
+ * number, above zero when `a` is newer. Every BLE firmware gate compares with
+ * this: the transfer floor (bleFirmwareFloor.ts) and `selftest ack` (#589).
+ */
+export function compareBleFirmwareVersions(a: BleFirmwareVersion, b: BleFirmwareVersion): number {
+  return (a.major - b.major) || (a.minor - b.minor) || (a.patch - b.patch);
 }
 
 /**
@@ -368,26 +673,121 @@ export interface FaultRecord {
 const FAULT_LINE = /^fault\s+(?:none\s*$|(\S+)\s+(0x[0-9a-fA-F]+)\s+(\S+:\d+)\s+(0x[0-9a-fA-F]+)\s+(0x[0-9a-fA-F]+)\s+(\d+)\s*$)/i;
 
 /**
+ * Where `AI getgps` says the camera is: the location it writes into each
+ * photo's EXIF (#601). prvGetgps() in the Seeed repo's CLI-commands.c answers
+ * `Device Location: <lat> <lon> <alt>`, each part from exif_gps.c:
+ * `45°30'6.5" S 167°45'0.12" E 320.50m above sea level`. A value set with no
+ * fraction comes back without one: `0°0'0" N` and `0m` are the firmware's own
+ * defaults.
+ *
+ * The fraction is printed with `%d`, so its leading zeros are lost: seconds set
+ * as `6.05` come back as `6.5` (exif_gps_get_coordinate_as_string and
+ * exif_gps_get_altitude_as_string, Seeed `dev` 72c2c7e2). `setgps` from the app
+ * always carries two decimals (`formatGPSString`), so a one-digit fraction can
+ * be either, and each field lists every value the reply can stand for.
+ */
+export interface DeviceLocation {
+  /** The reply after `Device Location: `, written as `deviceLocationText` writes it */
+  text: string;
+  /** Decimal degrees, south negative */
+  latitude: number[];
+  /** Decimal degrees, west negative */
+  longitude: number[];
+  /** Metres, below sea level negative */
+  altitude: number[];
+}
+
+/** Anything between the degrees and the minutes is the degree sign, however it decoded */
+const DEVICE_LOCATION =
+  /^(\d+)\D+?(\d+)'(\d+)(?:\.(\d+))?" ([NS]) (\d+)\D+?(\d+)'(\d+)(?:\.(\d+))?" ([EW]) (\d+)(?:\.(\d+))?m (above|below) sea level\s*$/;
+
+/** A whole and a fraction as exif_gps.c prints them: the fraction's numerator with `%d` */
+const printedNumber = (whole: string, fraction: string | undefined): string =>
+  fraction === undefined ? `${parseInt(whole, 10)}` : `${parseInt(whole, 10)}.${parseInt(fraction, 10)}`;
+
+/** Every value a printed whole and fraction can stand for: as read, and with the dropped zero of a two-decimal value */
+const printedValues = (whole: string, fraction: string | undefined): number[] => {
+  const asRead = parseFloat(printedNumber(whole, fraction));
+  if (fraction === undefined || fraction.length > 1) return [asRead];
+  return Array.from(new Set([asRead, parseInt(whole, 10) + parseInt(fraction, 10) / 100]));
+};
+
+const degreesValues = (deg: string, min: string, sec: string, fraction: string | undefined, ref: string): number[] =>
+  printedValues(sec, fraction).map((seconds) => {
+    const value = parseInt(deg, 10) + parseInt(min, 10) / 60 + seconds / 3600;
+    return ref === 'S' || ref === 'W' ? -value : value;
+  });
+
+const coordinateText = (deg: string, min: string, sec: string, fraction: string | undefined, ref: string): string =>
+  `${parseInt(deg, 10)}°${parseInt(min, 10)}'${printedNumber(sec, fraction)}" ${ref}`;
+
+/** `AI getgps`'s reply after `Device Location: `, or null when it is not the shape exif_gps.c prints */
+export function parseDeviceLocation(text: string): DeviceLocation | null {
+  const m = text.trim().match(DEVICE_LOCATION);
+  if (!m) return null;
+  const altitudes = printedValues(m[11], m[12]);
+  return {
+    text: `${coordinateText(m[1], m[2], m[3], m[4], m[5])} ${coordinateText(m[6], m[7], m[8], m[9], m[10])} ${printedNumber(m[11], m[12])}m ${m[13]} sea level`,
+    latitude: degreesValues(m[1], m[2], m[3], m[4], m[5]),
+    longitude: degreesValues(m[6], m[7], m[8], m[9], m[10]),
+    altitude: m[13] === 'below' ? altitudes.map((a) => -a) : altitudes,
+  };
+}
+
+/**
+ * What `AI getgps` answers once `AI setgps <gpsString>` is set, as
+ * `DeviceLocation.text`: exif_gps.c keeps each value as a fraction whose
+ * denominator is ten to the number of decimals sent, and prints it back with
+ * the zeros dropped. Null for a string that is not `formatGPSString`'s shape.
+ */
+export function deviceLocationText(gpsString: string): string | null {
+  const parts = gpsString.split('_');
+  if (parts.length !== 6) return null;
+  const [lat, latRef, lon, lonRef, alt, altRef] = parts;
+  const dms = /^(\d+)°(\d+)'(\d+)(?:\.(\d*))?"$/;
+  const latMatch = lat.match(dms);
+  const lonMatch = lon.match(dms);
+  const altMatch = alt.match(/^(\d+)(?:\.(\d*))?$/);
+  if (!latMatch || !lonMatch || !altMatch) return null;
+  // No digits after the dot is a denominator of 1, as setNumDenFromString reads it
+  const fraction = (digits: string | undefined) => (digits ? digits : undefined);
+  return `${coordinateText(latMatch[1], latMatch[2], latMatch[3], fraction(latMatch[4]), latRef)} `
+    + `${coordinateText(lonMatch[1], lonMatch[2], lonMatch[3], fraction(lonMatch[4]), lonRef)} `
+    + `${printedNumber(altMatch[1], fraction(altMatch[2]))}m ${altRef === 'Above' ? 'above' : 'below'} sea level`;
+}
+
+/**
  * Exported registry of constructed commands.
+ *
+ * Every reply and failure pattern starts at the start of the line, `^`, and
+ * names the line the firmware sends for that command (#615): processX() in
+ * ww-hardware ble_commands.c for a command the BLE processor answers, prvX()
+ * in the Seeed repo's CLI-commands.c and CLI-FATFS-commands.c for an `AI `
+ * one. Lines the camera sends unasked, such as the BLE processor's `Failed to
+ * join.` while LoRaWAN cannot join, must never end a command. Nor does its
+ * `AI NACK`, sent on any I2C address NACK, for instance a command that crossed
+ * the AI processor's Sleep, or that `Sleep` for `AI info`: BLE 0.30.64 then
+ * wakes the AI processor and sends the command again, and the reply follows
+ * (WILD-RKDD, 5 December 2026, #647).
+ * A camera that drops the command instead meets AI_REPLY_BACKSTOP_MS. The
+ * golden test holds one firmware line per pattern.
  */
 export const commandRegistry = {
   battery: createSingleLineCommand<number>(
     'battery',
     () => 'battery',
-    /battery.*?(\d+)%/i,
+    /^Battery = \d+mV (\d+)%$/,
     (match) => parseInt(match[1], 10)
   ),
   aiinfo: createMultiLineCommand<{ total?: number; free?: number; error?: string }>(
     'aiinfo',
     () => 'AI info',
-    /(?:Label|Serial|drive space)/i,
-    /(?:available|NACK|Unrecogni[sz]ed|Sleep)/i,
+    /^(?:Label:|Serial No:|\s*\d+ K total drive space\.)/,
+    /^(?:\s*\d+ K available\.|Unrecogni[sz]ed$)/,
     (lines) => {
       const full = lines.join(' ');
       const upper = full.toUpperCase();
       if (upper.includes('UNRECOGNISED') || upper.includes('UNRECOGNIZED')) return { error: 'AI UNRECOGNISED' };
-      if (upper.includes('SLEEP')) return { error: 'AI SLEEP' };
-      if (upper.includes('NACK')) return { error: 'AI NACK' };
       const totalMatch = full.match(/(\d+)\s*[Kk]\s*total/i);
       const freeMatch = full.match(/(\d+)\s*[Kk]\s*available/i);
       return {
@@ -395,7 +795,7 @@ export const commandRegistry = {
         free: freeMatch ? parseInt(freeMatch[1], 10) : undefined,
       };
     },
-    { timeoutMs: 12000, retryPolicy: { maxRetries: 0 }, failureRegex: /^(?:AI processor not responding)/i }
+    { timeoutMs: 12000, retryPolicy: { maxRetries: 0 } }
   ),
   wake: createSingleLineCommand<boolean>(
     'wake',
@@ -409,6 +809,20 @@ export const commandRegistry = {
     () => 'selftest',
     /^Error bits = 0x[0-9a-fA-F]+/i,
     (match) => match[0]
+  ),
+  // Answered by the BLE processor itself, from BLE 0.30.64 (ww-hardware #92).
+  // It keeps self-test bit 12 set until it has been reported, and this tells
+  // it the app has shown the reading: the bits it keeps that `bits` names are
+  // cleared, any others are ignored, and the reply is the value after the
+  // clear, in the `selftest` reply's form (lowercase hex). Older firmware
+  // answers `Unrecognised`, read as null: it keeps nothing to clear (#589).
+  selftestAck: createSingleLineCommand<number | null>(
+    'selftestAck',
+    // eslint-disable-next-line no-bitwise
+    (bits: number) => `selftest ack ${(bits & 0xffff).toString(16).toUpperCase().padStart(4, '0')}`,
+    /^(?:Error bits = 0x([0-9a-fA-F]+)|Unrecogni[sz]ed)/i,
+    (match) => match[1] === undefined ? null : parseInt(match[1], 16),
+    { timeoutMs: 3000, retryPolicy: { maxRetries: 0 }, failureRegex: /^selftest ack:/i }
   ),
   // Answered by the BLE processor itself, without waking the AI processor.
   // Sent only when self-test bit 5 is set: older firmware has neither, so its
@@ -428,17 +842,19 @@ export const commandRegistry = {
     },
     { timeoutMs: 3000, retryPolicy: { maxRetries: 0 }, failureRegex: /^Unrecogni[sz]ed|^Unknown command/i }
   ),
-  aifirmware: createSingleLineCommand<boolean>(
+  // Resolves `installed`; ends on the other three AiFirmwareReply kinds, which
+  // `aiFirmwareRefusal` reads from its error.
+  aifirmware: createSingleLineCommand<AiFirmwareReply>(
     'aifirmware',
     (filename: string, crc?: string) => crc ? `AI firmware ${filename} ${crc}` : `AI firmware ${filename}`,
-    /Firmware update (OK|FAILED)(?: \(error (-?\d+)\))?/i,
+    /^(?:Firmware CRC 0x[0-9A-F]{4} matched\. )?Firmware update (OK|FAILED)(?: \(error (-?\d+)\))?/i,
     (match) => {
       if (match[1].toUpperCase() === 'FAILED') {
          const errorCode = match[2] ? parseInt(match[2], 10) : NaN;
          const errorMsg = FIRMWARE_ERROR_CODES[errorCode] ?? `unknown error (${match[2] ?? '?'})`;
-         throw new Error(`Firmware update failed: ${errorMsg}`);
+         throw firmwareRefused(`Firmware update failed: ${errorMsg}`, { kind: 'failed', code: Number.isNaN(errorCode) ? null : errorCode });
       }
-      return true;
+      return { kind: 'installed' };
     },
     {
       timeoutMs: 120000,
@@ -449,13 +865,19 @@ export const commandRegistry = {
       // The CRC check before flash is touched (CLI-FATFS-commands.c in the
       // Seeed repo). Without it a refusal waited out the 120 s, then counted
       // as a timeout and the pass ran again.
-      failureRegex: /^Error: (?:CRC mismatch .*Flash NOT modified|cannot read '[^']*' for CRC check)/i,
+      failureRegex: new RegExp(`${FIRMWARE_CRC_MISMATCH.source}|${FIRMWARE_CRC_READ_REFUSAL.source}`, 'i'),
+      failureError: (line, message) =>
+        firmwareRefused(message, FIRMWARE_CRC_READ_REFUSAL.test(line) ? { kind: 'cannot_read' } : { kind: 'crc_mismatch' }),
+      // A file it cannot read is usually a card unmounted for the sleep:
+      // nothing was written, so runCommandPipeline sends the same command
+      // again after the next Sleep. A CRC mismatch is never sent again.
+      sleepRefusalRegex: FIRMWARE_CRC_READ_REFUSAL,
     }
   ),
   aireset: createSingleLineCommand<boolean>(
     'aireset',
     () => 'AI reset',
-    /Forcing reset/i,
+    /^Forcing reset soon\.$/,
     () => true,
     { timeoutMs: 8000, retryPolicy: { maxRetries: 0 } }
   ),
@@ -468,20 +890,24 @@ export const commandRegistry = {
   aidpd: createSingleLineCommand<boolean>(
     'aidpd',
     () => 'AI dpd',
-    /Forcing DPD/i,
+    /^Forcing DPD by clearing inactivity period$/,
     () => true,
     { timeoutMs: 8000, retryPolicy: { maxRetries: 0 }, failureRegex: /^Unrecogni[sz]ed/i }
   ),
+  // `<board> V <version> <__TIME__> <__DATE__>`, processVer():
+  // `WW500-C02 V 00.30.64 08:21:46 Nov 29 2026`
   version: createSingleLineCommand<string>(
     'version',
     () => 'ver',
-    /V\s+(\d+\.\d+\.\d+(?:-[\w.-]+)?)/i,
+    /^\S+ V (\d+\.\d+\.\d+(?:-[\w.-]+)?) \d{2}:\d{2}:\d{2} /,
     (match) => match[1]
   ),
+  // `<board> <__TIME__> <__DATE__>`, prvVer() and initVersionString():
+  // `WW500_C02 11:04:05 Dec  3 2026`, a one-digit day space-padded
   aiver: createSingleLineCommand<string>(
     'aiver',
     () => 'AI ver',
-    /((?:WW500_[A-Z0-9_]+.+)|(?:V\s*\d+\.\d+\.\d+(?:-[\w.-]+)?))/i,
+    /^(WW500_[A-Z0-9_]+ \d{2}:\d{2}:\d{2} [A-Z][a-z]{2} [ \d]\d \d{4})$/,
     (match) => match[1],
     // 8s: AI processor may need DPD wake cycle (3-5s)
     { timeoutMs: 8000 }
@@ -489,34 +915,34 @@ export const commandRegistry = {
   dfu: createSingleLineCommand<boolean>(
     'dfu',
     () => 'dfu',
-    /(Device will enter DFU mode after disconnecting.)\s*/,
+    /^Device will enter DFU mode after disconnecting\.$/,
     () => true
   ),
   reset: createSingleLineCommand<boolean>(
     'reset',
     () => 'reset',
-    /(Device will reset after disconnecting.)\s*/,
+    /^Device will reset after disconnecting\.$/,
     () => true
   ),
   /** The BLE chip's own die temperature, in degrees C. */
   temp: createSingleLineCommand<number>(
     'temp',
     () => 'temp',
-    /Temperature: (-?\d+)\.(\d+)C/,
+    /^Temperature: (-?\d+)\.(\d+)C$/,
     (match) => parseFloat(`${match[1]}.${match[2]}`)
   ),
   /** The BLE processor's clock, as the ISO time it reports. */
   getutc: createSingleLineCommand<string>(
     'getutc',
     () => 'getutc',
-    /UTC is: (\S+)/i,
+    /^UTC is: (\S+)$/,
     (match) => match[1]
   ),
   /** Flash one of the BLE board's own LEDs: `r`, `g` or `b`, `count` times for `ms` each. */
   boardLed: createSingleLineCommand<boolean>(
     'boardLed',
     (colour: 'r' | 'g' | 'b', count: number, ms: number) => `flash${colour} ${count} ${ms}`,
-    /Flashing\s+\d+ms\s+\d+\s+times/i,
+    /^Flashing \d+ms \d+ times$/,
     () => true,
     { retryPolicy: { maxRetries: 0 } }
   ),
@@ -533,7 +959,7 @@ export const commandRegistry = {
     () => 'ping',
     /^(OK$|Not joined yet\.$|Busy$|LoRaWAN is off\.)/,
     (match) => LORAWAN_PING_REPLIES[match[1]],
-    { retryPolicy: { maxRetries: 0 } }
+    { retryPolicy: { maxRetries: 0 }, busyIsReply: true }
   ),
   /**
    * Ask the nRF to join the LoRaWAN network now (`LorawanJoinReply`). While
@@ -550,7 +976,7 @@ export const commandRegistry = {
   network: createSingleLineCommand<{ rssi: number; snr: number; joined: boolean }>(
     'network',
     () => 'network',
-    /RSSI: (-?\d+)dB, SNR: (-?\d+)dB|No network comms yet/i,
+    /^(?:RSSI: (-?\d+)dB, SNR: (-?\d+)dB, |No network comms yet\.$)/,
     (match) => {
       if (match[0].toLowerCase().includes('no network')) {
         return { rssi: 0, snr: 0, joined: false };
@@ -561,47 +987,61 @@ export const commandRegistry = {
   setutc: createSingleLineCommand<boolean>(
     'setutc',
     (isoDateStr?: string) => `setutc ${utcSeconds(isoDateStr)}`,
-    /(RTC\s+set\s+to|System\s+time\s+set\s+successfully|UTC\s+is:)/i,
+    /^UTC is: \S+$/,
     () => true
   ),
   disconnect: createSingleLineCommand<boolean>(
     'disconnect',
     () => 'dis',
-    /Disconnect/i,
+    /^Disconnecting$/,
     () => true,
     { timeoutMs: 2000, retryPolicy: { maxRetries: 0 } }
   ),
   enableCamera: createSingleLineCommand<boolean>(
     'enableCamera',
     () => 'AI enable',
-    // Firmware replies "Enabled Camera System" (CLI-commands.c prvEnable);
-    // older builds said "Camera Enabled" - accept both.
-    /Enabled Camera System|Camera Enabled/i,
+    // prvEnable() has no refusal
+    /^Enabled Camera System$/,
     () => true,
-    { timeoutMs: 10000, failureRegex: /already enabled/i }
+    { timeoutMs: 10000 }
   ),
 
   // -- Deployment & Operations --
   //
-  // `^Error:` on setdid and setgps, as on setop and md: since Seeed #207 all
+  // `^Error: ` on setdid and setgps, as on setop and md, is every refusal
+  // prvSetdid(), prvSetgps() and prvSetOpParam() send. Since Seeed #207 all
   // four reply `Error: going to sleep, try again.` while the camera saves its
   // settings for sleep, and set nothing. runCommandPipeline waits for that
   // Sleep and sends the command again. Without the pattern the refusal matched
-  // nothing and the command sat out its 8 s before a retry.
+  // nothing and the command sat out its 8 s before a retry. Nothing else: the
+  // BLE processor's `Failed to join.`, every 11 to 27 s on a camera that cannot
+  // join, failed `setop` on its old `/Failed/` (#615).
   setdid: createSingleLineCommand<boolean>(
     'setdid',
     (uuid: string | null) => `AI setdid ${uuid || '00000000-0000-0000-0000-000000000000'}`,
-    /^Deployment ID set to/i,
+    /^Deployment ID set to /,
     () => true,
-    { timeoutMs: 8000, failureRegex: /invalid|^Error:/i, retryPolicy: { maxRetries: 3 } }
+    { timeoutMs: 8000, failureRegex: /^Error: /, retryPolicy: { maxRetries: 3 } }
   ),
 
   setgps: createSingleLineCommand<boolean>(
     'setgps',
     (gpsString: string) => `AI setgps ${gpsString}`,
-    /^Device GPS set/i,
+    /^Device GPS set$/,
     () => true,
-    { timeoutMs: 8000, failureRegex: /format error|^Error:/i }
+    { timeoutMs: 8000, failureRegex: /^Error: / }
+  ),
+
+  // The location photos get (`DeviceLocation`), null for a reply the app
+  // cannot read. prvGetgps() changes nothing, so it has no `Error:` reply.
+  // Read on connection to a camera whose deployment is open in a project that
+  // records GPS (#601).
+  getgps: createSingleLineCommand<DeviceLocation | null>(
+    'getgps',
+    () => 'AI getgps',
+    /^Device Location: (.*)$/,
+    (match) => parseDeviceLocation(match[1]),
+    { timeoutMs: 8000, failureRegex: /^Unrecogni[sz]ed/i }
   ),
 
   setop: createSingleLineCommand<boolean>(
@@ -620,7 +1060,7 @@ export const commandRegistry = {
     // used to match neither pattern, so a refusal sat out the 8 s twice and
     // ended in TIMEOUT. Nothing is saved, and runCommandPipeline does not
     // retry it.
-    { timeoutMs: 8000, failureRegex: /Failed|Invalid|^Error:/i, retryPolicy: { maxRetries: 2 } }
+    { timeoutMs: 8000, failureRegex: /^Error: /, retryPolicy: { maxRetries: 2 } }
   ),
 
   getops: createSingleLineCommand<string[]>(
@@ -655,11 +1095,19 @@ export const commandRegistry = {
   capture: createSingleLineCommand<string | boolean>(
     'capture',
     (count: number, interval: number) => `AI capture ${count} ${interval}`,
-    /Captured.*?Last is ([\w.]+)/i,
+    /^Captured \d+ images\. Last is ([\w.]+)/,
     (match) => match[1] || true,
     // A failed capture ends the command with the camera's own words, which
-    // name the reason, rather than 30 s later with TIMEOUT (#476)
-    { timeoutMs: 30000, retryPolicy: { maxRetries: 0 }, failureRegex: CAPTURE_REFUSED, failureMessage: (line) => line.trim() }
+    // name the reason, rather than 30 s later with TIMEOUT (#476). A capture
+    // dropped during the camera's own burst goes again after its Sleep
+    // (CAPTURE_DROPPED_LINE, a temporary workaround).
+    {
+      timeoutMs: 30000,
+      retryPolicy: { maxRetries: 0 },
+      failureRegex: CAPTURE_REFUSED,
+      failureMessage: captureFailureMessage,
+      sleepRefusalRegex: CAPTURE_DROPPED_LINE,
+    }
   ),
 
   /**
@@ -769,13 +1217,19 @@ export const commandRegistry = {
     (count: number, interval: number) => `AI capture ${count} ${interval}`,
     /^Captured\s+(\d+)\s+images/i,
     (match) => parseInt(match[1], 10),
-    { timeoutMs: 45000, retryPolicy: { maxRetries: 0 }, failureRegex: CAPTURE_REFUSED, failureMessage: (line) => line.trim() }
+    {
+      timeoutMs: 45000,
+      retryPolicy: { maxRetries: 0 },
+      failureRegex: CAPTURE_REFUSED,
+      failureMessage: captureFailureMessage,
+      sleepRefusalRegex: CAPTURE_DROPPED_LINE,
+    }
   ),
 
   txfile: createSingleLineCommand<boolean>(
     'txfile',
     (filename: string = '.') => `AI txfile ${filename}`,
-    /(\d+\s+bytes\s+in|Failed to open)/i, 
+    /^(?:\d+ bytes in |Failed to open ')/,
     (match) => {
       if (match[0].toLowerCase().includes('failed')) {
         throw new Error('No files found on device to download');
@@ -802,17 +1256,18 @@ export const commandRegistry = {
     { timeoutMs: 3000, retryPolicy: { maxRetries: 0 }, failureRegex: /^Failed -?\d+\s*$/ }
   ),
   
+  // getKey() in ww-hardware ble_commands.c, as for deveui
   appeui: createSingleLineCommand<string>(
     'appeui',
     () => 'get appeui',
-    /AppEui\s+(.+)/i,
+    /^AppEui: (.+)$/,
     (match) => match[1].trim()
   ),
   
   appkey: createSingleLineCommand<string>(
     'appkey',
     () => 'get appkey',
-    /AppKey\s+(.+)/i,
+    /^AppKey: (.+)$/,
     (match) => match[1].trim()
   ),
 
@@ -839,26 +1294,30 @@ export const commandRegistry = {
     { timeoutMs: 2000, retryPolicy: { maxRetries: 0 }, failureRegex: /^Sleep|^Unrecogni[sz]ed|^Error:/i }
   ),
 
+  // prvEraseModel()'s reply; the image task's `Erased OK` follows unasked
   erasemodel: createSingleLineCommand<boolean>(
     'erasemodel',
     () => 'AI erasemodel',
-    /Erased/i,
+    /^(?:Requested NN model is erased|Erased OK)$/,
     () => true,
     { timeoutMs: 15000 }
   ),
 
+  // prvLoadModel() answers `Requested model update to <id>V<ver>.TFL` at once,
+  // and the image task `Updated OK` or `Update failed` once the model is read
   loadmodel: createSingleLineCommand<boolean>(
     'loadmodel',
     (id: number, ver: number) => `AI loadmodel ${id} ${ver}`,
-    /(Loaded|Updated OK)/i,
+    /^Updated OK$/,
     () => true,
-    { timeoutMs: 30000, failureRegex: /Error loading|Update failed/i }
+    { timeoutMs: 30000, failureRegex: /^(?:Update failed|Failed to send model update request)$/ }
   ),
 
+  // No firmware answers `camera_type`: the BLE processor says `Unrecognised`
   camera_type: createSingleLineCommand<string>(
     'camera_type',
     () => 'camera_type',
-    /Camera type: (.*)/i,
+    /^Camera type: (.*)$/,
     (match) => match[1].trim()
   ),
 
@@ -874,7 +1333,7 @@ export const commandRegistry = {
     // The '. Auto-switch: on/off' suffix only exists on op26-capable firmware;
     // older (but still slots-capable) images omit it, so keep that group
     // optional or the whole command fails to parse on them.
-    /Active slot (\d) running '([^']*)'\. Slot A: '([^']*)', Slot B: '([^']*)'(?:\. Auto-switch: (on|off))?/i,
+    /^Active slot (\d) running '([^']*)'\. Slot A: '([^']*)', Slot B: '([^']*)'(?:\. Auto-switch: (on|off))?/,
     (match) => ({
       activeSlot: parseInt(match[1], 10),
       running: match[2],
@@ -883,7 +1342,7 @@ export const commandRegistry = {
       autoSwitch: match[5] ? match[5].toLowerCase() === 'on' : false,
     }),
     // 8s: AI processor may need DPD wake cycle (3-5s)
-    { timeoutMs: 8000, failureRegex: /Slots error/i }
+    { timeoutMs: 8000, failureRegex: /^Slots error: / }
   ),
 
   /**
@@ -894,28 +1353,28 @@ export const commandRegistry = {
   switchslot: createSingleLineCommand<{ newSlot: number; variant: string }>(
     'switchslot',
     () => 'AI switchslot',
-    /Switched to slot (\d) \('([^']*)'\)\. Reset scheduled\./i,
+    /^Switched to slot (\d) \('([^']*)'\)\. Reset scheduled\.$/,
     (match) => ({ newSlot: parseInt(match[1], 10), variant: match[2] }),
     {
       timeoutMs: 10000,
       retryPolicy: { maxRetries: 0 },
       idempotent: false,
-      failureRegex: /Slot switch failed/i,
+      failureRegex: /^Slot switch failed/,
     }
   ),
   
   flashh: createSingleLineCommand<boolean>(
     'flashh',
     () => 'flashh',
-    /Flash header ok/i,
+    /^Flash header ok/i,
     () => true,
-    { failureRegex: /Flash error/i }
+    { failureRegex: /^Flash error/i }
   ),
   dir: createMultiLineCommand<string[]>(
     'dir',
     () => 'AI dir',
     /.+/, // Matches any non-empty line to ensure all directory entries are collected
-    /End of directory|\d+\s+dirs?,\s+\d+\s+files?\.?/i,
+    /^\d+ dirs, \d+ files\.$/,
     (lines) => lines,
     { timeoutMs: 10000 }
   ),
@@ -929,30 +1388,18 @@ export const commandRegistry = {
   crc: createSingleLineCommand<{ crc: string; sizeBytes: number }>(
     'crc',
     (filename: string) => `AI crc ${filename}`,
-    /CRC\s+0x([0-9a-fA-F]{1,4})\s+\((\d+)\s+bytes\)/i,
+    /^CRC 0x([0-9A-F]{4}) \((\d+) bytes\)$/,
     (match) => ({
       crc: `0x${match[1].toUpperCase().padStart(4, '0')}`,
       sizeBytes: parseInt(match[2], 10),
     }),
-    { timeoutMs: 30000, failureRegex: /Error:/i }
+    { timeoutMs: 30000, failureRegex: /^Error: / }
   ),
   inithm0360: createSingleLineCommand<boolean>(
     'inithm0360',
     () => 'AI inithm0360',
     /^OK$/i,
     () => true,
-    { timeoutMs: 10000, retryPolicy: { maxRetries: 0 }, failureRegex: /^Error/i }
-  ),
-  format: createSingleLineCommand<boolean>(
-    'format',
-    () => 'AI format',
-    /(WARNING|Formatted OK|Format failed)/i,
-    (match) => {
-      if (match[0].toUpperCase().includes('FAILED')) {
-         throw new Error('Format failed');
-      }
-      return true;
-    },
-    { timeoutMs: 25000, retryPolicy: { maxRetries: 0 } }
+    { timeoutMs: 10000, retryPolicy: { maxRetries: 0 }, failureRegex: /^Error\.$/ }
   ),
 };

@@ -8,7 +8,7 @@
 import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
 import { bleTransport } from '../bleTransportController'
 import { runCommandPipeline } from '../runCommandPipeline'
-import { BleFirmwareVersion, commandRegistry, parseBleFirmwareVersion } from '../commandRegistry'
+import { BleFirmwareVersion, commandRegistry, compareBleFirmwareVersions, parseBleFirmwareVersion } from '../commandRegistry'
 import { log, logWarn } from '../../../utils/logger'
 
 /**
@@ -34,10 +34,6 @@ export type BleFirmwareCheck =
 
 const FLOOR = parseBleFirmwareVersion(MIN_BLE_FIRMWARE_FOR_TRANSFER) as BleFirmwareVersion
 
-function compareVersions(a: BleFirmwareVersion, b: BleFirmwareVersion): number {
-  return (a.major - b.major) || (a.minor - b.minor) || (a.patch - b.patch)
-}
-
 /** `0.30.51`, the form the cloud's `ble` rows use, whatever padding the device sent. */
 function formatVersion(v: BleFirmwareVersion): string {
   return `${v.major}.${v.minor}.${v.patch}`
@@ -47,7 +43,7 @@ function formatVersion(v: BleFirmwareVersion): string {
 export function judgeBleFirmware(reading: string | null | undefined): BleFirmwareCheck {
   const version = parseBleFirmwareVersion(reading)
   if (!version) return { verdict: 'unknown' }
-  return compareVersions(version, FLOOR) >= 0
+  return compareBleFirmwareVersions(version, FLOOR) >= 0
     ? { verdict: 'supported', version: formatVersion(version) }
     : { verdict: 'too_old', version: formatVersion(version) }
 }

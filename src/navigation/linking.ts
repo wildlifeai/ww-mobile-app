@@ -1,6 +1,6 @@
 import { LinkingOptions } from "@react-navigation/native"
 import * as Linking from "expo-linking"
-import { getStateFromPath } from "@react-navigation/native"
+import { getActionFromState, getStateFromPath } from "@react-navigation/native"
 import { log } from '../utils/logger'
 import { WEBSITE_URL } from '../config/environments'
 
@@ -53,6 +53,15 @@ export const linking: LinkingOptions<any> = {
 
 		// Default path handling for non-auth routes
 		return getStateFromPath(path, config)
+	},
+	// A link opened while the app runs goes back to its screen when that screen
+	// is already in the stack, as React Navigation 6 did. Without `pop`, 7
+	// pushes it again: a second Home, and a second scanner, over the stack (#636).
+	getActionFromState: (state, config) => {
+		const action = getActionFromState(state, config)
+		return action?.type === "NAVIGATE"
+			? { ...action, payload: { ...action.payload, pop: true } }
+			: action
 	},
 	// Subscribe to incoming links
 	subscribe: (listener) => {

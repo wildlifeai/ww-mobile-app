@@ -43,7 +43,7 @@ const emit = (line: string) =>
 
 /** Mount and let the on-connect refresh finish, so its getOps cannot interleave with the command under test. */
 const mount = async (getOps: jest.Mock) => {
-    const rendered = renderHook(() => useLightSensor({ device }))
+    const rendered = await renderHook(() => useLightSensor({ device }))
     await waitFor(() => expect(getOps).toHaveBeenCalled())
     await act(async () => {})
     return rendered
@@ -87,7 +87,7 @@ describe('useLightSensor.measureNow', () => {
         const { result } = await mount(getOps)
 
         let outcome: Promise<string> | undefined
-        act(() => { outcome = result.current.measureNow() })
+        await act(() => { outcome = result.current.measureNow() })
         // The block is telemetry, arriving after the ack, one line at a time.
         await act(async () => { AE_BLOCK.forEach(line => emit(line)) })
 
@@ -104,7 +104,7 @@ describe('useLightSensor.measureNow', () => {
         jest.useFakeTimers()
         try {
             let outcome: Promise<string> | undefined
-            act(() => { outcome = result.current.measureNow() })
+            await act(() => { outcome = result.current.measureNow() })
             await act(async () => { jest.advanceTimersByTime(15_000) })
 
             await expect(outcome).resolves.toBe('timeout')

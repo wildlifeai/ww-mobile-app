@@ -3,7 +3,7 @@
  * Provides Given-When-Then pattern helpers for more readable tests
  */
 
-import { screen, fireEvent, waitFor, act } from "@testing-library/react-native"
+import { screen, fireEvent, waitFor } from "@testing-library/react-native"
 
 // Test data for common scenarios
 export const TestData = {
@@ -145,51 +145,49 @@ export const AuthActions = {
 		expect(screen.getByText("Create Account")).toBeTruthy()
 	},
 
-	userEntersEmail: (email: string) => () => {
+	userEntersEmail: (email: string) => async () => {
 		const emailInput = screen.getByTestId("email-input")
-		fireEvent.changeText(emailInput, email)
+		await fireEvent.changeText(emailInput, email)
 	},
 
 	userChecksRememberMe: async () => {
 		const checkboxLabel = screen.getByTestId("remember-me-label")
-		await act(async () => {
-			fireEvent.press(checkboxLabel)
-		})
+		await fireEvent.press(checkboxLabel)
 	},
 
-	userEntersPassword: (password: string) => () => {
+	userEntersPassword: (password: string) => async () => {
 		const passwordInput = screen.getByTestId("password-input")
-		fireEvent.changeText(passwordInput, password)
+		await fireEvent.changeText(passwordInput, password)
 	},
 
-	userEntersFirstName: (firstName: string) => () => {
+	userEntersFirstName: (firstName: string) => async () => {
 		const firstNameInput = screen.getByPlaceholderText("First Name")
-		fireEvent.changeText(firstNameInput, firstName)
+		await fireEvent.changeText(firstNameInput, firstName)
 	},
 
-	userEntersLastName: (lastName: string) => () => {
+	userEntersLastName: (lastName: string) => async () => {
 		const lastNameInput = screen.getByPlaceholderText("Last Name")
-		fireEvent.changeText(lastNameInput, lastName)
+		await fireEvent.changeText(lastNameInput, lastName)
 	},
 
-	userEntersConfirmPassword: (confirmPassword: string) => () => {
+	userEntersConfirmPassword: (confirmPassword: string) => async () => {
 		const confirmPasswordInput = screen.getByPlaceholderText("Confirm Password")
-		fireEvent.changeText(confirmPasswordInput, confirmPassword)
+		await fireEvent.changeText(confirmPasswordInput, confirmPassword)
 	},
 
-	userTapsSignInButton: () => {
+	userTapsSignInButton: async () => {
 		const signInButton = screen.getByText("Login")
-		fireEvent.press(signInButton)
+		await fireEvent.press(signInButton)
 	},
 
-	userTapsCreateAccountButton: () => {
+	userTapsCreateAccountButton: async () => {
 		const createAccountButton = screen.getByText("Create Account")
-		fireEvent.press(createAccountButton)
+		await fireEvent.press(createAccountButton)
 	},
 
-	userSubmitsLoginForm: () => {
+	userSubmitsLoginForm: async () => {
 		const submitButton = screen.getByText("Login")
-		fireEvent.press(submitButton)
+		await fireEvent.press(submitButton)
 	},
 
 	systemAuthenticatesUser: () => async () => {
@@ -198,14 +196,14 @@ export const AuthActions = {
 		})
 	},
 
-	userTapsGoToRegisterLink: () => {
+	userTapsGoToRegisterLink: async () => {
 		const registerLink = screen.getByText("Don't have an account? Register")
-		fireEvent.press(registerLink)
+		await fireEvent.press(registerLink)
 	},
 
-	userTapsGoToLoginLink: () => {
+	userTapsGoToLoginLink: async () => {
 		const loginLink = screen.getByText("Already have an account? Login")
-		fireEvent.press(loginLink)
+		await fireEvent.press(loginLink)
 	},
 
 	systemNavigatesToHomeScreen: async () => {
@@ -217,9 +215,9 @@ export const AuthActions = {
 		)
 	},
 
-	userTapsForgotPasswordLink: () => {
+	userTapsForgotPasswordLink: async () => {
 		const link = screen.getByTestId("forgot-password-button")
-		fireEvent.press(link)
+		await fireEvent.press(link)
 	},
 
 	systemNavigatesToScreen: (screenName: string) => async () => {

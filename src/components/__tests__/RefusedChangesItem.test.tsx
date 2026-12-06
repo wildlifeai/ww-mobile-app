@@ -27,27 +27,27 @@ describe('the refused changes line in Settings', () => {
         resetFakeDatabase()
     })
 
-    it('shows nothing when the server has refused nothing', () => {
-        const { queryByTestId } = render(<RefusedChangesItem />)
+    it('shows nothing when the server has refused nothing', async () => {
+        const { queryByTestId } = await render(<RefusedChangesItem />)
 
         expect(queryByTestId('refused-changes')).toBeNull()
     })
 
-    it('counts the refused changes, and follows the outbox as it changes', () => {
-        const { getByText, queryByTestId } = render(<RefusedChangesItem />)
+    it('counts the refused changes, and follows the outbox as it changes', async () => {
+        const { getByText, queryByTestId } = await render(<RefusedChangesItem />)
 
-        act(() => mockRefused.next([
+        await act(() => mockRefused.next([
             { tableName: 'deployments', operationType: 'CREATE', payload: '{}', errorMessage: '23P01 conflicting key value' },
             { tableName: 'projects', operationType: 'UPDATE', payload: '{}', errorMessage: 'not_applied: the row is missing' },
         ]))
         expect(getByText('2 changes the server refused')).toBeTruthy()
 
-        act(() => mockRefused.next([
+        await act(() => mockRefused.next([
             { tableName: 'projects', operationType: 'UPDATE', payload: '{}', errorMessage: 'not_applied: the row is missing' },
         ]))
         expect(getByText('1 change the server refused')).toBeTruthy()
 
-        act(() => mockRefused.next([]))
+        await act(() => mockRefused.next([]))
         expect(queryByTestId('refused-changes')).toBeNull()
     })
 
@@ -72,9 +72,9 @@ describe('the refused changes line in Settings', () => {
                 errorMessage: 'not_applied: the row is missing on the server, or this account may not change it',
             },
         ])
-        const { getByTestId } = render(<RefusedChangesItem />)
+        const { getByTestId } = await render(<RefusedChangesItem />)
 
-        fireEvent.press(getByTestId('refused-changes'))
+        await fireEvent.press(getByTestId('refused-changes'))
 
         await waitFor(() => expect(alert).toHaveBeenCalledWith('Refused by the server', [
             'New deployment "Ridge 2"\nThis camera already had an open deployment on the server. End that one, then start again.',

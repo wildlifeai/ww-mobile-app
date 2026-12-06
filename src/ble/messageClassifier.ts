@@ -114,11 +114,11 @@ export function classifyForMonitor(rawMessage: string): MonitorEvent | null {
 
   // --- FILTER OUT KNOWN NOISE ---
   const ignoredPatterns = [
-    /^Retrying transmission/i, /^RTC set to/i, /^UTC is:/i, /^System time set successfully/i, /^Device GPS set/i, /^Location is:/i,
+    /^Retrying transmission/i, /^RTC set to/i, /^UTC is:/i, /^System time set successfully/i, /^Device GPS set/i, /^Location is:/i, /^Device Location:/i,
     /^AI processor is in DPD/i, /^AI processor not responding/i, /^Disconnecting/i, /^Failed to join/i,
     /^Sleep/i, /^(Wake|Waking AI processor|AI processor is awake)/i, /^Error bits = 0x0000/i,
     // Command echoes
-    /^setutc\s/i, /^AI setop\s/i, /^AI getop/i, /^setgps\s/i, /^AI info/i, /^ver/i, /^battery/i, /^get heartbeat/i, /^flash[rgb]\s/i, /^selftest/i, /^status/i, /^getutc/i,
+    /^setutc\s/i, /^AI setop\s/i, /^AI getop/i, /^setgps\s/i, /^AI getgps/i, /^AI info/i, /^ver/i, /^battery/i, /^get heartbeat/i, /^flash[rgb]\s/i, /^selftest/i, /^status/i, /^getutc/i,
     // OpParam responses (already shown in stats header)
     /^Op(?:Param)?(?:\s+|\[)\d+\]?\s*=/i, /^Set\s+OpParam/i,
     // Debug & Matrix Noise

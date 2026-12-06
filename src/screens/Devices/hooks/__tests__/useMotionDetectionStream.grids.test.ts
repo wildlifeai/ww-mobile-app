@@ -43,7 +43,7 @@ const mockSession = (op33: string) => {
 }
 
 const start = async () => {
-    const rendered = renderHook(() => useMotionDetectionStream({ device }))
+    const rendered = await renderHook(() => useMotionDetectionStream({ device }))
     await act(async () => { await rendered.result.current.startTest(2, 1000, 5) })
     return rendered.result
 }
@@ -70,10 +70,10 @@ describe('useMotionDetectionStream first grid', () => {
         mockSession('0')
         const result = await start()
 
-        act(() => grid(0))
+        await act(() => grid(0))
         expect(result.current.frameCount).toBe(0)
 
-        act(() => grid(6))
+        await act(() => grid(6))
         expect(result.current.frameCount).toBe(1)
         expect(result.current.mdBlocksCount).toBe(6)
     })
@@ -82,7 +82,7 @@ describe('useMotionDetectionStream first grid', () => {
         mockSession('4')
         const result = await start()
 
-        act(() => grid(6))
+        await act(() => grid(6))
         expect(result.current.frameCount).toBe(1)
         expect(result.current.mdBlocksCount).toBe(6)
     })

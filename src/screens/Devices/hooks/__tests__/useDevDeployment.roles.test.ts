@@ -96,7 +96,7 @@ const settle = async () => {
 }
 
 const mount = async () => {
-	const hook = renderHook(() => useDevDeployment({ deviceId: 'ble-1', bleDeviceId: 'ble-1', navigation: {} }))
+	const hook = await renderHook(() => useDevDeployment({ deviceId: 'ble-1', bleDeviceId: 'ble-1', navigation: {} }))
 	await settle()
 	mockExecute.mockClear()
 	mockCamera.switchTo.mockClear()
@@ -201,7 +201,7 @@ describe('Dev Deployment End deployment and the project role (#450)', () => {
 describe('Dev Deployment project settings and the project role (#466)', () => {
 	const startWithAnotherCaptureMethod = async () => {
 		const { result } = await mount()
-		act(() => { result.current.setCaptureMethodOverride(2) })
+		await act(() => { result.current.setCaptureMethodOverride(2) })
 		await settle()
 		await act(async () => { await result.current.handleStartDeployment() })
 		return result

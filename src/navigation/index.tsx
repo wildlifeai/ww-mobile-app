@@ -40,12 +40,14 @@ import { StopMonitoringDetailsStep } from "../screens/Deployments/StopMonitoring
 // import { Devices as DevicesListScreen } from "../screens/Devices/DevicesListScreen"
 import { DeviceDiscoveryScreen } from "../screens/Devices/DeviceDiscoveryScreen"
 import { DeviceMonitoringSummaryScreen } from "../screens/Devices/DeviceMonitoringSummaryScreen"
+import { DeploymentLocationScreen } from "../screens/Deployments/DeploymentLocationScreen"
 import { EngineerConsoleScreen } from "../screens/Devices/EngineerConsoleScreen"
 import { StandaloneMotionDetectionScreen } from "../screens/Devices/StandaloneMotionDetectionScreen"
 import { CapturePictureScreen } from "../screens/Devices/CapturePictureScreen"
 import { LightSensorScreen } from "../screens/Devices/LightSensorScreen"
 import { DevDeploymentTestScreen } from "../screens/Devices/DevDeploymentTestScreen"
 import { DeviceCheckScreen } from "../screens/Devices/DeviceCheckScreen"
+import { FocusTestScreen } from "../screens/Devices/FocusTestScreen"
 import { FirmwareUpdateScreen } from "../screens/Devices/FirmwareUpdateScreen"
 import { SoftwareUpdateScreen } from "../screens/Devices/SoftwareUpdateScreen"
 import { FileTransferTestScreen } from "../screens/Devices/FileTransferTestScreen"
@@ -110,7 +112,10 @@ export const MainNavigation = () => {
 
 	return (
 		<AppDrawer>
-			<Stack.Navigator initialRouteName="Home">
+			{/* No initialRouteName: each branch opens on its first screen, Home
+			    included, and React Navigation 7 throws on launch when the name is
+			    not among the screens first rendered, signed out for one (#636). */}
+			<Stack.Navigator>
 				{!["PoweredOn", "Unsupported"].includes(status) ? (
 					<Stack.Screen
 						name="BluetoothProblems"
@@ -191,7 +196,7 @@ export const MainNavigation = () => {
 						<Stack.Screen
 							name="ProjectDevicesScreen"
 							component={ProjectDevicesScreen}
-							options={{ headerBackTitleVisible: false }}
+							options={{ headerBackButtonDisplayMode: 'minimal' }}
 						/>
 						<Stack.Screen
 							name="DeviceDiscovery"
@@ -202,6 +207,11 @@ export const MainNavigation = () => {
 							name="DeviceMonitoringSummary"
 							component={DeviceMonitoringSummaryScreen}
 							options={{ title: "Device Summary" }}
+						/>
+						<Stack.Screen
+							name="DeploymentLocation"
+							component={DeploymentLocationScreen}
+							options={{ title: "Deployment Location" }}
 						/>
 						<Stack.Screen
 							name="ProjectVisualizationScreen"
@@ -288,6 +298,12 @@ export const MainNavigation = () => {
 							name="DeviceCheckScreen"
 							component={DeviceCheckScreen}
 							options={{ title: "Device Check" }}
+						/>
+
+						<Stack.Screen
+							name="FocusTestScreen"
+							component={FocusTestScreen}
+							options={{ title: "Focus Test" }}
 						/>
 
 						{__DEV__ && (

@@ -55,8 +55,9 @@ Until BLE 0.30.55 the nRF printed every packet to its console and the transfer r
 While the screen is open the device's inactivity timeout (op8) is raised to 3 s and put back on
 exit. If the link dropped first, the original is kept on disk and put back the next time this
 screen takes a hold on that device; nothing is written at connect time, because connecting and
-the Engineer Console must change nothing on the device. op8 is a field setting written to
-CONFIG.TXT, so the restore matters.
+the Engineer Console must change nothing on the device (the one exception is the scanner's
+[GPS check](../onboarding/05-DEVICE-FLOWS.md#the-cameras-gps-on-connection), #601). op8 is a
+field setting written to CONFIG.TXT, so the restore matters.
 
 3 s is deliberate. It covers the gap between `Captured` and `txfile` (under a second). Longer
 holds delay everything the firmware applies at wake: a 20 s hold, tried first, kept a camera

@@ -48,6 +48,11 @@ export default class Deployment extends Model {
     @field('altitude') altitude?: number
     @field('accuracy') accuracy?: number
     @text('location_description') locationDescription?: string
+    // The last correction (#601): when, as an ISO time, and who. The server sets
+    // who from the caller; the phone sends only `location_changed_at`, and only
+    // with its own corrections (DeploymentService.correctLocation)
+    @field('location_changed_at') locationChangedAt?: string | null
+    @field('location_changed_by') locationChangedBy?: string | null
     @json('camera_location_image_paths', (raw: any) => raw) cameraLocationImagePaths: any
     @field('camera_height') cameraHeight?: number
 

@@ -45,6 +45,58 @@ day are in [traps.md](traps.md).
   one could write again after a disconnect. The flip side: a cancelled command that was already
   sent no longer holds the queue, so the next one can reach the nRF while the Himax is still
   answering. Cancel when giving up on the device, not to tidy away a poll about to finish.
+- **"AI processor not responding" ends every `AI ` command (#613, #615).** The BLE
+  processor sends exactly that line, no count and no reason, when an AI command it passed on had
+  no reply in 10 s or could not be delivered, sets self-test bit 1 with it (`aiMonitor.c`), then
+  sends on the next AI command it holds: the app's old 8 s retry of `AI ver` earned a second line
+  10 s after the first. The registry's factories end any waiting `AI ` command on it at once with
+  `AI_NOT_ANSWERING_MSG`, the way out in words, marked so `isAiNotResponding` knows it without
+  matching text. Whether `runCommandPipeline` sends it again goes by the camera's BLE firmware,
+  as this connection's last `ver` read it (`bleVersionCache`, filled at the pipeline's choke
+  point by whichever flow sent `ver`, forgotten on disconnect and on a reading that does not
+  parse; nothing is sent to learn it). On `MIN_BLE_FIRMWARE_NOT_RESPONDING_IS_HANG` (0.30.66,
+  ww-hardware issues 98 and 99) or later the line means a hang and ends the command on the first
+  (#644, 6 December 2026). Older, or not read yet: the line is not always a hang (the BLE's own
+  `sdused`, an AI still booting after a reset, an unprompted line taken as the reply; Victor,
+  5 December 2026), so a command that retries at all is sent once more and ends on the second.
+  Captures and other `maxRetries: 0` commands end on the first on any firmware. Until it comes an
+  `AI ` command waits:
+  the BLE processor promises the reply or the line within 30 s, plus up to 10 s behind its own
+  `sdused`, so `AI_REPLY_BACKSTOP_MS` (40 s) is the floor on every `AI ` timeout. Past it the write
+  was dropped without a word (a busy nRF, a Sleep crossing on 0.30.63), and `runCommandPipeline`
+  sends it again once at most (`isAiNoAnswerTimeout`). Never shorten it to "recover faster": a
+  resend inside the BLE's own wait crosses the line. On BLE 0.30.64 and older the line that ends
+  the BLE's own `sdused` also ends the app's command queued behind it, which the nRF then sends
+  anyway; 0.30.65 says nothing for its own `sdused` (ww-hardware issue 98). A command the nRF answers itself
+  never takes it. The app sends no `AI format`: the camera answers it only once the card is
+  formatted, 12.5 to 16 s on the bench, past the line, and it stays a bench command (ww-hardware
+  PR 100; Format SD card, #630, was taken out). With no AI command
+  waiting the line is nobody's reply, as after the BLE processor's own `AI sdused`, and a late
+  reply can follow it; the next self-test reading carries bit 1 to the health banner. Device
+  Check (it fails the step it comes in, or the first step when it comes while the holds are
+  taken, and skips the rest, see
+  [Device-Check.md](../../../documentation/resources/Device-Check.md)), Firmware Status, Stop Monitoring
+  (`endDeploymentSession` gives up on the camera) and the model load in Start Monitoring stop on it. A hung AI processor is awake, so a
+  wake does nothing: the BLE processor's `reset`, then a disconnect, pulses /RST and cold-boots
+  it, and the camera advertises again only after its middle button (firmware session,
+  3 December 2026). Device Check's **Restart camera** does that, then connects with the
+  console's own `connectDevice` (#654).
+- **`Busy` ends any command but `ping`, and is never resent (#644).** From BLE 0.30.65
+  (ww-hardware issue 98) every write ends with exactly one line: its reply, `AI processor not
+  responding`, or `Busy`, the whole line, for a write the BLE processor did not take: a second
+  command while one is waiting for the AI processor (a server op request, say), or a write that
+  came before the last was read. Nothing was changed. The registry's factories end the command on
+  it with `CAMERA_BUSY_MSG` (`isCameraBusy`) and `runCommandPipeline` never sends it again, as
+  agreed on issue 98: no timed resend. `ping` keeps its own `Busy`, the LoRaWAN radio in use
+  (`busyIsReply`). Any other command for which `Busy` is a real reply needs the same. A flow that
+  catches an AI command's failure and carries on must let `Busy` through, as it does `AI processor
+  not responding`: Firmware Status swallowed it and read "Version unknown" with an Update button
+  (bench, 5 December 2026).
+- **Reply patterns start with `^` and match the firmware's own line (#615).** The camera sends
+  lines nobody asked for at any time, `Failed to join.` every 11 to 27 s from a camera that
+  cannot join, and `setop` used to fail on `/Failed/` anywhere in a line. The lines each pattern
+  matches are in [cross-repo-contracts.md](cross-repo-contracts.md); the golden test feeds every
+  command the unasked lines and holds one firmware line per pattern.
 
 ## Connecting, sleeping, waking
 
@@ -53,6 +105,11 @@ day are in [traps.md](traps.md).
   navigated to it. Never add a write to `useBle.connectDevice`, the console screen or the
   heartbeat path. A deferred sleep-timer restore was briefly wired into the connect path on
   3 September 2026 and removed the same day for this reason. It now waits for the next hold.
+  The one exception, decided on 6 December 2026 (#601): connecting from the scanner to a camera
+  whose deployment is open in a project that records GPS reads `AI getgps`, and sends `AI setgps`
+  with the deployment's point when the two are more than 1 m apart (`ble/workflows/cameraGps.ts`).
+  It runs after the scanner's own checks and before End Deployment opens, so nothing else is
+  writing, and never from the console, Device Check or an update.
 - **The device sleeps aggressively.** Deep Power Down after about 1000 ms of inactivity, and
   the BLE link drops after 60 s with nothing sent either way. The heartbeat pings after 30 s of
   air silence, `HEARTBEAT_IDLE_MS`: at 58 s a JS timer running late lost the link six times in
@@ -206,8 +263,9 @@ day are in [traps.md](traps.md).
   packets into an image URI with byte-level progress. Use it whenever a screen needs an image. What
   Capture Picture does around it is in
   [Capture-Picture.md](../../../documentation/resources/Capture-Picture.md). The Device Check
-  is the one exception: it takes about 25 photos and keeps four, so it captures through the
-  registry inside one keepAwake hold and downloads with `workflows/downloadPhoto.ts`. Anything
+  and the Focus Test are the exceptions: the check takes about 25 photos and keeps four, and the
+  focus test must take each photo straight after its `AI vcm`, so both capture through the
+  registry inside one keepAwake hold and download with `workflows/downloadPhoto.ts`. Anything
   else capturing that way needs the same op10/op18 pre-flight and the hold.
 - **A capture can fail or be refused, and the command layer says so (#476).** AI firmware from
   Seeed PR #275 on abandons a capture with `Capture failed after N of M images: <reason>` and
@@ -217,19 +275,64 @@ day are in [traps.md](traps.md).
   `Error: no captures until after the first sleep.`, and once it is on its way to sleep, with
   `Error: going to sleep, try again.` (Seeed #296's fix). Since Seeed #207 `setop`, `setdid`,
   `setgps` and `md` give the second one too, and their `^Error:` patterns catch it. Both are
-  `SLEEP_REFUSAL`: `runCommandPipeline` waits for the next Sleep and sends the command once
-  more, so no flow handles it again. A new command that captures, or that changes a saved
-  setting, adds both to its `failureRegex` (`^Error:` does), and a flow that follows the text
-  stream instead, as the motion test does, ends on the failure line itself.
-  A file transfer gets the same treatment without the words: a `FILE_START` reaching an AI
-  processor on its way to sleep finds the card unmounted and comes back `ftx err 6`, so
-  `runFileTransferPipeline` starts the file once more after the next Sleep (`deviceSleep.ts`,
-  #555). A second `ftx err 6` is a real card problem and is shown.
+  `SLEEP_REFUSAL`. A new command that captures, or that changes a saved setting, adds both to
+  its `failureRegex` (`^Error:` does), and a flow that follows the text stream instead, as the
+  motion test does, ends on the failure line itself. A flow that restarts the AI processor
+  (`AI reset`, a camera switch) and captures next sends `AI dpd` after the boot's `Wake` and
+  waits for its `Sleep`, as the Device Check does (#653): the refusal's resend waits for the
+  camera's own sleep, 8 to 10 s on the bench (WILD-RKDD, 5 December 2026).
+  A temporary workaround until the AI firmware is fixed ([Seeed issue 321](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/321)): an `AI capture` that lands in the
+  camera's own motion or timelapse burst is answered `About to capture ...` and then dropped,
+  with only the unprompted `IMAGE task unhandled event 'Image Event Start Capture' in '<state>'`
+  (WILD-DKOB, 6 December 2026). `capture` and `captureBurst` end on it as a sleep refusal
+  (`CAPTURE_DROPPED_LINE`), so they go again after the burst's Sleep, and the photo comes once a
+  Sleep is not followed at once by another motion wake. Dropped three resends running (motion
+  that never stops), or with no Sleep, they end on `CAPTURE_DROPPED_MSG`, 15 s after the first
+  send on the bench. Remove it once a fixed AI build is in production.
+- **A request refused on the way to sleep is sent again after each Sleep, three times at most,
+  and nowhere but in `deviceSleep.ts` (Victor, 4 December 2026).** The AI processor refuses
+  some requests between starting to prepare for sleep and sending `Sleep`, queues none of
+  them, and handles the next message normally once it has slept (Charles Palmer's update
+  advice, Seeed `dev` 9a217a24). `isSleepRefusal` in `commandRegistry.ts` names the refusals:
+  a command that ended on `SLEEP_REFUSAL`, `aifirmware`'s
+  `Error: cannot read '<path>' for CRC check (<n>)` (its `sleepRefusalRegex`, the card
+  unmounted for the sleep, nothing written to flash), and a `FILE_START` answered
+  `ftx err 6`. `sleepRefusalResends` does the rest for both `runCommandPipeline` and
+  `runFileTransferPipeline`: a Sleep heard since the request went out, which can arrive with
+  the refusal, or the next one within `SLEEP_REFUSAL_WAIT_MS`, then `SLEEP_SETTLE_MS`, then the
+  same request; up to `SLEEP_REFUSAL_MAX_RESENDS` (3), outside the retry budget and the file
+  transfer's session retries. Never on a timer: with no Sleep the refusal stands, and a
+  refusal is never retried by the budget either. Any other reply to a resend ends it as before.
+  Once more was not enough, because the resend wakes the processor and can meet the same window
+  again, and a resend that crosses the camera's final self-test is refused too (Seeed #305).
+  An `ftx err 6` is not always a card problem. It blames the card only when the last final
+  self-test reading (`selfTestCache.getLastFinal`) has bit 11 set, and then the transfer fails
+  at once, with no restart, because a missing card refuses every time: the error is
+  `noSdCard`, which `isSleepRefusal` leaves out. Otherwise it is a sleep refusal, and the last
+  one says the camera went to sleep (#602). Not the latest reading: each restart wakes the
+  camera, which sends its provisional reading before the refusal and its final one after it.
+- **`AI firmware`'s replies are read in `commandRegistry.ts`, never by the update flow.**
+  `aifirmware` resolves `{ kind: 'installed' }` and ends on the other kinds of
+  `AiFirmwareReply`, `crc_mismatch`, `failed` with the firmware's error code, and
+  `cannot_read`, which comes only once the resends after Sleep are used up.
+  `aiFirmwareRefusal(error)` reads which from a mark the command puts on its error, so a
+  caller never matches the error's text (Victor, 4 December 2026). A test's fake camera answers
+  through the command itself, `command.collect(line)` then `command.getResult()`, as the
+  `useFirmwareUpdate` tests do: an error thrown with the right text but no mark reads as nothing.
+- **Two transfers in a row go back to back, with nothing between.** AI firmware before Seeed PR
+  312 goes back to its op8 sleep timer (1 to 2 s) as soon as a transfer ends, so a second file's
+  `FILE_START` has to follow the first's `ftx ack end` at once, or meet a processor on its way to
+  sleep. The AI update (#627) downloads both images and reads `ver` first, and passes the
+  reading as `bleFirmwareVersion` so the second transfer sends no `ver` of its own. Firmware with
+  PR 312 stays awake 10 s after a transfer.
 - **The focus lens forgets its position when the AI processor sleeps.** `AI vcm` only holds
   while the processor is awake, because the camera powers off with it, so a photo at a lens
   position must follow its `vcm` inside one keepAwake hold. Below about 256 the lens does not
   move at all (bench, 6 October 2026). The Device Check judges focus by JPEG size, see
-  [Device-Check.md](../../../documentation/resources/Device-Check.md).
+  [Device-Check.md](../../../documentation/resources/Device-Check.md). The Focus Test (#614)
+  follows each `vcm` with its photo and that photo's transfer, which keeps the processor awake to
+  the next position, and takes its hold before the camera switch or a sleep: op8 only sets the
+  timer of the next wake.
 - **To measure light, do not take a photo.** `AI light` is about a second, no JPEG, no flash and
   no transfer, against 13 to 50 s for a capture. It is **two-phase**, because the command's reply
   is only an acknowledgement and the reading arrives afterwards as unsolicited telemetry, so the
@@ -255,4 +358,5 @@ day are in [traps.md](traps.md).
 - **A three-way bench log is three different viewpoints, not one.** The Himax and nRF console
   legs show what those processors did; only the `app` leg shows what reached the phone. Reading
   a firmware console line and assuming the app got it is how a parser for that Sleep broadcast
-  almost got built. Confirm against the `app` leg before designing on it.
+  almost got built. Confirm against the `app` leg before designing on it. To keep a bench
+  finding fixed, replay its excerpt in Jest, as [tooling.md](tooling.md) describes.

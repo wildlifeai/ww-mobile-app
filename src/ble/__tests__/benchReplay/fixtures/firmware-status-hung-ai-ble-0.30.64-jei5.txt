@@ -1,0 +1,20 @@
+# Bench replay fixture, from scripts/bench-log-to-replay.js
+# Source: 2026-12-03_pr308-jei5/nrf.log, 11:48:12.000 to 11:48:44.200
+# What: Engineer Console > Flows > FIRMWARE_STATUS on WILD-JEI5 (BLE 0.30.64), with the AI
+# processor hung on purpose by `AI simfault noreply` (Seeed PR 308 bench). The BLE processor
+# answers `ver`, then waits 10 s for each `AI ver` it passes on, says "AI processor not
+# responding", and sends the `AI ver` it held next. The bench ran two checks at once; the
+# second check's `ver` and `AI ver` pair are cut, and so is everything after the second line.
+# Moved (#615): the app's own resend of `AI ver` went out at 8.648, when its 8 s timer beat the
+# line (as on WILD-RKDD on 5 December 2026, bench-logs/2026-12-05_m615-rkdd). The app now waits
+# for the line and sends `AI ver` once more on it, so the resend sits just after the line. The
+# second line keeps its bench time: the BLE processor sent the held resend on at the first line
+# and gave up on it 10 s later, as it does with a resend that arrives then.
+#
+# Seconds from the first step; ">" the app writes, "<" the camera sends.
+   0.000 > ver
+   0.000 < WW500-C02 V 00.30.64 08:21:46 Nov 29 2026
+   0.615 > AI ver
+  10.719 < AI processor not responding
+  10.800 > AI ver
+  20.799 < AI processor not responding

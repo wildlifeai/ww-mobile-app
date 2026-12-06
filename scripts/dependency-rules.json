@@ -28,8 +28,7 @@
   },
   "blockedPackages": {},
   "overrideRequirements": {
-    "react": "19.1.0",
-    "react-test-renderer": "19.1.0"
+    "react": "19.1.0"
   },
   "sdkCompatibility": {
     "54": {

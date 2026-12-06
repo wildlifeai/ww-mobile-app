@@ -9,8 +9,8 @@ import * as transport from '../../transport';
  * The two replies the AI firmware of Seeed PR #275 adds (#476), through the
  * real router, transport and pipeline, with only the BLE write simulated:
  * a capture the camera abandoned ends the command at once with its reason,
- * and a command refused between a cold boot and the first sleep is sent once
- * more after the next Sleep.
+ * and a command refused between a cold boot and the first sleep is sent again
+ * after the next Sleep.
  */
 
 jest.mock('../../transport', () => ({
@@ -123,14 +123,18 @@ describe('a command refused before the first sleep (#476)', () => {
     expect(mockWrite).toHaveBeenCalledTimes(2);
   });
 
-  it('sends it once more only', async () => {
+  // Three resends since 4 December 2026, each after its own Sleep; the counts
+  // are in sleepRefusalResends.test.ts
+  it('sends it again three times at most', async () => {
     answerWrites([
       [[20, REFUSAL], [80, 'Sleep']],
-      [[20, REFUSAL], [80, 'Sleep']],
+      [[20, GOING_TO_SLEEP], [80, 'Sleep']],
+      [[20, GOING_TO_SLEEP], [80, 'Sleep']],
+      [[20, GOING_TO_SLEEP], [80, 'Sleep']],
     ]);
 
-    await expect(run(() => commandRegistry.capture(1, 500))).rejects.toThrow(REFUSAL);
-    expect(mockWrite).toHaveBeenCalledTimes(2);
+    await expect(run(() => commandRegistry.capture(1, 500))).rejects.toThrow(GOING_TO_SLEEP);
+    expect(mockWrite).toHaveBeenCalledTimes(4);
   });
 
   it('gives up with the refusal when no Sleep comes', async () => {

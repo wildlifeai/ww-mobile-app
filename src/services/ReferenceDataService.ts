@@ -369,8 +369,10 @@ class ReferenceDataService {
             throw new Error(`AI model "${model.name}" has no model_family_id. Cannot determine firmware ID.`)
         }
 
-        // Query the family from local WatermelonDB
-        const family = await database.get<AiModelFamily>('ai_model_families').find(model.modelFamilyId)
+        // find rejects on a missing row instead of returning null (#605)
+        const family = await database.get<AiModelFamily>('ai_model_families')
+            .find(model.modelFamilyId)
+            .catch(() => null)
 
         if (!family) {
             throw new Error(`AI model family ${model.modelFamilyId} not found locally. Sync may be stale.`)

@@ -8,7 +8,7 @@ import { useDevicePreDeploymentChecks } from '../../../hooks/useDevicePreDeploym
 import { useAppSelector } from '../../../redux'
 import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
 import { DeviceService } from '../../../services/DeviceService'
-import { registerCamera } from '../../../services/cameraRegistration'
+import { fillDeviceEui, registerCamera } from '../../../services/cameraRegistration'
 import { createBleSession } from '../../../ble/session/createBleSession'
 import { selectCurrentOrganisation } from '../../../redux/slices/authSlice'
 import { DeploymentService } from '../../../services/DeploymentService'
@@ -23,6 +23,7 @@ import { useAutoConnectStateMachine } from './useAutoConnectStateMachine'
 import { useScanLoop } from '../../../hooks/useScanLoop'
 import { waitForInitialSync } from '../../../services/SyncBarrier'
 import { isKnownOffline } from '../../../services/connectivityWatch'
+import { cameraGpsNote, checkCameraGpsOnConnect } from '../../../ble/workflows/cameraGps'
 
 
 
@@ -279,6 +280,10 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                             return
                         }
                         if (registration.kind === 'registered') dbDevice = registration.device
+                    } else {
+                        // A camera registered before 0.0.72 has no DevEUI on its
+                        // record: read it now, a failure only logged (#620)
+                        await fillDeviceEui(dbDevice, createBleSession(connectedDevice), user?.id)
                     }
 
                     await addLog('Finding the state of the device...')
@@ -327,7 +332,20 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                                         await disconnectDevice(device)
                                         return
                                     }
-                                    
+
+                                    // The one write on connection: the camera's GPS back to the deployment's (#601)
+                                    const gpsNote = initResult.success ? cameraGpsNote(await checkCameraGpsOnConnect(
+                                        createBleSession(connectedDevice),
+                                        activeDeployment,
+                                        !!projectAccess.record_gps_in_images,
+                                        { isCancelled, onStep: addLog },
+                                    )) : null
+                                    if (isCancelled()) {
+                                        log('[handleDeviceSelect] Operation cancelled after the GPS check, aborting')
+                                        await disconnectDevice(device)
+                                        return
+                                    }
+
                                     const initPayload: InitPayload = {
                                         batteryLevel: null,
                                         sdCardStatus: null,
@@ -337,7 +355,8 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                                         initErrors: {
                                             setUtc: initResult.errors?.setUtc,
                                             deviceHealth: initResult.errors?.deviceHealth || []
-                                        }
+                                        },
+                                        connectNotes: gpsNote ? [gpsNote] : undefined,
                                     }
 
                                     autoConnect.transition(device.id, 'ACCEPTED')

@@ -99,3 +99,13 @@ export const mayUpdateDeployment = (
  */
 export const mayUpdateProject = (roles: RoleRow[], projectId: string, now = Date.now()): boolean =>
 	isWwAdmin(live(roles, now)) || projectRoleIn(roles, projectId, now) === 'project_admin'
+
+/**
+ * May correct a deployment's location, open or ended, whoever started it
+ * (#601): `set_deployment_location` asks `has_project_role(project,
+ * 'project_member')` of the caller (ww-backend `functions/62_set_deployment_location.sql`),
+ * the same rule as starting one. A viewer, or an organisation manager with no
+ * role in the project, may not.
+ */
+export const mayCorrectDeploymentLocation = (roles: RoleRow[], projectId: string, now = Date.now()): boolean =>
+	mayCreateDeployment(roles, projectId, now)

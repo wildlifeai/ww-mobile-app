@@ -69,11 +69,13 @@ jobs:
 
       - name: Check test coverage threshold
         run: |
-          # A ratchet, not a target. Set just under the measured figure so it can
-          # only move up: 56.17% statements on 23 October 2026, floor 50. Raise
-          # the floor by hand when coverage has genuinely climbed. The figure is
-          # read from the json-summary of the run above, not from a second run.
-          FLOOR=50
+          # A ratchet, not a target. Set under the measured figure so it can only
+          # move up: 60.28% statements on 1 December 2026, and 64.87% once the
+          # outbox, device settings, camera switch, firmware update and reference
+          # data had their tests, floor 58. Raise the floor by hand when coverage
+          # has genuinely climbed. The figure is read from the json-summary of
+          # the run above, not from a second run.
+          FLOOR=58
           ACTUAL=$(node -p "require('./coverage/coverage-summary.json').total.statements.pct")
           echo "statement coverage: ${ACTUAL}% (floor ${FLOOR}%)"
           awk -v a="$ACTUAL" -v f="$FLOOR" 'BEGIN { exit (a < f) }' || {

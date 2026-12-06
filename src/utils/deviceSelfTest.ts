@@ -71,7 +71,15 @@ export interface SelfTestIssue {
  * again, which is all the messages said until #325, cannot clear it.
  */
 export const SD_CARD_POWER_CYCLE_HINT =
-    'Insert or reseat a FAT32 card, then power cycle the camera (unplug it or remove the battery) and reconnect. A card put in while the camera is on is not detected until it restarts.'
+    'Reseat the card, or format it as FAT32 on a computer, or use a new card. Then power cycle the camera (unplug it or remove the battery) and reconnect. A card put in while the camera is on is not detected until it restarts.'
+
+/**
+ * What bit 11 means, for every message that reports it. The AI processor sets
+ * it whenever it cannot mount the card: no card, a card that does not start,
+ * or one with no FAT32 filesystem, such as a card formatted exFAT on a PC or
+ * left blank by a format cut short. The bit cannot tell these apart (#630).
+ */
+export const SD_CARD_UNREADABLE = 'The camera cannot read its SD card: it is missing, unformatted or damaged.'
 
 /**
  * What to do about bit 9, for every message that reports it (#477). On the
@@ -144,8 +152,8 @@ const ISSUE_TABLE: Array<Omit<SelfTestIssue, never>> = [
     {
         bit: SelfTestBit.AI_NO_SD_CARD,
         severity: 'error',
-        title: '💾 SD card missing',
-        hint: `The device cannot store images or settings without one. ${SD_CARD_POWER_CYCLE_HINT}`,
+        title: '💾 SD card missing or unreadable',
+        hint: `${SD_CARD_UNREADABLE} ${SD_CARD_POWER_CYCLE_HINT}`,
     },
     {
         bit: SelfTestBit.AI_CONFIG_DAMAGED,
@@ -262,7 +270,7 @@ const WARNING_TEXT: Record<ReportedBit, string> = {
     [SelfTestBit.AI_NO_MAIN_CAMERA]: 'Main Camera Error (Bit 8)',
     [SelfTestBit.AI_NO_HM0360]: 'Motion Detector Camera Error (Bit 9). Power cycle the camera, and if it persists, check the HM0360 ribbon',
     [SelfTestBit.AI_NO_FLASH]: 'LED Flash Circuit Failure (Bit 10)',
-    [SelfTestBit.AI_NO_SD_CARD]: 'Device has no SD card detected (Bit 11). Power cycle the camera after inserting or reseating a card',
+    [SelfTestBit.AI_NO_SD_CARD]: 'No SD card the camera can read (Bit 11): missing, unformatted or damaged. Power cycle the camera after inserting or reseating a card',
     [SelfTestBit.AI_CONFIG_DAMAGED]: 'Settings file damaged (Bit 12): the photo counters restarted',
     [SelfTestBit.AI_NN_ERROR]: 'Neural Network Error (Bit 13)',
     [SelfTestBit.AI_NO_BLE]: 'AI processor lost contact with the BLE processor at boot (Bit 14)',

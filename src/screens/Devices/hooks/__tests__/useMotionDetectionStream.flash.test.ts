@@ -87,7 +87,7 @@ describe('useMotionDetectionStream flash', () => {
 
     /** Start a test, IR at 50 % unless told otherwise, and see it acknowledged. */
     const startAcknowledged = async (camera: ReturnType<typeof makeCamera>, flashLed = 2, brightness = 50) => {
-        const rendered = renderHook(() => useMotionDetectionStream({ device: camera.device }))
+        const rendered = await renderHook(() => useMotionDetectionStream({ device: camera.device }))
         await act(async () => {
             const started = rendered.result.current.startTest(1, 1000, 3, flashLed, brightness)
             await settle()
@@ -189,7 +189,7 @@ describe('useMotionDetectionStream flash', () => {
         const first = await startAcknowledged(camera)
         await act(async () => {
             dropLink(camera)
-            first.unmount()
+            await first.unmount()
             await settle()
         })
         flashHold.clear()
@@ -212,7 +212,7 @@ describe('useMotionDetectionStream flash', () => {
         const first = await startAcknowledged(camera)
         await act(async () => {
             dropLink(camera)
-            first.unmount()
+            await first.unmount()
             await settle()
         })
 
@@ -229,7 +229,7 @@ describe('useMotionDetectionStream flash', () => {
         const first = await startAcknowledged(camera)
         await act(async () => {
             dropLink(camera)
-            first.unmount()
+            await first.unmount()
             await settle()
         })
 

@@ -23,7 +23,13 @@ export const useDeepLinking = () => {
 			log("Processing deep link:", url)
 
 			// Parse the URL
-			const { path, queryParams } = Linking.parse(url)
+			const { scheme, hostname, path: urlPath, queryParams } = Linking.parse(url)
+			// To expo-linking a custom scheme's first segment is the host:
+			// wildlifewatcher://reset-password has the host reset-password and no
+			// path, so read the two together (#666). A web link's host is the site.
+			const path = scheme === "http" || scheme === "https"
+				? urlPath
+				: [hostname, urlPath].filter(Boolean).join("/")
 			log("Parsed URL:", { path, queryParams })
 
 			// Parse fragment parameters (Supabase uses # instead of ?)
@@ -63,11 +69,14 @@ export const useDeepLinking = () => {
 
 				if (token && type === "recovery") {
 					log("Navigating to ForgotPassword with token")
+					// A link arrives over whatever screen is open: go back to the
+					// screen if it is already in the stack, as React Navigation 6
+					// did, rather than push a second one (#636)
 					navigation.navigate("ForgotPassword", {
 						token,
 						refreshToken,
 						mode: "reset",
-					})
+					}, { pop: true })
 				} else {
 					log("Token or type missing/invalid, params:", allParams)
 				}
@@ -83,7 +92,7 @@ export const useDeepLinking = () => {
 					log("Email confirmed, navigating to Login")
 					navigation.navigate("Login", {
 						confirmed: true,
-					})
+					}, { pop: true })
 				}
 			}
 		}

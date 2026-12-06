@@ -1837,6 +1837,7 @@ class SupabaseSyncService {
                         rec.lorawanPingMinutes = row.lorawan_ping_minutes ?? DEFAULT_LORAWAN_PING_MINUTES
                         rec.isArchived = row.is_archived ?? false
                         rec.gbifDatasetKey = row.gbif_dataset_key ?? null
+                        rec.restorationSite = row.restoration_site ?? false
                         rec.createdBy = row.created_by || ''
                         rec.modifiedBy = row.modified_by || '';
                         // Use _raw to bypass @readonly check
@@ -1874,6 +1875,7 @@ class SupabaseSyncService {
                         rec.lorawanPingMinutes = row.lorawan_ping_minutes ?? DEFAULT_LORAWAN_PING_MINUTES
                         rec.isArchived = row.is_archived ?? false
                         rec.gbifDatasetKey = row.gbif_dataset_key ?? null
+                        rec.restorationSite = row.restoration_site ?? false
                         rec.createdBy = row.created_by || ''
                         rec.modifiedBy = row.modified_by || '';
                         // Use _raw to bypass @readonly check
@@ -2084,6 +2086,9 @@ class SupabaseSyncService {
                         rec.altitude = row.altitude ?? undefined
                         rec.accuracy = row.accuracy ?? undefined
                         rec.locationDescription = row.location_description ?? undefined
+                        // The last correction, by whom and when (#601)
+                        rec.locationChangedAt = row.location_changed_at ?? null
+                        rec.locationChangedBy = row.location_changed_by ?? null
 
                         rec.cameraLocationImagePaths = row.camera_location_image_paths
                         rec.cameraHeight = row.camera_height ?? undefined
@@ -2142,6 +2147,8 @@ class SupabaseSyncService {
                         rec.altitude = row.altitude ?? undefined
                         rec.accuracy = row.accuracy ?? undefined
                         rec.locationDescription = row.location_description ?? undefined
+                        rec.locationChangedAt = row.location_changed_at ?? null
+                        rec.locationChangedBy = row.location_changed_by ?? null
 
                         rec.cameraLocationImagePaths = row.camera_location_image_paths
                         rec.cameraHeight = row.camera_height ?? undefined

@@ -54,6 +54,7 @@ Direct commands handled by the BLE chip, no `AI` prefix.
 | `battery` | `Battery = 3305mV 100%` | Battery voltage and percentage |
 | `temp` | `Temperature: 23.25C` | The BLE chip's own die temperature, not the air |
 | `selftest` | `Error bits = 0x0000` | Hardware self-test bitmask |
+| `selftest ack <bits>` | `Error bits = 0x0000` | BLE 0.30.64 on: clears the self-test bits the BLE processor keeps until reported (bit 12) that `<bits>`, 4 hex digits, names, and replies with the value after the clear. Older firmware answers `Unrecognised`. Typed only; the app sends it itself once a screen has shown bit 12 (#589) |
 | `get heartbeat` | `heartbeat is 12h` | The nRF's LoRaWAN heartbeat interval. The app also sends it as its BLE keep-alive, because the nRF answers it without waking the Himax. Setting it is *typed only*: `heartbeat 1h` |
 
 #### Clock
@@ -76,7 +77,7 @@ Direct commands handled by the BLE chip, no `AI` prefix.
 
 | Command | Response | Purpose |
 |---------|----------|---------|
-| `get deveui` | `DevEui: 70:B3:D5:7E:D0:07:00:01` / `Failed N` | Read LoRaWAN DevEUI. Registration records it (#536) |
+| `get deveui` | `DevEui: 70:B3:D5:7E:D0:07:00:01` / `Failed N` | Read LoRaWAN DevEUI. Registration records it (#536), and the scanner fills a record with none (#620) |
 | `get appeui` | `AppEui: XX:XX:...` | Read LoRaWAN AppEUI (JoinEUI) |
 | `join` | `Already joined` / `OK` / `OK (one-off join, LoRaWAN is off)` (BLE 0.30.56 on, op32 at 0) / `Wrong state: ...` | Request LoRaWAN join. While LoRaWAN is off it joins once and leaves op32 as it is. Ends in `Joined.` or `Failed to join.` |
 | `ping` | `OK` / `Not joined yet.` / `Busy` / `LoRaWAN is off. Use 'AI setop 32 <minutes>' or 'join'` (BLE 0.30.56 on, op32 at 0) | Send LoRaWAN test packet, a confirmed uplink: `Uplink message acknowledged.` or `Uplink message NOT acknowledged.` follows |
@@ -123,7 +124,6 @@ Commands prefixed with `AI`, routed via BLE to the Himax chip. These interact wi
 | Command | Response | Purpose |
 |---------|----------|---------|
 | `AI dir` | One line per file | List the files in the SD card's current directory |
-| `AI format` | `WARNING: all data on the SD card will be erased. Run 'format' again to confirm...`, then `Formatted OK. Reboot to remount.` / `Format failed (FRESULT N).` | Erase the SD card and format it FAT32. The firmware formats only on a second `format` before the Himax next sleeps, about a second later, too soon for a second tap, so Run sends the second itself once the warning arrives. Reboot the camera afterwards to remount the card |
 
 #### Operational Parameters
 
@@ -165,7 +165,8 @@ so rather than the button failing:
 | `Captured 1 images. Last is` with an old name or none, and no new file | op18 bit 3, `TEST_BIT_SKIP_FILE_CREATION`, was left set by a motion test that did not finish | `AI setop 18 0` |
 | `Capture failed after N of M images: <reason>` | AI firmware from Seeed PR #275 on abandons a capture after a camera datapath fault (`EDM WDT2 timeout`, `No frame`) and no longer retries by itself. N photos were saved | Tap again. The app's own flows show this line instead of waiting out a timeout (#476) |
 | `Error: no captures until after the first sleep.` | The same firmware takes no capture or light check between a cold boot (power-on, RESET, `AI reset`, `AI switchslot`, a firmware update, a reset after a fault) and its first sleep | Wait for `Sleep`, then tap again. The app's own flows do this by themselves (#476) |
-| `Error: going to sleep, try again.` | AI firmware from Seeed #296 takes no capture or light check once it is on its way to sleep, and from Seeed #207 no `setop`, `setdid`, `setgps` or `md` either: its settings are already saved, so nothing was set | The same: wait for `Sleep`, then tap again. The app's own flows do this by themselves (#535) |
+| `About to capture ...`, then `IMAGE task unhandled event 'Image Event Start Capture' in '<state>'` and no photo | The camera was taking its own motion or timelapse photos, and the AI firmware drops a capture that arrives then (WILD-DKOB, 6 December 2026, [Seeed issue 321](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/321), not fixed yet) | Wait for `Sleep`, then tap again. The app's own flows do this by themselves, a temporary workaround until the firmware is fixed |
+| `Error: going to sleep, try again.` | AI firmware from Seeed #296 takes no capture or light check once it is on its way to sleep, and from Seeed #207 no `setop`, `setdid`, `setgps` or `md` either: its settings are already saved, so nothing was set | The same: wait for `Sleep`, then tap again. The app's own flows do this by themselves, after each `Sleep` and three times at most (#535) |
 
 It is a real capture in every other way: it counts toward op19, runs the AI model if one is
 loaded, and when automatic camera switching (op26) is on, its light check can schedule a slot
@@ -196,7 +197,7 @@ The following subset is directly used during deployment:
 | 18 | `TEST_MODE_BITS` | Diagnostic bitmask (bit 1 = `TEST_BIT_SAVE_BMP`, bit 3 = `TEST_BIT_SKIP_FILE_CREATION`). Neither deployment writes it since 21 September 2026; the reset leaves it 0 |
 | 19 | `IMAGES_COUNT` | Total images captured (reset on new deployment) |
 | 20 | `IMAGES_FILE_INDEX` | Image subdirectory counter (reset on new deployment) |
-| 32 | `LORAWAN_PING_MINUTES` | LoRaWAN ping period in minutes, 0 = never join. Factory 720 (12 h), which a reset writes; a deployment writes the project's check-in period (`projects.lorawan_ping_minutes`, set on the website, default 240, #551) or 0 from the project's `lorawan_required`, and records it as `deployments.lorawan_ping_minutes`. Was `CAM_RESOLUTION` before ae_review, so firmware without op34 is never written |
+| 32 | `LORAWAN_PING_MINUTES` | LoRaWAN ping period in minutes, 0 = never join. Factory 720 (12 h), which a reset writes; a deployment writes the project's check-in period (`projects.lorawan_ping_minutes`, set on the website, default 240, #551) or 0 from the project's `lorawan_required`, 0 too for a camera with no DevEUI on its record (#619), and records it as `deployments.lorawan_ping_minutes`. Was `CAM_RESOLUTION` before ae_review, so firmware without op34 is never written |
 | 34 | `FLASH_MODE` | When the flash is armed: 0 = off, 1 = light sensor, 2 = always on, 3 = time of day. Written from the project's `flash_mode`. With op13 it is the gate the firmware's `ledFlashIsActive()` tests, so it also decides whether motion frames get IR light at night |
 | 35 | `FLASH_TOD_START` | Time-of-day mode only: minutes after midnight UTC when the flash turns on |
 | 36 | `FLASH_TOD_DURATION` | Time-of-day mode only: how many minutes it stays on, wrapping past midnight |
@@ -280,8 +281,8 @@ trying to do rather than by the mechanism underneath.
 | Flow | What It Does |
 |------|-------------|
 | `UPDATE_BLE_FIRMWARE` | Nordic DFU update of the nRF: the catalogue's latest, or a `.zip` picked on the phone. |
-| `UPDATE_HIMAX_FIRMWARE` | Himax AI processor update (`AI firmware <file> <0xCRC>`, then `AI reset` and `AI dpd`). Normally flashes **both** camera-variant images, see [Himax-Firmware-Update.md](../resources/Himax-Firmware-Update.md#dual-image-update-camera-variant-pair). An update this phone left part way is finished instead, ending on the camera it started on. |
-| `FIRMWARE_STATUS` | One line per chip, up to date or update available, with Update. With one camera's AI build in the catalogue, the AI line names the camera whose firmware is missing instead ([why](../resources/Himax-Firmware-Update.md#one-cameras-build-only)). An AI update this phone ran that stopped between its two images reads "Update not finished", with Finish update ([why](../resources/Himax-Firmware-Update.md#an-update-that-stopped-between-images)). |
+| `UPDATE_HIMAX_FIRMWARE` | Himax AI processor update. Normally **both** camera-variant images: both sent to the SD card (a file already there with the right CRC is not sent again), then each installed with `AI firmware <file> <0xCRC>` and the camera restarted into it with `AI reset` and `AI dpd` (#627), see [Himax-Firmware-Update.md](../resources/Himax-Firmware-Update.md#dual-image-update-camera-variant-pair). An update this phone left part way is finished instead, ending on the camera it started on. With the Bluetooth firmware older than the catalogue's it installs image 1 and stops for the Bluetooth update, and says so. Advanced's "Send the files again" sends both images even when the card has them (the firmware cannot delete a file). Advanced also flashes one image: a catalogue build's pair, a card file by name, or an `.img` picked on the phone for a test build (#629), named for its build and camera ([how](../resources/Himax-Firmware-Update.md#an-image-from-the-phone)). |
+| `FIRMWARE_STATUS` | One line per chip, up to date or update available, with Update. With one camera's AI build in the catalogue, the AI line names the camera whose firmware is missing instead ([why](../resources/Himax-Firmware-Update.md#one-cameras-build-only)). An AI update this phone ran that stopped between its two images reads "Update not finished", with Finish update ([why](../resources/Himax-Firmware-Update.md#an-update-that-stopped-between-images)). The Bluetooth line shows as soon as `ver` answers. When the BLE processor says `AI processor not responding`, the check stops there and says the AI processor is not answering, with the restart: `reset` and disconnect, or a power cycle, then the camera's middle button (#613). |
 | `MODEL_VALIDATION` | Full AI model lifecycle: validate metadata → download → transfer to SD → `erasemodel` → `loadmodel`. Grouped here rather than under file transfer because the transfer is how it works, not what it is for. |
 
 The firmware screens are reached from the Engineer Console only. The person deploying updates from
@@ -298,6 +299,7 @@ Start Monitoring's **Update software**, see [05-DEVICE-FLOWS.md](./05-DEVICE-FLO
 | Flow | What It Does |
 |------|-------------|
 | `DEVICE_CHECK` | The ship check for a finished unit, about five minutes. It resets the settings to factory defaults and leaves the unit on them. First a restart and its self-test, which flags a camera that does not answer before anything else, then firmware and both camera images, the colour camera and its focus lens, the white flash, battery, clocks, SD card, LEDs, light sensor, motion, the black and white camera and the IR flash. One step per screen while it runs, then a pass, warn or fail per step. The operator confirms the LEDs, both flashes and the framing, and taps while waving for the motion test. See [Device-Check.md](../resources/Device-Check.md). |
+| `FOCUS_TEST` | The colour camera's focus lens on the person's own scene, a minute or two: a photo at each of ten lens codes, most of them where a subject 1 to 5 m away is sharp, shown three to a row under its code, and tap one to see it full size. Says whether the lens moved and marks the sharpest photo. Switches to the colour camera when needed and back at the end, and stops at once on a unit with no colour camera. See [Focus Test Screen](#focus-test-screen). |
 | `DEV_DEPLOYMENT_TEST` | Full deployment with the project's capture method and capture flash chosen on screen (the time-of-day window in local time), plus the camera, pictures per trigger, LED brightness, motion-detection light and AI model, and a button that lights the white LED. See [Dev-Deployment-Guide.md](../resources/Dev-Deployment-Guide.md). |
 | `FILE_TRANSFER_TEST` | Sends a test file to the SD card to exercise the `ftx` pipeline end to end. |
 
@@ -373,6 +375,70 @@ and a gallery. What it sends and in what order is in
 
 > [!NOTE]
 > The flash LED hardware is driven by the Himax AI processor (HX6538), not the nRF52 (WW500). The nRF only stores and forwards the OP values; the Himax reads them from CONFIG.TXT during the capture wake cycle.
+
+### Focus Test Screen
+
+**Screen:** `FocusTestScreen.tsx`, with `useFocusTest.ts`; the steps are
+[`focusTest.ts`](../../src/ble/workflows/focusTest.ts) (#614). It tests only the colour (RP3)
+camera's focus lens: whether it moves at all, and which lens code suits a subject at its real
+distance. Point the camera at the subject and keep both still.
+
+In order:
+
+1. `AI slots`, before anything is written. When both slots hold the black and white image, the
+   screen says the unit has no colour camera and stops, having changed nothing.
+2. The capture pre-flight that Capture Picture runs: op10 to 1 and op18 to 0 when they differ (a
+   camera a stopped deployment turned off, a motion test's no-files bit).
+3. op8 to exactly 3 s through `keepAwake`, as the Device Check holds it. The lens forgets its
+   position when the AI processor sleeps, so each `AI vcm` and its photo must share one wake.
+4. The colour camera. On the black and white image, `useCameraSwitch` boots the other slot, and
+   the new image starts on the 3 s timer. Already on the colour image, a wait for a sleep with
+   nothing sent, since op8 sets the timer of the next wake. An unlabelled other slot is tried, and
+   if it does not start as the colour camera the screen says no colour camera was found.
+5. `AI vcm` at the first code, then 3 warm-up photos (`AI capture 3 500`) so the exposure has
+   settled before the photos that are compared. An image without the lens answers the `AI vcm`
+   with `Unrecognised`, and the test stops there.
+6. At each code of `FOCUS_POSITIONS` in [`lensSweep.ts`](../../src/utils/deviceCheck/lensSweep.ts),
+   in order: `AI vcm <code>`, `AI capture 1 500`, `AI txfile <file>`. The codes are 256, 432 to
+   528 in steps of 16, 640 and 1023, from the desk research for
+   [Seeed issue 309](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/309):
+   by Raspberry Pi's tuning for this lens, 432 to 528 covers about 0.4 m to just past infinity,
+   and a subject 1 to 5 m away is sharpest at about 450 to 480. 256, 640 and 1023 span the rest of
+   the range, so a lens that moves shows it. The bench for that issue may retune them, in that one
+   constant. The transfer keeps the processor awake until the next code. The bench sweep's photos
+   were 29 to 54 KB, so at 5 to 10 KB/s ([Capture-Picture.md](../resources/Capture-Picture.md))
+   the ten take a minute or two. The screen counts them and shows each as it arrives.
+7. The verdict, from each photo's size in its `txfile` reply. The lens moved when the largest
+   photo is at least 1.2 times the smallest, the first of the
+   [Device Check's lens rules](../resources/Device-Check.md#the-lens-rules), over all ten photos.
+   The band's photos can be close in size, but a subject sharp in the band is far out of focus at
+   640 and 1023, so a lens that moves gives the spread there, and a stuck lens gives the same
+   photo at every code. The largest is then marked sharpest
+   ([why size](../resources/Device-Check.md#why-the-numbers-come-from-the-camera-not-the-photo)).
+   Otherwise the screen says the lens did not move and marks no photo. The other rules are not
+   applied: on a person's own scene any code can be the sharpest.
+8. Put back on every way out, Stop, leaving the screen and a failure included: the camera image it
+   started on, op10 and op18 if step 2 changed them, then op8. After a dropped link op8 stays
+   owed to `keepAwake` and is paid at the next hold; the screen names anything else it could not
+   put back.
+
+Stop and leaving the screen end the test before its next photo, as on the Device Check; a photo
+already transferring finishes first. The test leaves the flash alone (op34, op13, op9), so a
+camera set to flash flashes for every photo.
+
+Reading it:
+
+- Each photo is labelled with its lens code, not a distance. The distances above come from
+  Raspberry Pi's tuning and are not yet measured on these modules (Seeed issue 309).
+- Codes up to about 256 hold the lens on its back stop, so 0, 128 and 256 gave the same photo
+  (bench, 6 October 2026). The test starts at 256 for that reason.
+- Photos that all look alike mean a stuck lens or a scene without fine detail. Point the camera at
+  something with texture and run again before calling the lens stuck.
+- *The focus lens did not answer (VCM write failed ...)* means the lens driver did not reply.
+
+The code cannot be kept for monitoring yet. The lens forgets it at every sleep, so a
+monitoring photo does not use the code found here
+([Seeed issue 309](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/309)).
 
 ---
 
@@ -536,4 +602,4 @@ All screens use `bleDeviceRef` (a `useRef`) for device state inside timer callba
 | [`useDeviceSettings.ts`](../../src/hooks/useDeviceSettings.ts) | OP enum, factory defaults, quiesce |
 | [`useBleHeartbeat.ts`](../../src/hooks/useBleHeartbeat.ts) | 30s heartbeat mechanism |
 
-*Last Updated: 30 September 2026 (BLE Command Reference checked against firmware `dev`, #300)*
+*Last Updated: 6 December 2026. BLE Command Reference checked against firmware `dev` on 30 September 2026 (#300)*

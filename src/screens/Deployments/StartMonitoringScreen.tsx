@@ -23,6 +23,7 @@ import { FinishProgressDialog } from '../Devices/components/FinishProgressDialog
 import { AdvancedSettingsSection } from './components/AdvancedSettingsSection'
 import { DeploymentMonitorView } from './components/DeploymentMonitorView'
 import { CameraDisconnectedBanner } from './components/CameraDisconnectedBanner'
+import { StartLocationPicker } from './components/StartLocationPicker'
 
 import { useStartDeployment, cameraFirmwareFrom } from './hooks/useStartDeployment'
 import { useFirmwareStatus } from '../Devices/hooks/useFirmwareStatus'
@@ -30,7 +31,7 @@ import { useSoftwareState } from './hooks/useSoftwareState'
 import { useModelOnPhone } from '../../hooks/useOfflineFiles'
 import { ExtendedPeripheral } from '../../redux/slices/devicesSlice'
 import { resolveProjectFlash, shortFlashLabel } from '../../utils/projectFlash'
-import { SD_CARD_POWER_CYCLE_HINT, HM0360_POWER_CYCLE_HINT, NIGHT_SENSOR_WARNING } from '../../utils/deviceSelfTest'
+import { SD_CARD_POWER_CYCLE_HINT, SD_CARD_UNREADABLE, HM0360_POWER_CYCLE_HINT, NIGHT_SENSOR_WARNING } from '../../utils/deviceSelfTest'
 import { shortBurstLabel } from '../../utils/projectBurst'
 import { motionSensitivityLabel } from '../../utils/motionSensitivityLabel'
 
@@ -72,6 +73,7 @@ export const StartMonitoringDetailsStep = () => {
         // DFU control
         isDfuInProgress,
         connectionLost, isReconnecting, reconnectFailed, handleReconnect,
+        locationPrompt,
     } = useStartDeployment({ deviceId, bleDeviceId, projectId, navigation, initPayload })
     const connectedCamera = bleDevice?.connected ? bleDevice : undefined
 
@@ -239,12 +241,12 @@ export const StartMonitoringDetailsStep = () => {
                         <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
                             <WWIcon source="alert-octagon" size={24} color="#C62828" />
                             <Text variant="titleSmall" style={{ color: '#C62828', marginLeft: 8, flex: 1, fontWeight: 'bold' }}>
-                                {hasSdCardError ? 'No SD Card' : hasCameraError ? 'Critical AI Processor Error' : 'AI Processor Not Responding'}
+                                {hasSdCardError ? 'SD Card Missing or Unreadable' : hasCameraError ? 'Critical AI Processor Error' : 'AI Processor Not Responding'}
                             </Text>
                         </View>
                         <Text variant="bodySmall" style={{ color: '#C62828', marginBottom: 8 }}>
                             {hasSdCardError
-                                ? `The device reports no SD card. Every image and setting a deployment writes goes to the card, so monitoring cannot start without one. ${SD_CARD_POWER_CYCLE_HINT}`
+                                ? `${SD_CARD_UNREADABLE} Every image and setting a deployment writes goes to the card, so monitoring cannot start without one. ${SD_CARD_POWER_CYCLE_HINT}`
                                 : hasCameraError
                                     ? `The AI processor has reported a critical camera or hardware error. Starting monitoring is blocked. ${hasNightSensorError ? HM0360_POWER_CYCLE_HINT : 'Please check the camera module connections or hardware configuration.'}`
                                     : 'The AI processor (camera module) did not wake up after multiple attempts. The device cannot start monitoring without it. Please go back and try reconnecting to the device.'}
@@ -378,7 +380,7 @@ export const StartMonitoringDetailsStep = () => {
                 {/* Motion projects only: test the detector where the camera points */}
                 <MotionTestAction device={connectedCamera} project={project} onShowHelp={showHelp} />
 
-                {project?.lorawan_required ? <LoRaWANAction device={connectedCamera} onShowHelp={showHelp} /> : null}
+                {project?.lorawan_required ? <LoRaWANAction device={connectedCamera} deviceEui={device?.deviceEui} onShowHelp={showHelp} /> : null}
                 </FieldGroup>
 
                 {/* What the person records about the site */}
@@ -456,6 +458,8 @@ export const StartMonitoringDetailsStep = () => {
                 successTitle="Monitoring Started"
                 hideOkButton={true}
             />
+
+            <StartLocationPicker prompt={locationPrompt} />
         </WWScreenView>
     )
 }

@@ -37,6 +37,14 @@ export interface ProjectFormData {
 }
 
 /**
+ * The archive confirmation's words. A project admin unarchives it from Settings
+ * on the website (ww-website#657), so the app points there (Victor, 4 December
+ * 2026, #642).
+ */
+export const ARCHIVE_CONFIRM_MESSAGE =
+	"Archiving hides this project and stops uploads and AI runs into it. To unarchive it, open Settings on wildlifewatcher.ai."
+
+/**
  * Asks before archiving and resolves with the answer, so the save can wait for
  * it. Dismissing the alert counts as Cancel.
  */
@@ -44,7 +52,7 @@ const confirmArchive = (): Promise<boolean> =>
 	new Promise((resolve) => {
 		Alert.alert(
 			"Archive Project",
-			"Are you sure you want to archive this project? To unarchive projects you will need to contact the Wildlife Watcher team.",
+			ARCHIVE_CONFIRM_MESSAGE,
 			[
 				{ text: "Cancel", style: "cancel", onPress: () => resolve(false) },
 				{ text: "Continue", style: "destructive", onPress: () => resolve(true) },

@@ -65,8 +65,9 @@ file is the list of things that look like an app bug and are not, and the revers
   camera, not a build. And a second `AI firmware` in the same wake as the first writes the slot
   the camera is running from, because `firmware` targets the slot opposite the selector, which has
   already moved. `AI slots`' "Active slot" is that selector, the slot that boots next. The pair
-  update restarts the camera after each image and checks `AI slots` before each write, and the
-  phone that ran it keeps a record so it can be finished; see
+  update sends both images to the card first, then restarts the camera after each install and
+  checks `AI slots` before each write, and the phone that ran it keeps a record so it can be
+  finished; see
   [Himax-Firmware-Update.md](../../../documentation/resources/Himax-Firmware-Update.md#an-update-that-stopped-between-images).
 - **A selected flash does not mean a flash.** op13 only picks the LED and op34 the mode, and
   op25, the last light verdict, gates the flash only in the light-sensor mode (op34 = 1). In
@@ -119,9 +120,26 @@ file is the list of things that look like an app bug and are not, and the revers
   blocker up, and repeating `selftest` will never clear it. Only a cold boot will. Expect the
   same in the field whenever anyone swaps a card without cutting power. Since #325 every message
   that reports bit 11 tells the operator to power cycle, using `SD_CARD_POWER_CYCLE_HINT` in
-  `utils/deviceSelfTest.ts`; a new one should use it too. Bit 9 is the same story: an HM0360
+  `utils/deviceSelfTest.ts`; a new one should use it too. Bit 11 is also a card with no FAT32
+  filesystem, formatted exFAT on a PC or left blank by a format the AI watchdog cut short (Seeed
+  #313), which no power cycle fixes: since #630 the messages say missing, unformatted or damaged
+  (`SD_CARD_UNREADABLE`), and `SD_CARD_POWER_CYCLE_HINT` says to format it as FAT32 on a
+  computer or use a new card. The app does not format cards: the camera's format outlasts the
+  BLE processor's 10 s, and stays a bench command (ww-hardware PR 100). With no card mounted
+  the AI processor has no card commands either (`info`, `dir`, `crc` are added only on a mount,
+  Seeed `fatfs_task.c`): they answer `Unrecognised`, which is the card, not an AI fault. Bit 9
+  is the same story: an HM0360
   that did not start at power-on (Seeed #57) survives an AI restart, since the sensor stays
   powered, so every bit 9 message leads with the power cycle (`HM0360_POWER_CYCLE_HINT`, #477).
+- **A `join` can leave the BLE processor deaf until a power cycle.** WILD-JEI5, 3 December
+  2026: Start Monitoring's LoRaWAN test sent `join`, the camera joined The Things Network, the
+  credentials request that follows got no answer from the server's webhook, and the nRF ended in
+  its RESET state (ww-hardware `stateMachine.c`, `handleEventsForReset`, ww-hardware #97). There
+  it drops `ping`, `join`, the LoRaWAN config and `reset`: the next deployment's `setop 32 240`
+  set no LoRaWAN and nothing said so. The app's side (#619): a camera with no DevEUI on its
+  record is sent no `ping` or `join` (`testLorawan` takes the record's DevEUI) and is deployed
+  with op32 0 (`deploymentLorawanOn`). A new path that sends `join` or turns op32 on goes
+  through those two. A camera with a DevEUI can still end up there; that is the firmware's.
 - **Ignore the battery percentage on a bench unit, it is reading the USB rail.** A WW500 powered
   over USB on the bench reports numbers like `Battery = 3076mV 2%` that say nothing about any
   cell, so a low reading there is not a reason to stop, charge anything or doubt a result.
@@ -160,12 +178,31 @@ file is the list of things that look like an app bug and are not, and the revers
 
 ## Screens and navigation
 
+- **Every expo-location request can open Google's "turn on Location Accuracy" dialog.** With
+  Google Location Accuracy off, `getCurrentPositionAsync` and `watchPositionAsync` show it unless
+  the call passes `mayShowUserSettingsDialog: false`, and a No, thanks fails the request. A hook
+  that retries on failure then shows it again at once: the Map tab looped that way until #660
+  (6 December 2026), and only Turn on got out. The Map tab now never asks, and
+  `useGPSLocation` asks at most once per screen, on its first high-accuracy request. A new
+  location request passes `false` unless it is that one.
 - **The stack's header is `components/NavigationBar.tsx`, not the native one, so a header
   option it does not render is dropped without a warning.** `headerRight` was dropped that
   way until 21 September 2026 (#302): the screen set it, the type-check passed, and the phone
   showed nothing. `headerTitleAlign: 'left'` was ignored the same way. Both are honoured now;
   anything else (`headerTitle` components, `headerStyle`) still has to be added there before a
   screen can rely on it. Check the phone, not the option name.
+- **Since React Navigation 7 (#636, December 2026) `navigate` pushes a screen that is already
+  in the stack instead of going back to it.** A `navigate` whose target can be lower in the
+  stack passes `{ pop: true }`; without it a drawer link or a `wildlifewatcher://` link pushed
+  a second Home, with a second scanner. Which calls need it, and the launch crash a stale
+  `initialRouteName` causes in 7, are in
+  [01-TECHNOLOGY-STACK.md](../../../documentation/onboarding/01-TECHNOLOGY-STACK.md#navigate-goes-back-only-when-asked).
+- **expo-linking's `parse` reads a custom scheme's first segment as the host, not the path.**
+  `wildlifewatcher://reset-password` parses as host `reset-password` and path `null`, so
+  `useDeepLinking` reads a custom scheme's host and path together; deciding on `path` alone
+  left that link opening nothing (#666). A web link's host is the site, so it reads the path
+  only. `useDeepLinking.test.ts` fakes `parse` and cannot show it; `linking.test.tsx` uses the
+  real one.
 - **The "Offline Mode" banner is drawn once, above the navigation, so never add one to a
   screen.** `OfflineAwareRoot` in `components/ui/OfflineIndicator.tsx` renders it under the status
   bar and puts the navigation in a nested `SafeAreaProvider`, which measures insets for its own
@@ -179,6 +216,13 @@ file is the list of things that look like an app bug and are not, and the revers
   `services/connectivityWatch.ts` at that moment instead of following the connection. A storage
   download has no time limit, so code deciding whether to try one asks `isKnownWithoutInternet()`,
   which also counts a connection NetInfo found reaches nothing.
+- **A `KeyboardAvoidingView` under the header pads too little unless it is told where it
+  starts.** It compares its frame, measured against its parent, with the keyboard's top in the
+  window, so below the header (and offline, the banner too) it misses by their height. The end
+  notes page lifted its buttons over 100 points short and the keyboard hid Confirm Stop on iOS,
+  where Return in a multiline box adds a line and nothing closed it (#610, December 2026). Use
+  `WWScreenView`, or give the avoider its top in the window as `keyboardVerticalOffset`
+  (`measureInWindow`, as `DeploymentMonitorView` does) and close the keyboard on a tap outside.
 - **A paper `Menu` that re-opens with the arrow up and nothing drawn is
   `patches/react-native-paper+5.14.5.patch`, not the screen.** Every `WWSelect` is a
   `react-native-paper-dropdown` over paper's `Menu`, and on Android (Fabric) the Menu's close
@@ -354,7 +398,7 @@ file is the list of things that look like an app bug and are not, and the revers
   `--listTests` counts every test file on disk. `--testMatch` takes every argument after it as
   another glob, so a file path appended after it runs the whole suite; to run one file, make its
   name the glob, or filter with `--testPathPattern "<name>|<name>"`, a flag, which it does not
-  swallow (28 November 2026). In the main checkout Jest also picks
+  swallow (28 November 2026), or put `--` between the globs and the paths (30 November 2026). In the main checkout Jest also picks
   up the worktrees' copies of every test, so add `--modulePathIgnorePatterns=<rootDir>/.claude/`
   **after** any test paths: the option swallows the paths that follow it and silently turns
   them into ignore patterns. An isolated agent may not run git against another worktree

@@ -1,7 +1,7 @@
 import { rxRouter } from '../rxRouter';
 import { bleTransport } from '../bleTransportController';
 import { runCommandPipeline } from '../runCommandPipeline';
-import { commandRegistry } from '../commandRegistry';
+import { AI_REPLY_BACKSTOP_MS, commandRegistry } from '../commandRegistry';
 import { bleEventBus } from '../eventBus';
 import { streamRegistry } from '../../session/createBleSession';
 import * as transport from '../../transport';
@@ -40,7 +40,7 @@ describe('Simulated Transport Resiliency', () => {
     mockWrite.mockImplementation(async (_periph, payload) => {
       expect(payload).toBe('battery');
       
-      const chunks = ["bat", "tery ", "is 8", "5", "%\n"];
+      const chunks = ["Bat", "tery = 31", "58mV 8", "5", "%\n"];
       
       (async () => {
         for (const chunk of chunks) {
@@ -64,7 +64,7 @@ describe('Simulated Transport Resiliency', () => {
     
     mockWrite.mockImplementation(async (_periph, _payload) => {
       setTimeout(() => {
-        rxRouter.handleIncomingBytes(DEVICE_ID, Buffer.from("battery is 42%\n"));
+        rxRouter.handleIncomingBytes(DEVICE_ID, Buffer.from("Battery = 3158mV 42%\n"));
       }, 1500);
       return true;
     });
@@ -82,9 +82,9 @@ describe('Simulated Transport Resiliency', () => {
     streamRegistry.registerStream(DEVICE_ID, mockStreamCallback);
 
     mockWrite.mockImplementation(async (_periph, _payload) => {
-      const textPart1 = Buffer.from("batt");
+      const textPart1 = Buffer.from("Batt");
       const binaryFrame = Buffer.from([0x06, 0x01, 0x03, 0xAA, 0xBB, 0xCC]);
-      const textPart2 = Buffer.from("ery is 99%\n");
+      const textPart2 = Buffer.from("ery = 3158mV 99%\n");
 
       (async () => {
         await sleep(10);
@@ -172,7 +172,9 @@ describe('Simulated Transport Resiliency', () => {
       await sleep(20);
       expect(batteryWrites()).toHaveLength(1);
       expect(bleEventBus.listenerCount('textLine')).toBe(1);
-      expect(bleEventBus.listenerCount('deviceSignal')).toBe(1);
+      // The command's own, and the pipeline's watch for a Sleep that would
+      // answer a sleep refusal (sleepRefusalResends)
+      expect(bleEventBus.listenerCount('deviceSignal')).toBe(2);
 
       cancel(ac);
       await expect(promise).rejects.toThrow(message);
@@ -185,7 +187,7 @@ describe('Simulated Transport Resiliency', () => {
 
       // And the queue is free for the next command.
       mockWrite.mockImplementation(async () => {
-        rxRouter.handleIncomingBytes(DEVICE_ID, Buffer.from('battery is 77%\n'));
+        rxRouter.handleIncomingBytes(DEVICE_ID, Buffer.from('Battery = 3158mV 77%\n'));
         return true;
       });
       await expect(
@@ -339,12 +341,16 @@ describe('Simulated Transport Resiliency', () => {
   // Seen on hardware: the retry arrived 8s late, by which time the device state
   // had changed and the wait had already expired.
   test('AI light is not retried when the acknowledgement never arrives', async () => {
+    jest.useFakeTimers();
     const mockWrite = transport.writeToDevice as jest.Mock;
     mockWrite.mockImplementation(async () => true);   // device stays silent
 
-    await expect(
-      bleTransport.enqueue(() => runCommandPipeline(peripheral, commandRegistry.light))
-    ).rejects.toThrow(/timeout/i);
+    // An AI command waits for its reply or "AI processor not responding"
+    // until AI_REPLY_BACKSTOP_MS (#615)
+    const outcome = bleTransport.enqueue(() => runCommandPipeline(peripheral, commandRegistry.light));
+    outcome.catch(() => {});
+    await jest.advanceTimersByTimeAsync(AI_REPLY_BACKSTOP_MS * 3);
+    await expect(outcome).rejects.toThrow(/timeout/i);
 
     // Counted by payload rather than by total calls: earlier tests in this file
     // can leave a straggler queued that dispatches during this one, and a bare

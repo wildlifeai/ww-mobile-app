@@ -1,7 +1,7 @@
 import { Alert } from 'react-native'
 import { renderHook, act } from '@testing-library/react-native'
 
-import { useProjectDetails, ProjectFormData } from '../useProjectDetails'
+import { useProjectDetails, ProjectFormData, ARCHIVE_CONFIRM_MESSAGE } from '../useProjectDetails'
 
 const mockUpdateProject = jest.fn()
 const mockRefetch = jest.fn()
@@ -51,9 +51,9 @@ const form = (overrides: Partial<ProjectFormData> = {}): ProjectFormData => ({
 type AlertButton = { text: string; onPress?: () => void }
 
 /** Press one button of the most recent Alert.alert call. */
-const press = (alert: jest.SpyInstance, text: string) => {
+const press = async (alert: jest.SpyInstance, text: string) => {
     const buttons = alert.mock.calls[alert.mock.calls.length - 1][2] as AlertButton[]
-    act(() => buttons.find((b) => b.text === text)!.onPress!())
+    await act(() => buttons.find((b) => b.text === text)!.onPress!())
 }
 
 describe('useProjectDetails.handleSave', () => {
@@ -71,7 +71,7 @@ describe('useProjectDetails.handleSave', () => {
         mockRefetch.mockImplementation(() => {
             throw new Error('Cannot refetch a query that has not been started yet.')
         })
-        const { result } = renderHook(() => useProjectDetails('project-1', true))
+        const { result } = await renderHook(() => useProjectDetails('project-1', true))
 
         let saved!: boolean
         await act(async () => {
@@ -84,7 +84,7 @@ describe('useProjectDetails.handleSave', () => {
 
     it('shows Update Failed and resolves false when the write fails', async () => {
         mockUpdateProject.mockReturnValue({ unwrap: () => Promise.reject(new Error('disk full')) })
-        const { result } = renderHook(() => useProjectDetails('project-1', true))
+        const { result } = await renderHook(() => useProjectDetails('project-1', true))
 
         let saved!: boolean
         await act(async () => {
@@ -96,7 +96,7 @@ describe('useProjectDetails.handleSave', () => {
     })
 
     it('saves an ordinary edit without asking', async () => {
-        const { result } = renderHook(() => useProjectDetails('project-1', true))
+        const { result } = await renderHook(() => useProjectDetails('project-1', true))
 
         let saved!: boolean
         await act(async () => {
@@ -127,18 +127,23 @@ describe('useProjectDetails.handleArchive', () => {
         mockUpdateProject.mockReturnValue({ unwrap: () => Promise.resolve(mockProject) })
     })
 
+    it('points to Settings on the website to unarchive (#642)', () => {
+        expect(ARCHIVE_CONFIRM_MESSAGE).toContain('Settings on wildlifewatcher.ai')
+        expect(ARCHIVE_CONFIRM_MESSAGE).not.toContain('contact')
+    })
+
     it('waits for the confirmation and archives only after Continue', async () => {
-        const { result } = renderHook(() => useProjectDetails('project-1', true))
+        const { result } = await renderHook(() => useProjectDetails('project-1', true))
 
         let archived!: Promise<boolean>
-        act(() => {
+        await act(() => {
             archived = result.current.handleArchive()
         })
 
-        expect(alert).toHaveBeenCalledWith('Archive Project', expect.any(String), expect.any(Array), expect.any(Object))
+        expect(alert).toHaveBeenCalledWith('Archive Project', ARCHIVE_CONFIRM_MESSAGE, expect.any(Array), expect.any(Object))
         expect(mockUpdateProject).not.toHaveBeenCalled()
 
-        press(alert, 'Continue')
+        await press(alert, 'Continue')
 
         await expect(archived).resolves.toBe(true)
         expect(mockUpdateProject).toHaveBeenCalledWith({
@@ -148,13 +153,13 @@ describe('useProjectDetails.handleArchive', () => {
     })
 
     it('writes nothing and resolves false when cancelled', async () => {
-        const { result } = renderHook(() => useProjectDetails('project-1', true))
+        const { result } = await renderHook(() => useProjectDetails('project-1', true))
 
         let archived!: Promise<boolean>
-        act(() => {
+        await act(() => {
             archived = result.current.handleArchive()
         })
-        press(alert, 'Cancel')
+        await press(alert, 'Cancel')
 
         await expect(archived).resolves.toBe(false)
         expect(mockUpdateProject).not.toHaveBeenCalled()
@@ -162,13 +167,13 @@ describe('useProjectDetails.handleArchive', () => {
 
     it('says so and resolves false when the write fails', async () => {
         mockUpdateProject.mockReturnValue({ unwrap: () => Promise.reject(new Error('offline')) })
-        const { result } = renderHook(() => useProjectDetails('project-1', true))
+        const { result } = await renderHook(() => useProjectDetails('project-1', true))
 
         let archived!: Promise<boolean>
-        act(() => {
+        await act(() => {
             archived = result.current.handleArchive()
         })
-        press(alert, 'Continue')
+        await press(alert, 'Continue')
 
         await expect(archived).resolves.toBe(false)
         expect(alert).toHaveBeenCalledWith('Archive Failed', expect.any(String), expect.any(Array))
@@ -186,7 +191,7 @@ describe('useProjectDetails, Record GPS locations in images', () => {
     })
 
     it('loads the value the project holds into the form', async () => {
-        const { result } = renderHook(() => useProjectDetails('project-1', true))
+        const { result } = await renderHook(() => useProjectDetails('project-1', true))
 
         const submitted = jest.fn()
         await act(async () => {
@@ -200,7 +205,7 @@ describe('useProjectDetails, Record GPS locations in images', () => {
     })
 
     it('sends a changed value with the save', async () => {
-        const { result } = renderHook(() => useProjectDetails('project-1', true))
+        const { result } = await renderHook(() => useProjectDetails('project-1', true))
 
         await act(async () => {
             await result.current.handleSave(form({ record_gps_in_images: false }))

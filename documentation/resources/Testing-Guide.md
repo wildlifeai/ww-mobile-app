@@ -92,6 +92,13 @@ export const testDatabase = new Database({ adapter, modelClasses: [...] })
 Without `autosave: false`, `database.unsafeResetDatabase()` also never returns once the
 database has held rows.
 
+### The camera, replayed from the bench
+
+A test of a flow that talks to a WW500 plays back the messages a real camera exchanged on the
+bench, through `tests/setup/helpers/bleReplay.ts`, with fixtures cut from a bench log by
+`scripts/bench-log-to-replay.js`. The tests are in `src/ble/__tests__/benchReplay/`; how to add
+one is in the [testing reference](../../.agents/skills/references/tooling.md).
+
 ---
 
 ## BDD Pattern
@@ -380,7 +387,7 @@ it") has the local commands for the gates.
 
 | Workflow | Runs on | Proves | Gate? |
 |---|---|---|---|
-| Quality Gate Validation | every PR, merge queue | `type-check`, `lint`, `version:check`, `docs:validate`, the type system is not empty, no `console.log` outside the logger, Jest with coverage at or above the 50% floor | gate: `quality-gates (22.x)` and `(24.x)` |
+| Quality Gate Validation | every PR, merge queue | `type-check`, `lint`, `version:check`, `docs:validate`, the type system is not empty, no `console.log` outside the logger, Jest with coverage at or above the 58% floor | gate: `quality-gates (22.x)` and `(24.x)` |
 | Native Build Validation | every PR, merge queue | an Android EAS local build of the `e2e` profile, `E2E Smoke` on an emulator, `expo prebuild` for iOS; `E2E Full` on the `full-e2e` label. A `changes` job skips the expensive steps on a docs-only PR while every check still reports | advisory: a failure shows red, but none of its checks is required on `dev` |
 | Commitlint | every PR, merge queue | conventional commit subjects | gate: `commitlint` |
 | Type Synchronization Validation, Cloud Type Validation | PRs, pushes | `src/types/database.types.ts` matches what `supabase gen types` produces from cloud-dev (PRs into `dev`) or production (PRs into `main`) | gate on `dev`: `Cloud Type Validation Summary`. Nothing is required on `main` |
@@ -569,6 +576,7 @@ The seed users live in ww-backend. How to load them into a Supabase project is i
 
 - **Type Imports**: take anything from `database.types.ts` with `import type`. Babel removes a type-only import, so Jest never parses the generated backend schema. There is no central type index to import from (see the Codebase Guide).
 - **Async assertions**: Always use `waitFor` for UI changes after promises
+- **Await RNTL**: since `@testing-library/react-native` 14, `render`, `renderHook`, `fireEvent`, `act`, `rerender` and `unmount` return promises, so await each one, inside a helper too. The traps that follow from it are in the agent skill's [tooling reference](../../.agents/skills/references/tooling.md).
 - **TestIDs**: Use `testID` props for robust selection (Jest and Maestro)
 - **State reset**: Clear mocks and reset store in `beforeEach`
 - **Error handling**: Test both success and failure paths

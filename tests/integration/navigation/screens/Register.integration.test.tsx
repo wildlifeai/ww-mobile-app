@@ -68,8 +68,8 @@ describe("Register Screen Integration Tests", () => {
 		mockAlert.mockRestore()
 	})
 
-	test("should render registration form correctly", () => {
-		renderWithProviders(<Register />, { store })
+	test("should render registration form correctly", async () => {
+		await renderWithProviders(<Register />, { store })
 
 		expect(screen.getByText("Full Name", { exact: false })).toBeTruthy()
 		expect(screen.getByText("Email", { exact: false })).toBeTruthy()
@@ -82,12 +82,12 @@ describe("Register Screen Integration Tests", () => {
 	})
 
 	test("should validate all required fields", async () => {
-		renderWithProviders(<Register />, { store })
+		await renderWithProviders(<Register />, { store })
 
 		const registerButton = screen.getByTestId("register-button")
 
 		// Submit empty form
-		fireEvent.press(registerButton)
+		await fireEvent.press(registerButton)
 
 		await waitFor(() => {
 			expect(screen.getByText("Name is required")).toBeTruthy()
@@ -98,7 +98,7 @@ describe("Register Screen Integration Tests", () => {
 	})
 
 	test("should validate name field correctly", async () => {
-		renderWithProviders(<Register />, { store })
+		await renderWithProviders(<Register />, { store })
 
 		const nameInput = screen.getByTestId("name-input")
 		const registerButton = screen.getByTestId("register-button")
@@ -106,8 +106,8 @@ describe("Register Screen Integration Tests", () => {
 
 		// Test too short name
 		await act(async () => {
-			fireEvent.changeText(nameInput, "ab")
-			fireEvent.press(registerButton)
+			await fireEvent.changeText(nameInput, "ab")
+			await fireEvent.press(registerButton)
 		})
 
 		await waitFor(() => {
@@ -118,9 +118,9 @@ describe("Register Screen Integration Tests", () => {
 
 		// Test valid name
 		await act(async () => {
-			fireEvent.changeText(nameInput, formValidationCases.name.valid[0])
+			await fireEvent.changeText(nameInput, formValidationCases.name.valid[0])
 			// Clear the error by submitting again with valid input
-			fireEvent.press(registerButton)
+			await fireEvent.press(registerButton)
 		})
 
 		await waitFor(() => {
@@ -132,7 +132,7 @@ describe("Register Screen Integration Tests", () => {
 	})
 
 	test("should validate email field correctly", async () => {
-		renderWithProviders(<Register />, { store })
+		await renderWithProviders(<Register />, { store })
 
 		const emailInput = screen.getByTestId("email-input")
 		const registerButton = screen.getByTestId("register-button")
@@ -140,8 +140,8 @@ describe("Register Screen Integration Tests", () => {
 		// Test invalid email formats
 		for (const invalidEmail of formValidationCases.email.invalid.slice(1)) {
 			// Skip empty string
-			fireEvent.changeText(emailInput, invalidEmail)
-			fireEvent.press(registerButton)
+			await fireEvent.changeText(emailInput, invalidEmail)
+			await fireEvent.press(registerButton)
 
 			await waitFor(() => {
 				expect(screen.getByText("Invalid email address")).toBeTruthy()
@@ -149,10 +149,10 @@ describe("Register Screen Integration Tests", () => {
 		}
 
 		// Test valid email
-		fireEvent.changeText(emailInput, formValidationCases.email.valid[0])
+		await fireEvent.changeText(emailInput, formValidationCases.email.valid[0])
 
 		// Clear the error by submitting again with valid input
-		fireEvent.press(registerButton)
+		await fireEvent.press(registerButton)
 
 		await waitFor(() => {
 			// Email validation error should be gone
@@ -161,15 +161,15 @@ describe("Register Screen Integration Tests", () => {
 	}, 20000)
 
 	test("should validate organization field length", async () => {
-		renderWithProviders(<Register />, { store })
+		await renderWithProviders(<Register />, { store })
 
 		const organizationInput = screen.getByTestId("organization-input")
 		const registerButton = screen.getByTestId("register-button")
 
 		// Test too long organization name
 		const longOrganization = "A".repeat(101)
-		fireEvent.changeText(organizationInput, longOrganization)
-		fireEvent.press(registerButton)
+		await fireEvent.changeText(organizationInput, longOrganization)
+		await fireEvent.press(registerButton)
 
 		await waitFor(() => {
 			expect(
@@ -178,13 +178,13 @@ describe("Register Screen Integration Tests", () => {
 		})
 
 		// Test valid organization
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			organizationInput,
 			formValidationCases.organization.valid[0],
 		)
 
 		// Clear the error by submitting again with valid input
-		fireEvent.press(registerButton)
+		await fireEvent.press(registerButton)
 
 		await waitFor(() => {
 			// Organization validation error should be gone
@@ -197,21 +197,21 @@ describe("Register Screen Integration Tests", () => {
 	})
 
 	test("should validate password field correctly", async () => {
-		renderWithProviders(<Register />, { store })
+		await renderWithProviders(<Register />, { store })
 
 		const passwordInput = screen.getByTestId("password-input")
 		const registerButton = screen.getByTestId("register-button")
 
 		// Fill other required fields to focus on password validation
 
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("email-input"),
 			validRegisterCredentials.email,
 		)
 
 		// Test password too short
-		fireEvent.changeText(passwordInput, "123")
-		fireEvent.press(registerButton)
+		await fireEvent.changeText(passwordInput, "123")
+		await fireEvent.press(registerButton)
 
 		await waitFor(() => {
 			expect(
@@ -220,10 +220,10 @@ describe("Register Screen Integration Tests", () => {
 		})
 
 		// Test valid password
-		fireEvent.changeText(passwordInput, formValidationCases.password.valid[0])
+		await fireEvent.changeText(passwordInput, formValidationCases.password.valid[0])
 
 		// Clear the error by submitting again with valid input
-		fireEvent.press(registerButton)
+		await fireEvent.press(registerButton)
 
 		await waitFor(() => {
 			// Password validation error should be gone
@@ -234,39 +234,39 @@ describe("Register Screen Integration Tests", () => {
 	})
 
 	test("should validate password confirmation matching", async () => {
-		renderWithProviders(<Register />, { store })
+		await renderWithProviders(<Register />, { store })
 
 		const passwordInput = screen.getByTestId("password-input")
 		const confirmPasswordInput = screen.getByTestId("confirm-password-input")
 		const registerButton = screen.getByTestId("register-button")
 
 		// Fill valid form data except password confirmation
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("name-input"),
 			validRegisterCredentials.name,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("email-input"),
 			validRegisterCredentials.email,
 		)
-		fireEvent.changeText(passwordInput, validRegisterCredentials.password)
-		fireEvent.changeText(confirmPasswordInput, "differentpassword")
+		await fireEvent.changeText(passwordInput, validRegisterCredentials.password)
+		await fireEvent.changeText(confirmPasswordInput, "differentpassword")
 
 		// Submit form
-		fireEvent.press(registerButton)
+		await fireEvent.press(registerButton)
 
 		await waitFor(() => {
 			expect(screen.getByText("Passwords do not match")).toBeTruthy()
 		})
 
 		// Fix password confirmation
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			confirmPasswordInput,
 			validRegisterCredentials.password,
 		)
 
 		// Clear the error by submitting again with matching passwords
-		fireEvent.press(registerButton)
+		await fireEvent.press(registerButton)
 
 		await waitFor(() => {
 			// Password match error should be gone
@@ -277,33 +277,33 @@ describe("Register Screen Integration Tests", () => {
 	test("should handle successful registration with immediate login", async () => {
 		mockAuthSuccess()
 
-		renderWithProviders(<Register />, { store })
+		await renderWithProviders(<Register />, { store })
 
 		// Fill form
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("name-input"),
 			validRegisterCredentials.name,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("email-input"),
 			validRegisterCredentials.email,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("organization-input"),
 			validRegisterCredentials.organization,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("password-input"),
 			validRegisterCredentials.password,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("confirm-password-input"),
 			validRegisterCredentials.password,
 		)
 
 		// Submit form
 		const registerButton = screen.getByTestId("register-button")
-		fireEvent.press(registerButton)
+		await fireEvent.press(registerButton)
 
 		await waitFor(() => {
 			// Check that user was registered and logged in
@@ -316,7 +316,7 @@ describe("Register Screen Integration Tests", () => {
 	test("should handle registration with email confirmation required", async () => {
 
 
-		renderWithProviders(<Register />, { store })
+		await renderWithProviders(<Register />, { store })
 
 		// Clear the default mock and set up specific email confirmation response
 		mockSupabaseClient.auth.signUp.mockClear()
@@ -329,25 +329,25 @@ describe("Register Screen Integration Tests", () => {
 		})
 
 		// Fill form
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("name-input"),
 			validRegisterCredentials.name,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("email-input"),
 			validRegisterCredentials.email,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("password-input"),
 			validRegisterCredentials.password,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("confirm-password-input"),
 			validRegisterCredentials.password,
 		)
 
 		// Submit form
-		fireEvent.press(screen.getByTestId("register-button"))
+		await fireEvent.press(screen.getByTestId("register-button"))
 
 		await waitFor(
 			() => {
@@ -367,7 +367,7 @@ describe("Register Screen Integration Tests", () => {
 	test("should handle registration failure with existing email", async () => {
 
 
-		renderWithProviders(<Register />, { store })
+		await renderWithProviders(<Register />, { store })
 
 		// Clear the default mock and set up error response
 		mockSupabaseClient.auth.signUp.mockClear()
@@ -375,25 +375,25 @@ describe("Register Screen Integration Tests", () => {
 		mockAuthError(errorMessage)
 
 		// Fill form with existing user data
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("name-input"),
 			existingUserRegisterCredentials.name,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("email-input"),
 			existingUserRegisterCredentials.email,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("password-input"),
 			existingUserRegisterCredentials.password,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("confirm-password-input"),
 			existingUserRegisterCredentials.password,
 		)
 
 		// Submit form
-		fireEvent.press(screen.getByTestId("register-button"))
+		await fireEvent.press(screen.getByTestId("register-button"))
 
 		await waitFor(
 			() => {
@@ -407,46 +407,50 @@ describe("Register Screen Integration Tests", () => {
 		)
 	})
 
-	test("should navigate to login screen", () => {
-		renderWithProviders(<Register />, { store })
+	test("should navigate to login screen", async () => {
+		await renderWithProviders(<Register />, { store })
 
 		const loginButton = screen.getByTestId("login-navigation-button")
-		fireEvent.press(loginButton)
+		await fireEvent.press(loginButton)
 
 		// Check navigation was called
-		expect(mockNavigate).toHaveBeenCalledWith("Login")
+		expect(mockNavigate).toHaveBeenCalledWith("Login", undefined, { pop: true })
 	})
 
 	test("should disable form elements during loading", async () => {
 		// Mock a delayed auth response that never finishes during this test
 		mockSupabaseClient.auth.signUp.mockReturnValue(new Promise(() => {}))
 
-		renderWithProviders(<Register />, { store })
+		await renderWithProviders(<Register />, { store })
 
 		// Fill form
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("name-input"),
 			validRegisterCredentials.name,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("email-input"),
 			validRegisterCredentials.email,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("password-input"),
 			validRegisterCredentials.password,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("confirm-password-input"),
 			validRegisterCredentials.password,
 		)
 
-		// Submit form
+		// Submit form. The sign-up never answers, and since RNTL 14 an awaited press
+		// waits for the handler's own promise, so it would hang. The act ends once
+		// the press has been handled and its render flushed.
 		const registerButton = screen.getByTestId("register-button")
-		fireEvent.press(registerButton)
+		await act(async () => {
+			fireEvent.press(registerButton)
+		})
 
 		// Advance timers and wait for state updates
-		act(() => {
+		await act(() => {
 			jest.advanceTimersByTime(100)
 		})
 
@@ -459,28 +463,28 @@ describe("Register Screen Integration Tests", () => {
 	test("should handle optional organization field correctly", async () => {
 		mockAuthSuccess()
 
-		renderWithProviders(<Register />, { store })
+		await renderWithProviders(<Register />, { store })
 
 		// Fill form without organization
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("name-input"),
 			validRegisterCredentials.name,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("email-input"),
 			validRegisterCredentials.email,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("password-input"),
 			validRegisterCredentials.password,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("confirm-password-input"),
 			validRegisterCredentials.password,
 		)
 
 		// Submit form
-		fireEvent.press(screen.getByTestId("register-button"))
+		await fireEvent.press(screen.getByTestId("register-button"))
 
 		await waitFor(() => {
 			// Should succeed without organization
@@ -492,29 +496,29 @@ describe("Register Screen Integration Tests", () => {
 
 		mockAuthSuccess()
 
-		renderWithProviders(<Register />, { store })
+		await renderWithProviders(<Register />, { store })
 
 		// Fill form with empty organization
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("name-input"),
 			validRegisterCredentials.name,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("email-input"),
 			validRegisterCredentials.email,
 		)
-		fireEvent.changeText(screen.getByTestId("organization-input"), "   ") // Only spaces
-		fireEvent.changeText(
+		await fireEvent.changeText(screen.getByTestId("organization-input"), "   ") // Only spaces
+		await fireEvent.changeText(
 			screen.getByTestId("password-input"),
 			validRegisterCredentials.password,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("confirm-password-input"),
 			validRegisterCredentials.password,
 		)
 
 		// Submit form
-		fireEvent.press(screen.getByTestId("register-button"))
+		await fireEvent.press(screen.getByTestId("register-button"))
 
 		await waitFor(() => {
 			// Check that organization was sent as undefined, not empty string
@@ -532,8 +536,8 @@ describe("Register Screen Integration Tests", () => {
 		})
 	})
 
-	test("should handle form input properties correctly", () => {
-		renderWithProviders(<Register />, { store })
+	test("should handle form input properties correctly", async () => {
+		await renderWithProviders(<Register />, { store })
 
 		const emailInput = screen.getByTestId("email-input")
 		const organizationInput = screen.getByTestId("organization-input")
@@ -556,7 +560,7 @@ describe("Register Screen Integration Tests", () => {
 	test("should handle API error messages in UI", async () => {
 
 
-		renderWithProviders(<Register />, { store })
+		await renderWithProviders(<Register />, { store })
 
 		// Clear the default mock and set up rejected promise
 		mockSupabaseClient.auth.signUp.mockClear()
@@ -565,25 +569,25 @@ describe("Register Screen Integration Tests", () => {
 		)
 
 		// Fill valid form
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("name-input"),
 			validRegisterCredentials.name,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("email-input"),
 			validRegisterCredentials.email,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("password-input"),
 			validRegisterCredentials.password,
 		)
-		fireEvent.changeText(
+		await fireEvent.changeText(
 			screen.getByTestId("confirm-password-input"),
 			validRegisterCredentials.password,
 		)
 
 		// Submit form
-		fireEvent.press(screen.getByTestId("register-button"))
+		await fireEvent.press(screen.getByTestId("register-button"))
 
 		await waitFor(
 			() => {
@@ -598,14 +602,14 @@ describe("Register Screen Integration Tests", () => {
 	})
 
 	test("should clear form validation errors when input is corrected", async () => {
-		renderWithProviders(<Register />, { store })
+		await renderWithProviders(<Register />, { store })
 
 		const nameInput = screen.getByTestId("name-input")
 		const registerButton = screen.getByTestId("register-button")
 
 		// Trigger validation error
-		fireEvent.changeText(nameInput, "a")
-		fireEvent.press(registerButton)
+		await fireEvent.changeText(nameInput, "a")
+		await fireEvent.press(registerButton)
 
 		await waitFor(() => {
 			expect(
@@ -614,8 +618,8 @@ describe("Register Screen Integration Tests", () => {
 		})
 
 		// Fix the input
-		fireEvent.changeText(nameInput, "validname")
-		fireEvent.press(registerButton)
+		await fireEvent.changeText(nameInput, "validname")
+		await fireEvent.press(registerButton)
 
 		await waitFor(() => {
 			expect(

@@ -44,7 +44,7 @@ const fakeProgress = () => ({
 }) as any
 
 const stop = async () => {
-	const { result } = renderHook(() => useMonitoringActions({
+	const { result } = await renderHook(() => useMonitoringActions({
 		bleDevice: { id: 'ble-1', connected: true } as any,
 		disconnectDevice: jest.fn(),
 		quiesceDevice: jest.fn(async () => {}),

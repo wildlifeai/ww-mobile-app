@@ -286,6 +286,12 @@ export interface QuiesceOptions {
     sessionScope?: any
 }
 
+/** A lost link ends the quiesce at once. Any other failed write is a failed step, and the quiesce goes on. */
+const isLostLink = (err: unknown): boolean => {
+    const errMsg = err instanceof Error ? err.message : String(err)
+    return errMsg.includes('disconnected') || errMsg.includes('found') || errMsg.includes('cleared')
+}
+
 export interface UseDeviceSettingsReturn {
     updateSettings: (device: ExtendedPeripheral, settings: Partial<DeviceSettings>) => Promise<void>
     applyPreset: (device: ExtendedPeripheral, preset: 'default' | 'motion-detect' | 'timelapse') => Promise<void>
@@ -469,7 +475,11 @@ export const useDeviceSettings = (options?: { onSettingsUpdated?: () => void, on
      * 1. Clear Motion Detection interval (Op 11 = 0)
      * 2. Clear Timelapse interval (Op 7 = 0)
      * 3. Enable Camera (Op 10 = 1) - Ensures device is ready for commands/preview unless isEndDeployment is true
-     * 
+     *
+     * Each interval write is tried even when the other fails, and the quiesce
+     * rejects at the end when either was not cleared, since a camera with an
+     * interval still set goes on taking pictures (#607). A lost link rejects at once.
+     *
      * @param options Quiesce configurations
      */
     const quiesceDevice = useCallback(async (device: ExtendedPeripheral, options?: QuiesceOptions) => {
@@ -498,25 +508,20 @@ export const useDeviceSettings = (options?: { onSettingsUpdated?: () => void, on
             // 2. Clear Intervals (Op 11 = 0, Op 7 = 0) - ALWAYS do this
             log(`${logPrefix} 2. Clearing Motion & Timelapse intervals...`)
 
-            try {
+            const notCleared: number[] = []
+            for (const index of [OP_PARAMETER.MD_INTERVAL, OP_PARAMETER.TIMELAPSE_INTERVAL]) {
                 if (!isMounted.current || !device.connected) return
-                if (!currentOps || currentOps[OP_PARAMETER.MD_INTERVAL] !== '0') {
-                    await session.execute(() => commandRegistry.setop({ index: OP_PARAMETER.MD_INTERVAL, value: '0' }))
+                if (currentOps && currentOps[index] === '0') continue
+                try {
+                    await session.execute(() => commandRegistry.setop({ index, value: '0' }))
+                } catch (err) {
+                    // If the error is fatal, we stop.
+                    if (isLostLink(err)) throw err
+                    logWarn(`${logPrefix} Failed to clear op ${index}:`, err)
+                    notCleared.push(index)
                 }
-
-                if (!isMounted.current || !device.connected) return
-                if (!currentOps || currentOps[OP_PARAMETER.TIMELAPSE_INTERVAL] !== '0') {
-                    await session.execute(() => commandRegistry.setop({ index: OP_PARAMETER.TIMELAPSE_INTERVAL, value: '0' }))
-                }
-            } catch (err) {
-                // If the error is fatal, we stop.
-                const errMsg = err instanceof Error ? err.message : String(err)
-                if (errMsg.includes('disconnected') || errMsg.includes('found') || errMsg.includes('cleared')) {
-                    throw err
-                }
-                logWarn(`${logPrefix} Failed to clear params:`, err)
             }
-            
+
             if (!isMounted.current || !device.connected) return
             
             // 3. Optional Enable Camera (Op 10 = 1)
@@ -534,15 +539,15 @@ export const useDeviceSettings = (options?: { onSettingsUpdated?: () => void, on
                         log(`${logPrefix} Camera already enabled (Op 10=1), skipping write.`)
                     }
                 } catch (err) {
-                     const errMsg = err instanceof Error ? err.message : String(err)
-                     if (errMsg.includes('disconnected') || errMsg.includes('found') || errMsg.includes('cleared')) {
-                         throw err
-                     }
-    
+                     if (isLostLink(err)) throw err
+
                      logWarn(`${logPrefix} Check failed, forcing enable...`)
                      if (!isMounted.current || !device.connected) return
                      await session.execute(() => commandRegistry.setop({ index: OP_PARAMETER.CAMERA_ENABLED, value: '1' }))
                 }
+            }
+            if (notCleared.length > 0) {
+                throw new Error(`Quiesce incomplete: could not clear op ${notCleared.join(' and op ')}`)
             }
             log(`${logPrefix} Device quiesced successfully.`)
         } catch (error) {

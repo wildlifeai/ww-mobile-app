@@ -155,7 +155,8 @@ export async function endDeploymentSequence({
             progress.addLog(session.cameraNotAnswering() ? END_DEPLOYMENT_CAMERA_COPY.notStopped : 'Device stopped')
         } catch (e) {
             logWarn('[StopMonitoring] Final stop warning:', e)
-            progress.addLog('Warning: Final stop incomplete')
+            // A camera given up on fails the quiesce too (#607), and is still told as such
+            progress.addLog(session.cameraNotAnswering() ? END_DEPLOYMENT_CAMERA_COPY.notStopped : 'Warning: Final stop incomplete')
         }
     }
     const cameraAnswered = !session?.cameraNotAnswering()
@@ -215,7 +216,7 @@ export function useMonitoringActions({
             logError('Monitor disconnect failed:', error)
         } finally {
             isNavigatingAway.current = true
-            navigation.navigate('Home')
+            navigation.navigate('Home', undefined, { pop: true })
         }
     }, [bleDevice, bleSession, disconnectDevice, navigation, isNavigatingAway])
 

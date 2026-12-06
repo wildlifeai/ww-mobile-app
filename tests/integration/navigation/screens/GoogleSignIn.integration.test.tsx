@@ -94,45 +94,45 @@ describe("Continue with Google", () => {
 	// Unmount while the fake timers are still on. The root afterEach switches to
 	// real timers before RNTL's cleanup, and RTK's auto-batched notification for
 	// the mutation's removal would then fire after the environment is gone.
-	afterEach(() => {
-		screen.unmount()
+	afterEach(async () => {
+		await screen.unmount()
 		jest.runOnlyPendingTimers()
 	})
 
 	afterAll(unconfigure)
 
 	describe("shown only when configured", () => {
-		test("Login hides it without the web client ID", () => {
-			renderWithProviders(<Login />, { store })
+		test("Login hides it without the web client ID", async () => {
+			await renderWithProviders(<Login />, { store })
 			expect(screen.queryByTestId("google-signin-button")).toBeNull()
 			// The email login is untouched
 			expect(screen.getByTestId("login-button")).toBeTruthy()
 		})
 
-		test("Login shows it with the client IDs", () => {
+		test("Login shows it with the client IDs", async () => {
 			configure()
-			renderWithProviders(<Login />, { store })
+			await renderWithProviders(<Login />, { store })
 			expect(screen.getByTestId("google-signin-button")).toBeTruthy()
 			expect(screen.getByText("Continue with Google")).toBeTruthy()
 		})
 
-		test("Register hides it without the web client ID", () => {
-			renderWithProviders(<Register />, { store })
+		test("Register hides it without the web client ID", async () => {
+			await renderWithProviders(<Register />, { store })
 			expect(screen.queryByTestId("google-signin-button")).toBeNull()
 		})
 
-		test("Register shows it with the client IDs", () => {
+		test("Register shows it with the client IDs", async () => {
 			configure()
-			renderWithProviders(<Register />, { store })
+			await renderWithProviders(<Register />, { store })
 			expect(screen.getByTestId("google-signin-button")).toBeTruthy()
 		})
 	})
 
 	test("a sign-in signs in to Supabase with the ID token and sets the same state as an email login", async () => {
 		configure()
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
-		fireEvent.press(screen.getByTestId("google-signin-button"))
+		await fireEvent.press(screen.getByTestId("google-signin-button"))
 
 		await waitFor(() => {
 			expect(store.getState().authentication.token).toBe(mockSession.access_token)
@@ -150,9 +150,9 @@ describe("Continue with Google", () => {
 	test("closing Google's sheet shows nothing and signs nothing in", async () => {
 		configure()
 		mockGoogleSignin.signIn.mockResolvedValue({ type: "cancelled", data: null })
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
-		fireEvent.press(screen.getByTestId("google-signin-button"))
+		await fireEvent.press(screen.getByTestId("google-signin-button"))
 
 		await waitFor(() => expect(mockGoogleSignin.signIn).toHaveBeenCalled())
 		// Let the mutation settle before checking nothing happened
@@ -171,9 +171,9 @@ describe("Continue with Google", () => {
 			data: { user: null, session: null },
 			error: { name: "AuthApiError", message: "Unacceptable audience in id_token", status: 400 },
 		})
-		renderWithProviders(<Login />, { store })
+		await renderWithProviders(<Login />, { store })
 
-		fireEvent.press(screen.getByTestId("google-signin-button"))
+		await fireEvent.press(screen.getByTestId("google-signin-button"))
 
 		await waitFor(() => {
 			expect(alertSpy).toHaveBeenCalledWith(

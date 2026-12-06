@@ -121,7 +121,8 @@ export const FirmwareStatusScreen = () => {
                     </View>
                 )}
 
-                {!lastChecked && isChecking ? (
+                {/* The cards as soon as `ver` answers, the AI line "Checking…" until its own answer (#613) */}
+                {!lastChecked && isChecking && !statuses.ble.currentVersion ? (
                     <ActivityIndicator animating size="large" color={colors.primary} style={styles.loadingSpinner} />
                 ) : (
                     <>
@@ -133,7 +134,7 @@ export const FirmwareStatusScreen = () => {
                             isChecking={isChecking}
                             isConnected={!!device?.connected}
                             waitsForAi={bleUpdateWaits(statuses)}
-                            onUpdate={() => navigation.navigate('FirmwareUpdateScreen', { deviceId, target: 'ble' })}
+                            onUpdate={() => navigation.navigate('FirmwareUpdateScreen', { deviceId, target: 'ble' }, { pop: true })}
                         />
                         
                         <FirmwareComponentCard
@@ -143,7 +144,7 @@ export const FirmwareStatusScreen = () => {
                             spacing={spacing}
                             isChecking={isChecking}
                             isConnected={!!device?.connected}
-                            onUpdate={() => navigation.navigate('FirmwareUpdateScreen', { deviceId, target: 'himax' })}
+                            onUpdate={() => navigation.navigate('FirmwareUpdateScreen', { deviceId, target: 'himax' }, { pop: true })}
                         />
 
                     </>

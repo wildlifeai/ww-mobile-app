@@ -1,8 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 
-import { runDeviceCheck, overallVerdict, describeSelfTest, CheckStepId, CheckStepState, DeviceCheckDeps, DeviceCheckSession } from '../deviceCheck'
+import { runDeviceCheck, overallVerdict, describeSelfTest, AI_NOT_ANSWERING_CHECK, CHECK_STEPS, CheckStepId, CheckStepState, DeviceCheckDeps, DeviceCheckSession } from '../deviceCheck'
 import { bleEventBus } from '../../protocol/eventBus'
-import { commandRegistry } from '../../protocol/commandRegistry'
+import { CAPTURE_DROPPED_MSG, commandRegistry } from '../../protocol/commandRegistry'
 import type { CommandContext } from '../../protocol/commandRegistry'
 import { keepAwake } from '../../session/keepAwake'
 import { flashHold } from '../../session/flashHold'
@@ -54,12 +54,25 @@ interface FakeOptions {
     burstAckOn?: number
     /** The burst starts, then the camera abandons it with this line (#476) */
     burstFails?: string
-    /** The AI processor's clock ignores setutc */
+    /** The BLE processor answers the burst "AI processor not responding" (#615) */
+    burstNotAnswering?: boolean
+    /**
+     * The AI processor is hung, as `AI simfault noreply` leaves it (WILD-RKDD,
+     * 5 December 2026): the BLE processor answers every `AI ` command "AI
+     * processor not responding", and the pipeline sends one that retries at
+     * all once more and ends it on the second line (#615)
+     */
+    aiHung?: boolean
+    /** The AI processor's clock never took the time */
     aiClockStuck?: boolean
     /** The AI processor's clock reads back this far off, as after a sleep (negative is behind) */
     aiClockOffMs?: number
-    /** `AI setutc` sets the clock but its reply never arrives */
-    aiSetutcSilent?: boolean
+    /** What `battery` reads, in percent */
+    battery?: number
+    /** What `temp` reads, in degrees C */
+    temp?: number
+    /** The burst's motion grids come before the operator's tap lands, not after */
+    gridsBeforeTap?: boolean
     /** After the first `AI dir`, the firmware lists MANIFEST, as it does once CONFIG.TXT is saved */
     dirMovesAway?: boolean
     /** Colour photos start and never finish, as on WILD-HSAN after the restart */
@@ -97,6 +110,16 @@ const fakeDevice = (opts: FakeOptions = {}) => {
     let lights = 0
     const files = new Map<string, number>()
     const sent: string[] = []
+    /** What was sent, with the Sleeps, boots and switches the check waited for, and the burst's end */
+    const timeline: string[] = []
+    /**
+     * A boot (the restart's Wake, a camera switch) leaves the AI processor
+     * refusing captures and light checks until its first sleep (#653). The
+     * pipeline would send them again after the next Sleep; here they answer,
+     * and are counted.
+     */
+    let firstSleepOwed = false
+    const refused: string[] = []
     const means = opts.means ?? [60, 140]
     const sizeAt = opts.sizeAt ?? ((p: number) => BENCH_SIZES[p] ?? 30000)
 
@@ -110,9 +133,16 @@ const fakeDevice = (opts: FakeOptions = {}) => {
         const ctx = ctor()
         const cmd = ctx.build()
         sent.push(cmd)
+        timeline.push(cmd)
+        if (firstSleepOwed && /^AI (capture|light)( |$)/.test(cmd)) refused.push(cmd)
         const reply = (value: unknown) => value as T
         const words = cmd.split(' ')
 
+        if (opts.aiHung && cmd.startsWith('AI ')) {
+            if (ctx.retryPolicy?.maxRetries !== 0) sent.push(cmd)
+            ctx.collect('AI processor not responding')
+            return ctx.getResult()
+        }
         if (cmd === 'ver') return reply('0.30.50')
         if (cmd === 'AI ver') return reply(`WW500_${running}_TEST`)
         if (cmd === 'AI slots') {
@@ -130,14 +160,10 @@ const fakeDevice = (opts: FakeOptions = {}) => {
             return reply(true)
         }
         if (cmd === 'selftest') return reply('Error bits = 0x0000')
-        if (cmd === 'battery') return reply(87)
-        if (cmd === 'temp') return reply(24.5)
-        if (cmd.startsWith('setutc')) return reply(true)
+        if (cmd === 'battery') return reply(opts.battery ?? 87)
+        if (cmd === 'temp') return reply(opts.temp ?? 24.5)
+        if (cmd.startsWith('setutc ')) return reply(true)
         if (cmd === 'getutc') return reply(`${new Date().toISOString().split('.')[0]}Z`)
-        if (cmd.startsWith('AI setutc ')) {
-            if (opts.aiSetutcSilent) throw new Error('TIMEOUT')
-            return reply(true)
-        }
         if (cmd === 'AI getutc') return reply(opts.aiClockStuck ? Date.UTC(2024, 0, 1) : Date.now() + (opts.aiClockOffMs ?? 0))
         if (cmd === 'AI info') return reply({ total: 31166976, free: 31000000 })
         if (/^flash[rgb] /.test(cmd)) return reply(true)
@@ -154,12 +180,21 @@ const fakeDevice = (opts: FakeOptions = {}) => {
         if (cmd.startsWith('AI capture ')) {
             const count = +words[2]
             if (ctx.name === 'captureBurst') {
+                if (opts.burstNotAnswering) {
+                    ctx.collect('AI processor not responding')
+                    return ctx.getResult()
+                }
                 if (++bursts < (opts.burstAckOn ?? 1)) {
                     return new Promise<T>((_, reject) => options?.signal?.addEventListener('abort', () => reject(new Error('aborted'))))
                 }
                 emit(`About to capture ${count} images`)
                 if (opts.burstFails) throw new Error(opts.burstFails)
-                ;(opts.motionBlocks ?? [0, 3, 12, 7]).forEach(n => emit(`HM0360 motion in ${n} blocks:`))
+                const grids = () => (opts.motionBlocks ?? [0, 3, 12, 7]).forEach(n => emit(`HM0360 motion in ${n} blocks:`))
+                if (opts.gridsBeforeTap) grids()
+                // The operator taps while the burst runs
+                for (let i = 0; i < 10; i++) await Promise.resolve()
+                if (!opts.gridsBeforeTap) grids()
+                timeline.push('(burst done)')
                 return reply(count)
             }
             if (opts.colourHangs && running === 'RP3') throw new Error('TIMEOUT')
@@ -182,13 +217,31 @@ const fakeDevice = (opts: FakeOptions = {}) => {
 
     const session: DeviceCheckSession = {
         execute: execute as DeviceCheckSession['execute'],
-        getOps: jest.fn(async () => ops.slice()),
-        waitForSleep: jest.fn(async (_ms?: number) => true),
-        waitForWake: jest.fn(async () => true),
+        // Through the camera when it is hung, as the session's own does on a cache miss
+        getOps: jest.fn(async () => (opts.aiHung
+            ? (execute as DeviceCheckSession['execute'])(() => commandRegistry.getops())
+            : ops.slice())),
+        waitForSleep: jest.fn(async (_ms?: number) => {
+            timeline.push('(Sleep)')
+            firstSleepOwed = false
+            return true
+        }),
+        // Only the first step's restart waits for a Wake: a boot
+        waitForWake: jest.fn(async () => {
+            timeline.push('(Wake)')
+            firstSleepOwed = true
+            return true
+        }),
     }
-    const switchCamera = jest.fn(async (target: 'RP3' | 'HM0360') => { running = target; return true })
+    // A switch is a boot too, its Sleep and Wake inside useCameraSwitch
+    const switchCamera = jest.fn(async (target: 'RP3' | 'HM0360') => {
+        running = target
+        timeline.push(`(switched to ${target})`)
+        firstSleepOwed = true
+        return true
+    })
 
-    return { session, switchCamera, ops, original, sent, running: () => running }
+    return { session, switchCamera, ops, original, sent, timeline, refused, running: () => running }
 }
 
 const run = async (device: ReturnType<typeof fakeDevice>, overrides: Partial<DeviceCheckDeps> = {}) => {
@@ -197,7 +250,7 @@ const run = async (device: ReturnType<typeof fakeDevice>, overrides: Partial<Dev
     const ask = jest.fn(async () => true)
     const waitForTap = jest.fn(async () => true)
     const notify = jest.fn()
-    await runDeviceCheck({
+    const report = await runDeviceCheck({
         session: device.session,
         deviceId: DEVICE,
         referencePeak: null,
@@ -213,7 +266,7 @@ const run = async (device: ReturnType<typeof fakeDevice>, overrides: Partial<Dev
         pause: async () => undefined,
         ...overrides,
     })
-    return { steps, photos, ask, waitForTap, notify }
+    return { steps, photos, ask, waitForTap, notify, report }
 }
 
 /** The parameters the check changes on the way, which must end on their factory defaults. */
@@ -346,11 +399,11 @@ describe('runDeviceCheck', () => {
         expect(steps.colour?.status).toBe('pass')
     })
 
-    it('sends the motion burst again when the camera does not start it', async () => {
-        const device = fakeDevice({ burstAckOn: 3 })
+    it('sends the motion burst again, once, when the camera does not start it', async () => {
+        const device = fakeDevice({ burstAckOn: 2 })
         const { steps } = await run(device)
 
-        expect(device.sent.filter(c => c === 'AI capture 10 500')).toHaveLength(3)
+        expect(device.sent.filter(c => c === 'AI capture 10 500')).toHaveLength(2)
         expect(steps.motion?.status).toBe('pass')
     })
 
@@ -364,27 +417,101 @@ describe('runDeviceCheck', () => {
         expect(device.ops[18]).toBe('0')
     })
 
-    it('gives up on the burst after four tries', async () => {
+    it('fails the motion step in words when the camera dropped the burst and no Sleep came to send it again (Seeed issue 321)', async () => {
+        const device = fakeDevice({ burstFails: CAPTURE_DROPPED_MSG })
+        const { steps } = await run(device)
+
+        expect(device.sent.filter(c => c === 'AI capture 10 500')).toHaveLength(1)
+        expect(steps.motion?.status).toBe('fail')
+        expect(steps.motion?.summary).toBe(CAPTURE_DROPPED_MSG)
+        expect(device.ops[18]).toBe('0')
+    })
+
+    it('ends the motion step at the first "AI processor not responding", without sending the burst again (#615)', async () => {
+        const device = fakeDevice({ burstNotAnswering: true })
+        const { steps } = await run(device)
+
+        expect(device.sent.filter(c => c === 'AI capture 10 500')).toHaveLength(1)
+        expect(steps.motion?.status).toBe('fail')
+        expect(steps.motion?.summary).toBe(AI_NOT_ANSWERING_CHECK)
+        expect(device.ops[18]).toBe('0')
+    })
+
+    it('skips every step after the first "AI processor not responding", which only a restart clears (#615)', async () => {
+        const device = fakeDevice({ burstNotAnswering: true })
+        const { steps, report } = await run(device)
+
+        // The failing step carries the advice; the ones after it say no more (#654)
+        for (const id of ['mono', 'ir', 'framing'] as const) {
+            expect(steps[id]).toEqual({ status: 'skipped', summary: 'Skipped.' })
+        }
+        // Nothing for those steps went out: after the burst, only the motion
+        // step's own clean-up and the check's restores
+        const afterBurst = device.sent.slice(device.sent.indexOf('AI capture 10 500') + 1)
+        expect(afterBurst.some(c => /^AI (capture|switchslot|vcm|flash)/.test(c))).toBe(false)
+        // For the screen's Restart camera button (#654)
+        expect(report.aiNotAnswering).toBe(true)
+    })
+
+    it('gives up on the burst after two tries (#615)', async () => {
         const device = fakeDevice({ burstAckOn: 99 })
         const { steps } = await run(device)
 
-        expect(device.sent.filter(c => c === 'AI capture 10 500')).toHaveLength(4)
+        expect(device.sent.filter(c => c === 'AI capture 10 500')).toHaveLength(2)
         expect(steps.motion?.summary).toMatch(/did not start the motion burst/)
         expect(device.ops[18]).toBe('0')
     })
 
-    it("sets the AI processor's clock, which the restart rewinds", async () => {
+    it('fails the first step when taking the holds meets "AI processor not responding", without sending it (#648)', async () => {
+        const device = fakeDevice({ aiHung: true })
+        const { steps, report } = await run(device)
+
+        // The holds' op read, sent once more on the first line and ended on the
+        // second. Then nothing: no `AI slots`, and no clean-up of holds never taken.
+        expect(device.sent).toEqual(['AI getop -1', 'AI getop -1'])
+        expect(steps.cameras).toEqual({ status: 'fail', summary: AI_NOT_ANSWERING_CHECK })
+        // The first step carries the advice, the 12 after it say no more (#654)
+        for (const { id } of CHECK_STEPS.slice(1)) {
+            expect(steps[id]).toEqual({ status: 'skipped', summary: 'Skipped.' })
+        }
+        expect(device.switchCamera).not.toHaveBeenCalled()
+        expect(overallVerdict(steps)).toBe('fail')
+        expect(report.aiNotAnswering).toBe(true)
+    })
+
+    it('still runs the first step when taking the holds fails for another reason (#648)', async () => {
+        const device = fakeDevice()
+        // The op read dropped without a word, past the app's backstop
+        ;(device.session.getOps as jest.Mock).mockRejectedValueOnce(new Error('TIMEOUT'))
+        const { steps } = await run(device)
+
+        expect(device.sent[0]).toBe('AI slots')
+        expect(steps.cameras?.status).toBe('pass')
+        expect(steps.identity?.status).toBe('pass')
+    })
+
+    it('sets the BLE clock before the restart, and only reads the clocks back in the clock step (#652)', async () => {
         const device = fakeDevice()
         const { steps } = await run(device)
-        expect(device.sent.some(c => /^AI setutc \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(c))).toBe(true)
-        expect(steps.clock?.status).toBe('pass')
+
+        // Once, before `AI reset`: the BLE processor gives the AI processor
+        // its time on every wake from then on, the restart's boot included
+        const set = device.sent.filter(c => c.startsWith('setutc '))
+        expect(set).toHaveLength(1)
+        expect(set[0]).toMatch(/^setutc \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/)
+        expect(device.sent.indexOf(set[0])).toBeLessThan(device.sent.indexOf('AI reset'))
+        // No `AI setutc`, whose reply the BLE processor loses (ww-hardware issue 98)
+        expect(device.sent.some(c => c.startsWith('AI setutc'))).toBe(false)
+        expect(device.sent).toEqual(expect.arrayContaining(['getutc', 'AI getutc']))
+        expect(steps.clock).toEqual({ status: 'pass', summary: 'Both clocks set and read back.' })
 
         const stuck = fakeDevice({ aiClockStuck: true })
         const result = await run(stuck)
         expect(result.steps.clock?.status).toBe('fail')
+        expect(result.steps.clock?.summary).toBe("The AI processor's clock did not keep the time it was just given, so photos would carry the wrong time.")
     })
 
-    it("warns, not fails, when the AI processor's clock lags after a sleep (Seeed #56, deferred to #251)", async () => {
+    it("warns, not fails, when the AI processor's clock lags", async () => {
         const behind = await run(fakeDevice({ aiClockOffMs: -5600 }))
         expect(behind.steps.clock?.status).toBe('warn')
         expect(behind.steps.clock?.summary).toMatch(/5\.6 s behind/)
@@ -398,12 +525,6 @@ describe('runDeviceCheck', () => {
 
         const close = await run(fakeDevice({ aiClockOffMs: -3000 }))
         expect(close.steps.clock?.status).toBe('pass')
-    })
-
-    it("passes the clock when the AI processor's reply is lost but its clock reads back right", async () => {
-        const device = fakeDevice({ aiSetutcSilent: true })
-        const { steps } = await run(device)
-        expect(steps.clock?.status).toBe('pass')
     })
 
     it('takes the later photos\' sizes from their download, not a folder listing that has moved', async () => {
@@ -470,14 +591,38 @@ describe('runDeviceCheck', () => {
         expect(steps.light?.status).toBe('pass')
     })
 
-    it('asks for a tap while waving once the burst starts, then says hi back', async () => {
+    it('asks for a tap while waving once the burst starts, then says the camera saw you', async () => {
         const device = fakeDevice()
-        const { waitForTap, notify, steps } = await run(device)
+        const instruct = jest.fn()
+        const { waitForTap, notify, steps } = await run(device, { instruct })
 
         expect(waitForTap).toHaveBeenCalledTimes(1)
         expect(waitForTap).toHaveBeenCalledWith(expect.stringMatching(/Wave your hand/), "I'm waving", 5000)
-        expect(notify).toHaveBeenCalledWith('The Watcher says hi back! You can stop waving now.')
+        expect(instruct).toHaveBeenCalledWith('Keep waving until this screen says the camera saw you.')
+        expect(notify).toHaveBeenCalledTimes(1)
+        expect(notify).toHaveBeenCalledWith('The camera saw you! You can stop waving now.')
         expect(steps.motion?.status).toBe('pass')
+    })
+
+    it('says the camera saw you at the first grid with motion, not when the burst ends (#655)', async () => {
+        const device = fakeDevice({ motionBlocks: [0, 3, 12, 7] })
+        const notify = jest.fn((text: string) => device.timeline.push(`notify: ${text}`))
+        const { steps } = await run(device, { notify })
+
+        const told = device.timeline.indexOf('notify: The camera saw you! You can stop waving now.')
+        expect(told).toBeGreaterThan(-1)
+        expect(told).toBeLessThan(device.timeline.indexOf('(burst done)'))
+        expect(notify).toHaveBeenCalledTimes(1)
+        // The step still ends with the burst
+        expect(steps.motion).toEqual({ status: 'pass', summary: 'Motion seen, up to 12 blocks in a frame.' })
+    })
+
+    it('says so once the tap lands when the camera saw the wave before it (#655)', async () => {
+        const device = fakeDevice({ gridsBeforeTap: true })
+        const { notify } = await run(device)
+
+        expect(notify).toHaveBeenCalledTimes(1)
+        expect(notify).toHaveBeenCalledWith('The camera saw you! You can stop waving now.')
     })
 
     it('still says to stop waving when the camera saw nothing', async () => {
@@ -488,7 +633,8 @@ describe('runDeviceCheck', () => {
     })
 
     it('does not judge motion when nobody taps, and still restores the test bits', async () => {
-        const device = fakeDevice({ motionBlocks: [0, 0, 0] })
+        // Motion seen, but with no tap the operator is told nothing
+        const device = fakeDevice()
         const notify = jest.fn()
         const { steps } = await run(device, { waitForTap: jest.fn(async () => false), notify })
 
@@ -497,6 +643,18 @@ describe('runDeviceCheck', () => {
         expect(steps.motion?.summary).toMatch(/nobody tapped/)
         expect(overallVerdict(steps)).toBe('incomplete')
         expect(device.ops[18]).toBe('0')
+    })
+
+    it('warns on a battery under 20%, and still fails on the temperature (#655)', async () => {
+        const low = await run(fakeDevice({ battery: 1 }))
+        expect(low.steps.health).toEqual({ status: 'warn', summary: 'Battery 1%: charge or replace the batteries before shipping.' })
+        expect(overallVerdict(low.steps)).toBe('warn')
+
+        const enough = await run(fakeDevice({ battery: 20 }))
+        expect(enough.steps.health).toEqual({ status: 'pass', summary: 'Battery 20%, 24.5 °C.' })
+
+        const hot = await run(fakeDevice({ battery: 1, temp: 80 }))
+        expect(hot.steps.health?.status).toBe('fail')
     })
 
     it('names the LED the operator did not see', async () => {
@@ -516,8 +674,25 @@ describe('runDeviceCheck', () => {
         expect(first).toBeGreaterThan(-1)
         // Then straight to sleep, so the restart does not wait for op8.
         expect(device.sent[first + 1]).toBe('AI dpd')
-        expect(device.sent.slice(0, first).filter(c => !c.startsWith('AI setop') && c !== 'AI slots')).toEqual([])
-        expect(steps.cameras?.summary).toBe('0x0000: both cameras answered.')
+        // The BLE clock just before it (#652)
+        expect(device.sent[first - 1]).toMatch(/^setutc /)
+        expect(device.sent.slice(0, first).filter(c => !c.startsWith('AI setop') && c !== 'AI slots' && !c.startsWith('setutc '))).toEqual([])
+        // A pass in words, no code (#655)
+        expect(steps.cameras?.summary).toBe('Both cameras answered.')
+    })
+
+    it("brings each boot's first sleep forward, so no photo is refused (#653)", async () => {
+        const device = fakeDevice()
+        await run(device)
+
+        // The restart: `AI dpd` to the sleep that restarts the processor, the
+        // boot's Wake, then `AI dpd` again for the boot's first sleep
+        const reset = device.timeline.indexOf('AI reset')
+        expect(device.timeline.slice(reset, reset + 6)).toEqual(['AI reset', 'AI dpd', '(Sleep)', '(Wake)', 'AI dpd', '(Sleep)'])
+        // The switch to the black & white camera, likewise
+        const switched = device.timeline.indexOf('(switched to HM0360)')
+        expect(device.timeline.slice(switched + 1, switched + 3)).toEqual(['AI dpd', '(Sleep)'])
+        expect(device.refused).toEqual([])
     })
 
     it('still restarts the camera on firmware without AI dpd, on its own timer', async () => {
@@ -525,7 +700,8 @@ describe('runDeviceCheck', () => {
         const { steps } = await run(device)
 
         expect(steps.cameras?.status).toBe('pass')
-        expect(steps.cameras?.summary).toBe('0x0000: both cameras answered.')
+        expect(steps.cameras?.summary).toBe('Both cameras answered.')
+        expect(device.refused).toEqual([])
     })
 
     it('flags a camera that does not answer first, and skips every photo step', async () => {
@@ -550,6 +726,19 @@ describe('runDeviceCheck', () => {
         const { steps } = await run(device)
 
         expect(steps.cameras?.summary).toMatch(/the HM0360 sensor did not answer/)
+    })
+
+    // #589: the screen acknowledges bit 12 once the results show it, so the
+    // check hands it the reading and the BLE version, and sends no ack itself.
+    it('warns on bit 12 and hands the reading and the BLE version to the screen', async () => {
+        const device = fakeDevice()
+        mockBoots.bits = [0x1000]
+        const { steps, report } = await run(device)
+
+        expect(steps.cameras?.status).toBe('warn')
+        expect(steps.cameras?.summary).toBe('0x1000: 📄 Settings file damaged.')
+        expect(report).toEqual({ selfTestBits: 0x1000, bleVersion: '0.30.50', aiNotAnswering: false })
+        expect(device.sent.some(c => c.startsWith('selftest ack'))).toBe(false)
     })
 
     it('brings a long sleep timer down for the check and leaves it on the default', async () => {
@@ -614,6 +803,11 @@ describe('runDeviceCheck', () => {
 })
 
 describe('describeSelfTest', () => {
+    it('says a pass in words, without the code (#655)', () => {
+        expect(describeSelfTest(0x0000, 'RP3')).toEqual({ status: 'pass', summary: 'Both cameras answered.' })
+        expect(describeSelfTest(0x0000, 'HM0360').summary).toBe('The black & white camera answered. The colour camera is checked when its image starts.')
+    })
+
     // Bit 14 (Seeed PR #240) is a warning, not a camera fault (ww-hardware issue 56).
     it('warns on bit 14 by its name, without failing the unit', () => {
         const state = describeSelfTest(0x4000, 'RP3')

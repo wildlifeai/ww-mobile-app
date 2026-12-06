@@ -35,10 +35,10 @@ src/
 ├── database/               # WatermelonDB schema and models
 ├── types/                  # TypeScript type definitions
 ├── hooks/                  # Custom React hooks (BLE, sync, auth)
-├── utils/                  # Utility functions (incl. cameraVariant.ts, firmwareWords.ts, firmwareOrder.ts, softwareUpdate.ts, himaxFirmwareState.ts, flashCameraMatch.ts, networkErrors.ts, cameraHealth.ts)
+├── utils/                  # Utility functions (incl. cameraVariant.ts, firmwareWords.ts, firmwareOrder.ts, softwareUpdate.ts, himaxFirmwareState.ts, aiImage.ts, flashCameraMatch.ts, networkErrors.ts, cameraHealth.ts, startLocation.ts and deploymentLocation.ts for placing a deployment (#601), cacheFiles.ts for Settings, Offline's sizes (#345))
 ├── providers/              # React context providers
 ├── ble/                    # BLE protocol engine (protocol/, session/, command registry)
-├── features/               # Feature-specific modules (maps)
+├── features/               # Feature-specific modules (maps, laid out in resources/Maps.md)
 └── assets/                 # Images, fonts
 ```
 
@@ -93,6 +93,7 @@ components/
 ├── FileTransferProgressCard.tsx # A file transfer's progress
 ├── ImagePreviewModal.tsx  # A picture in a popup
 ├── RefusedChangesItem.tsx # Settings: changes the server refused (#461)
+├── OfflineSection.tsx     # Settings, Offline: what the phone keeps for the field, per project, with sizes (#345)
 ├── NavigationBar.tsx      # Header bar
 ├── AppDrawer.tsx          # Side drawer menu
 ├── OrgSwitcher.tsx        # Organisation switcher
@@ -112,16 +113,19 @@ screens/                                  navigation/screens/
 ├── Deployments/                          ├── auth/
 │   ├── StartMonitoringScreen.tsx         │   ├── LoginScreen.tsx
 │   ├── StopMonitoringScreen.tsx          │   ├── RegisterScreen.tsx
+│   ├── DeploymentLocationScreen.tsx      │   │
 │   ├── components/                       │   └── ForgotPasswordScreen.tsx
-│   │   └── DeploymentMonitorView.tsx     ├── user/
-│   └── hooks/                            ├── system/
-│       ├── useStartDeployment.ts         ├── developer/       # __DEV__ only
-│       ├── useEndDeployment.ts           └── MapsScreen.tsx
+│   │   ├── DeploymentMonitorView.tsx     ├── user/
+│   │   └── StartLocationPicker.tsx       ├── system/
+│   └── hooks/                            ├── developer/       # __DEV__ only
+│       ├── useStartDeployment.ts         └── MapsScreen.tsx
+│       ├── useEndDeployment.ts
 │       ├── useSoftwareState.ts       # Start Monitoring's word on the software (#529)
 │       └── useDeploymentMonitor.ts
 ├── Devices/
 │   ├── DeviceDiscoveryScreen / EngineerConsoleScreen
 │   ├── DevDeploymentTestScreen / DeviceResetScreen / DeviceCheckScreen
+│   ├── FocusTestScreen                   # The colour camera's focus test (#614)
 │   ├── FirmwareUpdateScreen / FirmwareStatusScreen
 │   ├── SoftwareUpdateScreen              # Start Monitoring's Update software (#529)
 │   ├── FileTransferTestScreen / ModelValidationTestScreen
@@ -134,10 +138,11 @@ screens/                                  navigation/screens/
 │   └── hooks/
 │       ├── useDeviceDiscovery.ts         # Scanner auto-connect + routing
 │       ├── useAutoConnectStateMachine.ts
-│       ├── useFirmwareUpdate.ts          # One processor's update, BLE DFU or the Himax pair
+│       ├── useFirmwareUpdate.ts          # One processor's update, BLE DFU or the Himax pair (both sent, then each installed)
 │       ├── useSoftwareUpdate.ts          # Update software's steps on the two (#529)
 │       ├── useMotionDetectionStream.ts
-│       └── useDeviceCheck.ts             # Screen state for the ship check
+│       ├── useDeviceCheck.ts             # Screen state for the ship check
+│       └── useFocusTest.ts               # Screen state for the focus test (#614)
 ├── Projects/
 ```
 
@@ -159,7 +164,8 @@ navigation/
 ├── index.tsx              # Stack navigator + route definitions
 ├── BottomTabs.tsx         # Bottom tab navigator (Scanner, Map, Projects, 3 tabs)
 ├── types.ts               # Navigation TypeScript types
-├── linking.ts             # Deep linking configuration
+├── linking.ts             # Deep linking configuration; a link to a screen already in the stack goes back to it (#636)
+├── __tests__/linking.test.tsx # Every link the app answers, through the real container
 └── screens/               # Auth & utility screens
 ```
 
@@ -179,24 +185,27 @@ services/
 ├── connectivityWatch.ts       # NetInfo: offline and reconnect handlers, isKnownOffline(), isKnownWithoutInternet()
 ├── reconnectSync.ts           # One sync per reconnect, on a valid session
 ├── ProjectService.ts          # Project CRUD + outbox
-├── DeploymentService.ts       # Deployment lifecycle
+├── DeploymentService.ts       # Deployment lifecycle, and a corrected location (#601)
 ├── DeviceService.ts           # Device record management
 ├── goneFromServer.ts          # The mark on a deployment the server no longer has but the phone keeps for unsent work (#411)
 ├── serverDevices.ts           # A camera's server row: read by Bluetooth id, written to the phone (#451)
-├── cameraRegistration.ts      # A row for a camera the phone lacks, for the scanner and the Dev Deployment Test (#480)
+├── cameraRegistration.ts      # A row for a camera the phone lacks, for the scanner and the Dev Deployment Test (#480); a DevEUI for a record with none (#620)
 ├── UserRoleService.ts         # User role management
 ├── roleAccess.ts              # What the roles let a user see, and do with a deployment
-├── deploymentAccess.ts        # May this account start or end a deployment, from the phone's roles (#450)
+├── deploymentAccess.ts        # May this account start or end a deployment (#450), or correct its location (#601), from the phone's roles
 ├── InvitationService.ts       # Member invitations
 ├── AiModelService.ts          # AI model metadata, the model file cache
 ├── ReferenceDataService.ts    # Downloaded reference data (capture methods, etc.)
 ├── FirmwareService.ts         # Firmware blob management, the firmware file cache
 ├── himaxUpdateRecord.ts       # This phone's record of an AI pair update, to finish one that stopped (#374)
 ├── himaxStatus.ts             # Whether a camera's AI firmware is current, for Firmware Status and the connect check (#464)
-├── OfflinePrefetchService.ts  # Fills both caches after a sync, for the field (#333)
+├── OfflinePrefetchService.ts  # Fills the model, firmware and photo caches after a sync, for the field (#333), and removes what Settings, Offline does not keep (#345)
+├── offlineChoices.ts          # Settings, Offline: which projects and firmware the phone keeps, and the default (#345)
+├── offlinePhotoCache.ts       # Copies of uploaded site photos, for offline viewing (#345)
 ├── DfuService.ts              # Firmware updates (Nordic DFU)
 ├── bleFirmwareFile.ts         # A Bluetooth firmware .zip picked on the phone, for the Engineer Console's update
-├── DeploymentPhotoService.ts  # Deployment photo capture + upload
+├── aiImageFile.ts             # An AI processor .img picked on the phone, for the same (#629)
+├── DeploymentPhotoService.ts  # Deployment photo capture + upload; shows the offline copy when there is one
 ├── SupabaseSyncService.ts     # Bidirectional WatermelonDB ↔ Supabase sync
 ├── OutboxService.ts           # Queues offline operations for sync
 ├── refusedChanges.ts          # A refused change in plain words, its record named, for Settings (#461)
@@ -238,6 +247,7 @@ hooks/
 ├── useEngineerConnect.ts      # Console connection management
 ├── useScanLoop.ts             # Shared 3s burst scan loop + cache flush
 ├── useDeviceSelfTest.ts       # Device health from the self-test cache (Capture Picture banner)
+├── useSelfTestAck.ts          # `selftest ack` once per shown reading with bit 12 (Start Monitoring, Device Check; #589)
 ├── useDeploymentConfiguration.ts # Capture method and capture flash → OP mapping
 ├── useDeploymentProgress.ts   # Deployment progress tracking
 ├── useDevicePreDeploymentChecks.ts # Battery/firmware/SD validation
@@ -252,7 +262,7 @@ hooks/
 ├── useRemoteCheckIns.ts       # Live check-ins online, none offline; a deployment's camera state (#518)
 ├── useSupabaseAuth.ts         # Supabase auth hook
 ├── useUserOrganisations.ts    # Org management
-├── useGPSLocation.ts          # GPS access
+├── useGPSLocation.ts          # GPS access; Google's Location Accuracy dialog at most once per screen (#660)
 ├── useAndroidPermissions.ts   # Android runtime permissions
 ├── useDeepLinking.ts          # Deep link handling
 ├── useAppNavigation.tsx       # Typed navigation hook
@@ -276,11 +286,12 @@ ble/
 │   ├── runCommandPipeline.ts   # Multi-command sequential executor
 │   ├── bleTransportController.ts # Low-level BLE transport management
 │   ├── protocolConstants.ts    # Timing constants (MTU, timeouts)
-│   ├── deviceSignals.ts        # Sleep/Wake/Busy signals
+│   ├── deviceSignals.ts        # Sleep/Wake/ConfigError/Disconnect signals
 │   ├── textStreamScope.ts      # Text stream scoping for responses
 │   ├── selfTestCache.ts        # Latest `Error bits` per connection, from the wake broadcast
 │   ├── opCache.ts              # Op table cached per device for one wake window; dropped on Wake
 │   ├── sleepState.ts           # Whether each device is in Deep Power Down, from its Sleep and Wake signals
+│   ├── bleVersionCache.ts      # BLE firmware per connection, from the last `ver`; picks the "AI processor not responding" resend
 │   ├── connectionPriority.ts   # Android: the fast connection interval while a photo downloads
 │   ├── lightCheck.ts           # Parser for the `AE light check` telemetry line
 │   ├── awaitAeRegisters.ts     # Wait for the `HM0360 AE regs` block that answers the two-phase `AI light`
@@ -304,7 +315,10 @@ ble/
     ├── configVerification.ts   # Post-firmware-update CONFIG.TXT handshake
     ├── checkSdCard.ts          # SD card health validation
     ├── deviceCheck.ts          # The ship check's steps (rules in utils/deviceCheck/)
+    ├── focusTest.ts            # The focus test: a photo at each lens position (rule in utils/deviceCheck/lensSweep.ts, #614)
     ├── downloadPhoto.ts        # One photo off the SD card, outside a screen
+    ├── selfTestAck.ts          # `selftest ack <bits>`: clears the self-test bits BLE 0.30.64 keeps until reported (#589)
+    ├── cameraGps.ts            # The camera's EXIF location in step with its open deployment's: on connection and after a correction (#601)
     └── lorawanPing.ts          # LoRaWAN test: does the network hear the camera (join, acknowledgement, signal), its words and warnings; the first and final check-ins
 ```
 
@@ -492,4 +506,4 @@ const syncSlice = createSlice({
 
 ---
 
-*Last Updated: May 16, 2026*
+*Last Updated: December 6, 2026*

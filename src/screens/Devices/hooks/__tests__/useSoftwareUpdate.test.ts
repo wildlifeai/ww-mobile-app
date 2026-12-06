@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react-native'
+import { act, renderHook, waitFor } from '@testing-library/react-native'
 
 import { useSoftwareUpdate } from '../useSoftwareUpdate'
 import type { HimaxUpdateRecord } from '../../../../utils/himaxFirmwareState'
@@ -71,7 +71,7 @@ describe('useSoftwareUpdate', () => {
             return true
         })
 
-        const { result } = renderHook(() => useSoftwareUpdate({ device }))
+        const { result } = await renderHook(() => useSoftwareUpdate({ device }))
         expect(result.current.plan).toEqual(['ai_first_image', 'ble', 'ai'])
 
         await act(async () => { await result.current.start() })
@@ -82,10 +82,37 @@ describe('useSoftwareUpdate', () => {
         expect(result.current.progress).toBe(1)
     })
 
+    // #627: the first AI step sends both images and installs image 1, three
+    // of the AI update's four stages
+    it('gives the first AI step the AI bar up to its first install', async () => {
+        let endFirst: (finished: boolean) => void = () => {}
+        mockHooks.himax.startUpdate = jest.fn((options: any) => (options.stopAfterFirstImage
+            ? new Promise<boolean>(resolve => { endFirst = resolve })
+            : Promise.resolve(true)))
+        const { result, rerender } = await renderHook(() => useSoftwareUpdate({ device }))
+
+        let run: Promise<void> = Promise.resolve()
+        await act(async () => { run = result.current.start() })
+        await waitFor(() => expect(mockHooks.himax.startUpdate).toHaveBeenCalled())
+
+        mockHooks.himax = { ...mockHooks.himax, isUpdating: true, progress: 0, pairProgress: { total: 2, onCard: 0, done: 0 } }
+        await rerender({})
+        // Both sent: half the AI bar, two thirds of this step's share
+        mockHooks.himax = { ...mockHooks.himax, progress: 0.5, pairProgress: { total: 2, onCard: 2, done: 0 } }
+        await rerender({})
+        expect(result.current.progress).toBeCloseTo((0.5 / 0.75) / 3)
+
+        await act(async () => {
+            endFirst(true)
+            await run
+        })
+        expect(result.current.state).toBe('complete')
+    })
+
     it('runs only the step that is behind', async () => {
         mockHooks.himax = hook({ previousVersion: HM0360.version, cameraSlots: null })
 
-        const { result } = renderHook(() => useSoftwareUpdate({ device }))
+        const { result } = await renderHook(() => useSoftwareUpdate({ device }))
         expect(result.current.plan).toEqual(['ble'])
 
         await act(async () => { await result.current.start() })
@@ -98,7 +125,7 @@ describe('useSoftwareUpdate', () => {
         mockHooks.ble.startUpdate = jest.fn(async () => false)
         mockHooks.ble.errorMsg = 'Bootloader not found'
 
-        const { result, rerender } = renderHook(() => useSoftwareUpdate({ device }))
+        const { result, rerender } = await renderHook(() => useSoftwareUpdate({ device }))
         await act(async () => { await result.current.start() })
 
         expect(result.current.state).toBe('failed')
@@ -108,7 +135,7 @@ describe('useSoftwareUpdate', () => {
         // longer answers the old Bluetooth processor, and the record says half done
         mockHooks.ble.startUpdate = jest.fn(async () => true)
         mockHooks.himax = hook({ previousVersion: null, updateRecord: HALF_DONE })
-        rerender({})
+        await rerender({})
         expect(result.current.plan).toEqual(['ble', 'ai'])
 
         await act(async () => { await result.current.start() })

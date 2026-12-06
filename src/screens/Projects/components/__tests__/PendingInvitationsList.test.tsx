@@ -21,9 +21,9 @@ const invitation: any = {
 }
 
 // #364: each pending invitation can be withdrawn
-it("offers Cancel on each pending invitation", () => {
+it("offers Cancel on each pending invitation", async () => {
 	const onCancel = jest.fn()
-	render(
+	await render(
 		<PendingInvitationsList
 			pendingInvitations={[invitation]}
 			getRoleDisplayName={() => "Member"}
@@ -32,7 +32,7 @@ it("offers Cancel on each pending invitation", () => {
 		/>,
 	)
 
-	fireEvent.press(screen.getByLabelText("Cancel the invitation to bench356@ww.org"))
+	await fireEvent.press(screen.getByLabelText("Cancel the invitation to bench356@ww.org"))
 
 	expect(onCancel).toHaveBeenCalledWith(invitation)
 })

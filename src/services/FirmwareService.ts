@@ -6,6 +6,7 @@ import { getSupabaseClient } from './supabase'
 import { log, logError, logWarn } from '../utils/logger'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { base64ToUint8Array } from '../utils/binaryUtils'
+import { CachedFile, filesIn } from '../utils/cacheFiles'
 
 const FIRMWARE_DIR = FileSystem.documentDirectory + 'firmware/'
 /** Tolerance in bytes when comparing file sizes (accounts for minor filesystem differences) */
@@ -87,6 +88,12 @@ class FirmwareService {
     async listCachedFiles(): Promise<string[]> {
         await this.init()
         return FileSystem.readDirectoryAsync(FIRMWARE_DIR)
+    }
+
+    /** The files in the firmware cache, with their sizes. */
+    async cachedFiles(): Promise<CachedFile[]> {
+        await this.init()
+        return filesIn(FIRMWARE_DIR)
     }
 
     /**

@@ -31,9 +31,12 @@ describe('checkSdCard', () => {
         expect(Math.round(sd.totalSpaceKb / 1024 / 1024)).toBe(30)
     })
 
-    it('throws when the Himax sleeps before printing the figures', async () => {
-        const session = sessionReplying(['Label: WW500', 'Sleep'])
+    it('throws when the Himax has no card mounted, so no `info` command', async () => {
+        // Its card commands are added only on a mount (Seeed fatfs_task.c, #630).
+        // A `Sleep` no longer ends `AI info`: BLE 0.30.64 sends it again after
+        // the wake, and the figures follow (#647).
+        const session = sessionReplying(['Unrecognised'])
 
-        await expect(checkSdCard(session as any)).rejects.toThrow('SD Card Check Failed')
+        await expect(checkSdCard(session as any)).rejects.toThrow('SD Card Check Failed: AI UNRECOGNISED')
     })
 })

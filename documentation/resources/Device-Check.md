@@ -30,16 +30,16 @@ Code: [`ble/workflows/deviceCheck.ts`](../../src/ble/workflows/deviceCheck.ts) r
 
 | Step | What it sends | Fails when | Warns when |
 |------|---------------|------------|------------|
-| Cameras connected | `AI slots`, `AI reset` and `AI dpd`, then the self-test the restarted AI processor reports | Any camera bit (8, the running image's camera; 9, the HM0360) or any other error bit. The photo steps are then skipped | Any warning bit, or a bit the app has no name for, shown by its code; or the restart was not seen, so the reading is the last wake's |
+| Cameras connected | `AI slots`, `setutc` (the BLE processor's clock, see below), `AI reset` and `AI dpd`, then the self-test the restarted AI processor reports, and `AI dpd` once more for its first sleep | Any camera bit (8, the running image's camera; 9, the HM0360) or any other error bit. The photo steps are then skipped | Any warning bit, or a bit the app has no name for, shown by its code; or the restart was not seen, so the reading is the last wake's. Bit 12 (settings file damaged) is acknowledged with `selftest ack` in the background once the results are on screen, on BLE 0.30.64 and later; the step and the verdict stay as shown, and the next run's reading has no bit 12 (#589) |
 | Firmware and camera images | `ver`, `AI ver`, `AI slots`, `AI getop -1` | Both slots hold the same image | A slot is unlabelled; a setting could not be reset to its default at the start; or automatic camera switching (op26) is on |
 | Colour camera and focus lens | `AI vcm 512`, 3 warm-up photos, then `AI vcm` + `AI capture 1 500` at 256 to 1023 and back, `AI dir`, `AI txfile` of the sharpest | See the lens rules below; the sharpest photo is under 3000 bytes | |
 | White flash | op13 = 1, op9 = 100, op34 = 2, a sleep, `AI vcm` at the sharpest position, 3 warm-up photos and one photo, all lit, `AI txfile` | The photo is under 3000 bytes; the operator says it is no brighter than the plain colour one | |
-| Battery and temperature | `battery`, `temp` | BLE chip outside -20 to 70 °C | Battery is shown, not judged |
-| Clocks | `setutc`, `getutc`, `AI setutc`, `AI getutc` | The BLE clock reads back more than 5 s off the time it was given, or the AI processor's more than 5 minutes off, meaning it did not take the time. A lost `AI setutc` reply is not a failure: setting the RTC holds the AI processor's interrupts off for about a second, and on the bench the reply was lost while the clock did change | The AI processor's clock reads back more than 5 s but less than 5 minutes off: it stops while the camera sleeps (see below) |
+| Battery and temperature | `battery`, `temp` | BLE chip outside -20 to 70 °C | Battery under 20%: *Battery N%: charge or replace the batteries before shipping.* |
+| Clocks | `getutc`, `AI getutc`, and nothing set: the first step set the BLE clock, which gives the AI processor its time on every wake (see below) | The BLE clock reads back more than 5 s off, or the AI processor's more than 5 minutes off, meaning it never took the time | The AI processor's clock reads back more than 5 s but less than 5 minutes off |
 | SD card | `AI info` | No answer, or no card size | |
 | LEDs | `flashr`/`flashg`/`flashb 3 200`, then `flashb 1 65535` to leave the blue LED on as the connection light (65535 is the firmware's "on until told otherwise"), `AI flash 50 500`, then op12 written back (`AI flash` saves its length there) | The operator did not see the small LED's three colours, or the white LED | |
 | Light sensor | `AI light` (sent once more after a timeout: one sent as the processor fell asleep was lost, 7 October 2026), then the AE register block | No block within 40 s | |
-| Motion detection | op18 bit 3, op11 at 500 ms, a sleep, `AI capture 10 500` (sent up to 4 times until the camera answers `About to capture 10 images`); then the operator waves and taps *I'm waving* within 5 s, and when the burst ends the screen says *The Watcher says hi back! You can stop waving now.* (OK dismisses it; the check carries on without waiting) | No frame reports a motion block. Without a tap the step is not judged and reads *Not checked*, so the check is not finished | |
+| Motion detection | op18 bit 3, op11 at 500 ms, a sleep, `AI capture 10 500` (sent once more if the camera does not answer `About to capture 10 images`); then the operator waves and taps *I'm waving* within 5 s, and the screen says *Keep waving until this screen says the camera saw you.* At the first frame with a motion block, once the tap is in, it says *The camera saw you! You can stop waving now.*, or *You can stop waving now.* when the burst ends with none (OK dismisses it; the check carries on without waiting). The step ends with the burst either way | No frame reports a motion block. Without a tap the step is not judged and reads *Not checked*, so the check is not finished | |
 | Black & white camera | 2 warm-up photos, one photo with its AE register block, `AI txfile` (its `N bytes in FILE` reply gives the size) | The new image's boot self-test reports a camera fault; the photo is under 3000 bytes, or its mean brightness is outside 8 to 248 | |
 | IR flash | op13 = 2, op9 = 100, op34 = 2, a sleep, one photo, `AI txfile` | The operator says the IR photo is no brighter than the plain one | |
 | Both cameras see the card | Nothing: the operator compares the colour and black & white photos | The operator says they differ | |
@@ -47,7 +47,18 @@ Code: [`ble/workflows/deviceCheck.ts`](../../src/ble/workflows/deviceCheck.ts) r
 Each step reports and the check carries on, so one run lists every fault on the unit. The
 exceptions: a camera fault in the first step skips every step that takes a photo, since each
 would only time out; each flash step is skipped when its camera's plain photo is missing; and
-the last step is skipped when either plain photo is missing.
+the last step is skipped when either plain photo is missing. "AI processor not responding"
+fails the step it comes in, which reads *The AI processor is not answering. Tap Restart camera
+above.*, and skips every later one, which reads just *Skipped.*, since the AI processor is hung until the camera restarts (#615). When it comes
+before the first step, while the check reads the settings and takes its holds on op8 and op34,
+the first step fails on it without sending anything (#648).
+
+The results then offer **Restart camera** (#654). It sends the BLE processor's `reset`, which
+answers *Device will reset after disconnecting.*, and disconnects: the BLE processor resets and
+cold-boots the AI processor. The camera advertises again only after its middle button, so the
+screen asks for it, with **Connect** (the Engineer Console's own connect, which writes
+nothing). **Run again** works once connected. If the next run stops the same way, power cycle
+the camera.
 
 ### Why the first step restarts the camera
 
@@ -61,17 +72,22 @@ self-test it reports as it boots is the reading the step judges. Each camera swi
 boot, and its self-test is judged the same way, which is where the colour image's camera is
 checked when the unit started on the black and white one.
 
-The restart sets the AI processor's clock to 2024, a known wrong date chosen on purpose ([Seeed #152](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/152)),
-and the BLE processor does not put it right straight away ([Seeed #56](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/56)), so the clock step sets
-the AI processor's clock itself. Without that the unit would leave with photos stamped 2024.
+After the boot's `Wake` the step sends `AI dpd` once more and waits for its `Sleep`, and each
+camera switch does the same after its boot (#653). Between a cold boot and its first sleep the
+AI processor refuses `AI capture` and `AI light` with `Error: no captures until after the first
+sleep.`, and the next photo then waited for the camera's own sleep before it was sent again:
+8.4 s after the restart and 9.8 s after the switch to the black and white camera on WILD-RKDD
+(5 December 2026). The first `AI dpd` makes the sleep that restarts the processor, so the boot
+after it still had its first sleep to come.
 
-The AI processor's clock also stops while the camera sleeps (Seeed #56), so it reads back a few
-seconds behind whenever the camera slept between the set and the read: 5.6 s on WILD-5WGJ and
-4.3 s on WILD-DJUU, 7 October 2026. That is the firmware's known limit, not the unit's fault, so
-the step warns rather than fails. The BLE processor corrects the AI processor's clock only when it
-is more than 5 minutes out, so photos can be stamped up to 5 minutes early until the firmware
-change is made: getting the BLE processor to give it the time sooner is deferred to
-[Seeed #251](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/251).
+Just before `AI reset` the step sets the BLE processor's clock (`setutc`) (#652). The BLE
+processor gives the AI processor its time on every wake once its own clock is set (ww-hardware
+`aiStateMachine.c`, BLE 0.30.64), so the boot after the restart, and every wake after it, carries
+the time, and the test photos are dated. Set later, in the clock step, every photo before it was
+stamped 2024-01-01 (WILD-RKDD, 5 December 2026). The clock step only reads both clocks back and
+sends no `AI setutc`. A restart setting the AI clock to 2024 ([Seeed #152](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/152))
+and the AI clock stopping while the camera slept ([Seeed #56](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/56))
+are both closed.
 
 ### The lens rules
 
@@ -83,6 +99,9 @@ From [`lensSweep.ts`](../../src/utils/deviceCheck/lensSweep.ts), which carries t
 - going up and coming down agree within **15%** on average and their peaks within **128** steps,
   else the lens is catching or something moved;
 - the peak is within **128** steps of the reference unit's.
+
+The [Focus Test](../onboarding/04-ENGINEER-CONSOLE.md#focus-test-screen) applies the first rule
+only, through the same `sizeRatio`.
 
 ### Where the photo sizes come from
 
@@ -135,13 +154,15 @@ op18, op13, op12 and op9 are written back by the check itself, so a link dropped
 LED, motion or flash steps leaves them changed. Running the check again, or Reset to Defaults,
 puts them right; a deployment resets every op anyway.
 
-The check leaves about 25 photos on the SD card. Run `format` from the console before shipping
-if the unit should leave with an empty card.
+The check leaves about 25 photos on the SD card. The app does not format cards (PR #657), so for
+a unit that should leave with an empty card, format the card as FAT32 on a computer.
 
 ## Open
 
-- The clock step's warning for the AI processor's clock goes once the firmware corrects it
-  sooner ([Seeed #251](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/251)); then a lag of more than 5 s can fail the unit again.
+- The clock step still only warns on an AI clock 5 s to 5 minutes off, a lag the camera's sleep
+  caused before the BLE processor gave the AI processor its time on every wake (4.3 to 5.6 s,
+  7 October 2026). Once a bench run confirms it is gone, a lag of more than 5 s can fail the
+  unit again.
 - The motion step asks the operator to wave and tap only once the camera says `About to capture 10
   images`: with the detector armed through the setup sleep, a hand in front of the camera wakes
   it first (`Wake (MD)`, or `Wake (Motion)` from newer BLE firmware), and a burst sent into that wake went unanswered for 45 s on the bench

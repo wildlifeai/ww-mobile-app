@@ -35,7 +35,6 @@ export enum CommandNames {
 	light = "light",
 	inithm0360 = "inithm0360",
 	dir = "dir",
-	format = "format",
 	capture_one = "capture_one",
 	ai_getgps = "ai_getgps",
 
@@ -52,6 +51,7 @@ export enum CommandNames {
 	RESET_TO_DEFAULTS = "RESET_TO_DEFAULTS",
 	DEV_DEPLOYMENT_TEST = "DEV_DEPLOYMENT_TEST",
 	DEVICE_CHECK = "DEVICE_CHECK",
+	FOCUS_TEST = "FOCUS_TEST",
 
 	// Local commands (UPPERCASE - app-only actions)
 }
@@ -321,12 +321,6 @@ export const COMMANDS: {
 		description: "Lists the files in the current directory of the SD card",
 		type: 'command',
 	},
-	[CommandNames.format]: {
-		name: CommandNames.format,
-		writeCommand: () => 'AI format',
-		description: "Erases the SD card and formats it as FAT32, confirming on the camera by itself. Reboot the camera afterwards",
-		type: 'command',
-	},
 	// One tap, one photo, and nothing else (#300): no keep-awake or flash hold,
 	// no download, no preview. The device's own replies are the result. Built
 	// by the registry's `capture` so the bytes are the golden-tested ones that
@@ -447,6 +441,11 @@ export const COMMANDS: {
 	[CommandNames.DEVICE_CHECK]: {
 		name: CommandNames.DEVICE_CHECK,
 		description: "Ship check for a finished unit: both cameras, the focus lens, LEDs, sensors, SD card and clocks",
+		type: 'process',
+	},
+	[CommandNames.FOCUS_TEST]: {
+		name: CommandNames.FOCUS_TEST,
+		description: "Colour camera focus: a photo at each lens position, to see whether the lens moves and where it is sharpest",
 		type: 'process',
 	},
 }

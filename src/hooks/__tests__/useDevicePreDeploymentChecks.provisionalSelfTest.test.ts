@@ -53,7 +53,7 @@ const line = (text: string) =>
     bleEventBus.emitEvent({ type: 'TEXT_LINE', line: text, ts: Date.now(), deviceId: DEVICE.id })
 
 const run = async () => {
-    const { result } = renderHook(() => useDevicePreDeploymentChecks())
+    const { result } = await renderHook(() => useDevicePreDeploymentChecks())
     return result.current.runChecks(DEVICE, () => {})
 }
 
@@ -118,6 +118,40 @@ describe('Start Monitoring checks with a provisional self-test (#521)', () => {
         expect((payload.initErrors.deviceHealth ?? []).some(w => /Unknown hardware issue/.test(w))).toBe(false)
     })
 
+    it('reads `AI info` answering Unrecognised as the unreadable card, not an AI fault (#630)', async () => {
+        // WILD-RKDD on 5 December 2026 with an exFAT card: the AI processor adds
+        // `info` only once its card mounts, so it answers `Unrecognised`
+        mockAiInfo = () => {
+            wake()
+            line('Error bits = 0x8000')
+            setTimeout(() => line('Error bits = 0x0800'), 300)
+            return { error: 'AI UNRECOGNISED' }
+        }
+
+        const payload = await run()
+
+        const health = payload.initErrors.deviceHealth ?? []
+        expect(health.filter(w => /no sd card/i.test(w))).toHaveLength(1)
+        expect(health.some(w => /AI Processor check failed/.test(w))).toBe(false)
+        expect(payload.aiProcessorFailed).toBe(true)
+    })
+
+    it('says the card is unreadable, not unchecked, when Unrecognised comes with only the provisional reading', async () => {
+        mockAiInfo = () => {
+            wake()
+            line('Error bits = 0x8000')
+            return { error: 'AI UNRECOGNISED' }
+        }
+        mockSelftestReply = 'Error bits = 0x8000'
+
+        const payload = await run()
+
+        const health = payload.initErrors.deviceHealth ?? []
+        expect(health.filter(w => /no sd card/i.test(w))).toHaveLength(1)
+        expect(health).not.toContain(SD_CARD_NOT_CHECKED_WARNING)
+        expect(health.some(w => /AI Processor check failed/.test(w))).toBe(false)
+    })
+
     it('says nothing about the card when `AI info` has read it, though only the provisional reading came', async () => {
         mockAiInfo = () => {
             wake()
@@ -144,5 +178,20 @@ describe('Start Monitoring checks with a provisional self-test (#521)', () => {
 
         expect(payload.aiProcessorFailed).toBe(true)
         expect(payload.initErrors.deviceHealth).toContain('Main Camera Error (Bit 8)')
+    })
+
+    // #589: Start Monitoring acknowledges bit 12 with the reading it showed
+    it('hands Start Monitoring the reading its warnings came from', async () => {
+        mockAiInfo = () => {
+            wake()
+            line('Error bits = 0x8000')
+            setTimeout(() => line('Error bits = 0x1000'), 100)
+            return { total: 100, free: 50 }
+        }
+
+        const payload = await run()
+
+        expect(payload.selfTestBits).toBe(0x1000)
+        expect(payload.initErrors.deviceHealth).toEqual(['Settings file damaged (Bit 12): the photo counters restarted'])
     })
 })

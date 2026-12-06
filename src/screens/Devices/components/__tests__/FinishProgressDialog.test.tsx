@@ -26,8 +26,8 @@ const LOGS = ['Record updated successfully', 'Finalizing stop...', 'Device disco
 // END_DEPLOYMENT_CAMERA_COPY.finalStep, the last step when the camera did not answer
 const NOT_ANSWERING = 'Ended. The camera did not answer, so it keeps taking pictures'
 
-const dialog = (isComplete: boolean, step: string) =>
-    render(
+const dialog = async (isComplete: boolean, step: string) =>
+    await render(
         <FinishProgressDialog
             visible
             progress={isComplete ? 1 : 0.5}
@@ -47,24 +47,24 @@ const dialog = (isComplete: boolean, step: string) =>
  * with something to say, such as a camera that did not answer (#293).
  */
 describe('FinishProgressDialog', () => {
-    it('shows only the title on a clean finish', () => {
-        dialog(true, FINISH_STEP_COMPLETE)
+    it('shows only the title on a clean finish', async () => {
+        await dialog(true, FINISH_STEP_COMPLETE)
 
         expect(screen.getByText('Monitoring Stopped')).toBeTruthy()
         expect(screen.queryByText(FINISH_STEP_COMPLETE)).toBeNull()
         expect(screen.queryByText('> Device disconnected')).toBeNull()
     })
 
-    it('keeps the step and the log on a finish with something to say', () => {
-        dialog(true, NOT_ANSWERING)
+    it('keeps the step and the log on a finish with something to say', async () => {
+        await dialog(true, NOT_ANSWERING)
 
         expect(screen.getByText('Monitoring Stopped')).toBeTruthy()
         expect(screen.getByText(NOT_ANSWERING)).toBeTruthy()
         expect(screen.getByText('> Device disconnected')).toBeTruthy()
     })
 
-    it('shows the step and the log while it runs', () => {
-        dialog(false, 'Finalizing...')
+    it('shows the step and the log while it runs', async () => {
+        await dialog(false, 'Finalizing...')
 
         expect(screen.getByText('Stopping Monitoring')).toBeTruthy()
         expect(screen.getByText('Finalizing...')).toBeTruthy()

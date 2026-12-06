@@ -10,8 +10,8 @@ jest.mock('../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(), log
 const device = { id: 'dev-1', name: 'WILD-TEST', connected: true } as any
 
 /** Emit a line as if the device had sent it unprompted. */
-const broadcast = (line: string, deviceId = device.id) =>
-    act(() => {
+const broadcast = async (line: string, deviceId = device.id) =>
+    await act(() => {
         bleEventBus.emitEvent({ type: 'TEXT_LINE', line, ts: Date.now(), deviceId })
     })
 
@@ -47,7 +47,7 @@ describe('useCameraReadiness', () => {
     it('sends nothing at all until it is enabled', async () => {
         const execute = mockSession('Error bits = 0x0000', opsWith({ 10: '1' }))
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: false }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: false }))
 
         await waitFor(() => expect(result.current.status).toBe('unknown'))
         expect(execute).not.toHaveBeenCalled()
@@ -57,7 +57,7 @@ describe('useCameraReadiness', () => {
     it('reports ready when the self-test is clean and op10 is 1', async () => {
         mockSession('Error bits = 0x0000', opsWith({ 10: '1' }))
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
 
         await waitFor(() => expect(result.current.status).toBe('ready'))
         expect(result.current.issues).toEqual([])
@@ -68,7 +68,7 @@ describe('useCameraReadiness', () => {
     it('reports cameraOff when op10 is 0 and nothing is broken', async () => {
         mockSession('Error bits = 0x0000', opsWith({ 10: '0' }))
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
 
         await waitFor(() => expect(result.current.status).toBe('cameraOff'))
         expect(result.current.issues).toEqual([])
@@ -78,7 +78,7 @@ describe('useCameraReadiness', () => {
         // bit 8 = AI_NO_MAIN_CAMERA
         mockSession('Error bits = 0x0100', opsWith({ 10: '1' }))
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
 
         await waitFor(() => expect(result.current.status).toBe('faulted'))
         expect(result.current.issues.some(i => i.severity === 'error')).toBe(true)
@@ -89,7 +89,7 @@ describe('useCameraReadiness', () => {
     it('prefers the fault over the switch when both are true', async () => {
         mockSession('Error bits = 0x0100', opsWith({ 10: '0' }))
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
 
         await waitFor(() => expect(result.current.status).toBe('faulted'))
     })
@@ -100,7 +100,7 @@ describe('useCameraReadiness', () => {
             execute: jest.fn().mockRejectedValue(new Error('TIMEOUT')),
         })
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
 
         await waitFor(() => expect(result.current.status).toBe('unknown'))
     })
@@ -108,7 +108,7 @@ describe('useCameraReadiness', () => {
     it('treats firmware with no op10 as camera on', async () => {
         mockSession('Error bits = 0x0000', ['0', '0', '0'])   // short op array
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
 
         await waitFor(() => expect(result.current.status).toBe('ready'))
     })
@@ -116,11 +116,11 @@ describe('useCameraReadiness', () => {
     it('does not run twice for one connection', async () => {
         const execute = mockSession('Error bits = 0x0000', opsWith({ 10: '1' }))
 
-        const { result, rerender } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result, rerender } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
         await waitFor(() => expect(result.current.status).toBe('ready'))
 
-        rerender({})
-        rerender({})
+        await rerender({})
+        await rerender({})
 
         expect(execute).toHaveBeenCalledTimes(2)   // one selftest, one getops
     })
@@ -138,10 +138,10 @@ describe('useCameraReadiness, self-test broadcasts', () => {
     it('clears a fault when the device later broadcasts a clean result', async () => {
         mockSession('Error bits = 0x0100', opsWith({ 10: '1' }))
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
         await waitFor(() => expect(result.current.status).toBe('faulted'))
 
-        broadcast('Error bits = 0x0000')
+        await broadcast('Error bits = 0x0000')
 
         await waitFor(() => expect(result.current.status).toBe('ready'))
         expect(result.current.issues).toEqual([])
@@ -150,10 +150,10 @@ describe('useCameraReadiness, self-test broadcasts', () => {
     it('raises a fault that appears only after the check ran', async () => {
         mockSession('Error bits = 0x0000', opsWith({ 10: '1' }))
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
         await waitFor(() => expect(result.current.status).toBe('ready'))
 
-        broadcast('Error bits = 0x0100')   // camera failed to init on a later wake
+        await broadcast('Error bits = 0x0100')   // camera failed to init on a later wake
 
         await waitFor(() => expect(result.current.status).toBe('faulted'))
     })
@@ -163,12 +163,12 @@ describe('useCameraReadiness, self-test broadcasts', () => {
     it('ignores unrelated device lines that happen to contain hex', async () => {
         mockSession('Error bits = 0x0000', opsWith({ 10: '1' }))
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
         await waitFor(() => expect(result.current.status).toBe('ready'))
 
-        broadcast('Wakeup_event = 0x0000, WakeupEvt1 = 0x0001 WAKE signal')
-        broadcast("IMAGE Task received event 'Image Event Start Capture' (0x0a01)")
-        broadcast('000: 80 01 08 00 67 65 74 6f')
+        await broadcast('Wakeup_event = 0x0000, WakeupEvt1 = 0x0001 WAKE signal')
+        await broadcast("IMAGE Task received event 'Image Event Start Capture' (0x0a01)")
+        await broadcast('000: 80 01 08 00 67 65 74 6f')
 
         await waitFor(() => expect(result.current.status).toBe('ready'))
         expect(result.current.issues).toEqual([])
@@ -180,10 +180,10 @@ describe('useCameraReadiness, self-test broadcasts', () => {
     it('ignores the boot preset with every AI bit set', async () => {
         mockSession('Error bits = 0x0000', opsWith({ 10: '1' }))
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
         await waitFor(() => expect(result.current.status).toBe('ready'))
 
-        broadcast('Error bits = 0xFF00')
+        await broadcast('Error bits = 0xFF00')
 
         await waitFor(() => expect(result.current.status).toBe('ready'))
         expect(result.current.issues).toEqual([])
@@ -193,10 +193,10 @@ describe('useCameraReadiness, self-test broadcasts', () => {
     it('still reports a genuine multi-bit AI fault', async () => {
         mockSession('Error bits = 0x0000', opsWith({ 10: '1' }))
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
         await waitFor(() => expect(result.current.status).toBe('ready'))
 
-        broadcast('Error bits = 0x0300')   // bits 8 and 9: main camera and HM0360
+        await broadcast('Error bits = 0x0300')   // bits 8 and 9: main camera and HM0360
 
         await waitFor(() => expect(result.current.status).toBe('faulted'))
         expect(result.current.issues).toHaveLength(2)
@@ -205,10 +205,10 @@ describe('useCameraReadiness, self-test broadcasts', () => {
     it('ignores broadcasts from a different device', async () => {
         mockSession('Error bits = 0x0000', opsWith({ 10: '1' }))
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
         await waitFor(() => expect(result.current.status).toBe('ready'))
 
-        broadcast('Error bits = 0x0100', 'some-other-device')
+        await broadcast('Error bits = 0x0100', 'some-other-device')
 
         await waitFor(() => expect(result.current.status).toBe('ready'))
     })
@@ -234,7 +234,7 @@ describe('useCameraReadiness, self-test broadcasts', () => {
         const getOps = jest.fn(async () => execute(() => ({ name: 'getops' })))
         ;(createBleSession as jest.Mock).mockReturnValue({ execute, getOps })
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
 
         await waitFor(() => expect(result.current.status).toBe('ready'))
         expect(execute).toHaveBeenCalledTimes(1)
@@ -245,13 +245,13 @@ describe('useCameraReadiness, self-test broadcasts', () => {
     it('skips the selftest command when a broadcast already told us', async () => {
         const execute = mockSession('Error bits = 0x0000', opsWith({ 10: '1' }))
 
-        const { result, rerender } = renderHook(
+        const { result, rerender } = await renderHook(
             ({ on }: { on: boolean }) => useCameraReadiness({ device, enabled: on }),
             { initialProps: { on: false } },
         )
 
-        broadcast('Error bits = 0x0000')
-        rerender({ on: true })
+        await broadcast('Error bits = 0x0000')
+        await rerender({ on: true })
 
         await waitFor(() => expect(result.current.status).toBe('ready'))
         expect(execute).toHaveBeenCalledTimes(1)   // getops only, no selftest
@@ -262,7 +262,7 @@ describe('useCameraReadiness, self-test broadcasts', () => {
     it('re-reads the selftest when check is called explicitly', async () => {
         const execute = mockSession('Error bits = 0x0000', opsWith({ 10: '1' }))
 
-        const { result } = renderHook(() => useCameraReadiness({ device, enabled: true }))
+        const { result } = await renderHook(() => useCameraReadiness({ device, enabled: true }))
         await waitFor(() => expect(result.current.status).toBe('ready'))
         expect(execute).toHaveBeenCalledTimes(2)
 

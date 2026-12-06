@@ -7,6 +7,7 @@ import { getSupabaseClient } from './supabase'
 import { isKnownWithoutInternet } from './connectivityWatch'
 import { log, logError, logWarn } from '../utils/logger'
 import { base64ToUint8Array } from '../utils/binaryUtils'
+import { CachedFile, filesIn } from '../utils/cacheFiles'
 
 const AIMODELS_DIR = FileSystem.documentDirectory + 'aimodels/'
 /** Tolerance in bytes when comparing file sizes (accounts for minor filesystem differences) */
@@ -39,6 +40,8 @@ class AiModelService {
     private inFlight = new Map<string, Promise<string>>()
     /** The storage path of each file this app session downloaded, by local path. */
     private fetched = new Map<string, string>()
+    /** Flows reading a model file now. While any is, nothing is deleted from the cache. */
+    private holds = 0
 
     private async init(): Promise<void> {
         if (this.initialized) return
@@ -48,6 +51,51 @@ class AiModelService {
             await FileSystem.makeDirectoryAsync(AIMODELS_DIR, { intermediates: true })
         }
         this.initialized = true
+    }
+
+    /**
+     * Marks the cache as in use by a flow that reads a model file, such as a
+     * deployment's model step, so the offline pre-download deletes nothing from
+     * it meanwhile (#345). Returns the release; calling it twice is harmless.
+     */
+    holdCache(): () => void {
+        this.holds++
+        let released = false
+        return () => {
+            if (released) return
+            released = true
+            this.holds--
+        }
+    }
+
+    isCacheHeld(): boolean {
+        return this.holds > 0
+    }
+
+    /** The names this model's files have in the cache: the binary, and the labels when it has any. */
+    localFilenames(model: AiModel): string[] {
+        return model.labelsPath
+            ? [this.getLocalFilename(model, 'model'), this.getLocalFilename(model, 'labels')]
+            : [this.getLocalFilename(model, 'model')]
+    }
+
+    /** The files in the model cache, with their sizes. */
+    async cachedFiles(): Promise<CachedFile[]> {
+        await this.init()
+        return filesIn(AIMODELS_DIR)
+    }
+
+    /**
+     * Deletes one file from the model cache, unless a flow holds the cache or
+     * the file is being downloaded (its `.part` too). Returns whether it was
+     * deleted.
+     */
+    async deleteCachedFile(filename: string): Promise<boolean> {
+        const localUri = AIMODELS_DIR + filename
+        if (this.isCacheHeld() || this.inFlight.has(localUri.replace(/\.part$/, ''))) return false
+        await FileSystem.deleteAsync(localUri, { idempotent: true })
+        this.fetched.delete(localUri)
+        return true
     }
 
     /**

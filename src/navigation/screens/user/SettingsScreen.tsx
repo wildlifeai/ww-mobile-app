@@ -7,6 +7,7 @@ import { WWScreenView } from "../../../components/ui/WWScreenView"
 import { RootStackParamList } from "../../types"
 import { useExtendedTheme } from "../../../theme"
 import { RefusedChangesItem } from "../../../components/RefusedChangesItem"
+import { OfflineSection } from "../../../components/OfflineSection"
 import { mobileDataDownloadsAllowed, setMobileDataDownloadsAllowed } from "../../../services/OfflinePrefetchService"
 import * as Application from "expo-application"
 
@@ -59,9 +60,9 @@ export const Settings = () => {
 					<List.Subheader>Data</List.Subheader>
 					<RefusedChangesItem />
 					<List.Item
-						title="Download camera software on mobile data"
+						title="Download offline files on mobile data"
 						titleNumberOfLines={2}
-						description="Firmware and AI models download in the background. Off: only on Wi-Fi."
+						description="Firmware, AI models and site photos download in the background. Off: only on Wi-Fi."
 						descriptionNumberOfLines={3}
 						left={DownloadIcon}
 						right={() => <Switch value={mobileDownloads} onValueChange={handleMobileDownloadsChange} />}
@@ -72,6 +73,10 @@ export const Settings = () => {
 
 				<Divider style={{ marginVertical: spacing }} />
 
+				<OfflineSection />
+
+				<Divider style={{ marginVertical: spacing }} />
+
 				<List.Section>
 					<List.Subheader>About</List.Subheader>
 					<List.Item
@@ -79,7 +84,7 @@ export const Settings = () => {
 						description="Replay the getting started walkthrough"
 						left={TutorialIcon}
 						right={ChevronIcon}
-						onPress={() => navigation.navigate("Tutorial")}
+						onPress={() => navigation.navigate("Tutorial", undefined, { pop: true })}
 						testID="tutorial-settings-button"
 					/>
 					<List.Item

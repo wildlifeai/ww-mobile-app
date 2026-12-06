@@ -256,7 +256,7 @@ prefixes: [prefix, "wildlifewatcher://", "com.wildlife.wildlifewatcher://", ...]
 config: {
   screens: {
     Login: "auth/callback",
-    ForgotPassword: "auth/reset-password",
+    ForgotPassword: "reset-password",
     Register: "auth/confirm",
     Home: "",
   }
@@ -264,12 +264,16 @@ config: {
 ```
 
 The `getStateFromPath` override defers auth routes to `useDeepLinking` to avoid navigation conflicts.
+The `getActionFromState` override makes a link opened while the app runs go back to its screen
+when it is already in the stack (`Home`), as React Navigation 6 did (#636).
+`src/navigation/__tests__/linking.test.tsx` runs each link below, the App Link included, through
+the real navigation container and `useDeepLinking`.
 
 ### Handler (`src/hooks/useDeepLinking.ts`)
 
 Handles two auth deep link flows:
 
-1. **Password reset** (`auth/reset-password`) — Parses both query params and URL fragment params (Supabase uses `#` for tokens), navigates to `ForgotPassword` with `{ token, refreshToken, mode: "reset" }`
+1. **Password reset** (the website's App Link `https://wildlifewatcher.ai/reset-password`, `wildlifewatcher://reset-password` or `wildlifewatcher://auth/reset-password`; expo-linking reads a custom scheme's first segment as the host, so the hook reads host and path together, #666). Parses both query params and URL fragment params (Supabase uses `#` for tokens), navigates to `ForgotPassword` with `{ token, refreshToken, mode: "reset" }`
 2. **Email confirmation** (`auth/callback`) — Navigates to `Login` with `{ confirmed: true }`
 
 ```tsx
@@ -342,13 +346,17 @@ Nothing works until all of this is done, and the last step is a new build: the l
 native code, so a JS reload on an existing dev client is not enough.
 
 1. **Android OAuth clients**, in the Google Cloud project that holds the web client. One client
-   takes one package name and one SHA-1, so create one per package and signing key:
-   - `com.wildlife.wildlifewatcher` with the EAS keystore's SHA-1 (`eas credentials -p android`)
-     and the Play App Signing key's SHA-1 (Play Console, App integrity, App signing).
-   - `com.wildlife.wildlifewatcher.expo`, the debug package, with the SHA-1 of each key that
-     signs it: the EAS keystore for EAS `development` builds, and `android/app/debug.keystore`
-     for local ones (`keytool -list -v -keystore android/app/debug.keystore -alias
-     androiddebugkey -storepass android`).
+   takes one package name and one SHA-1, so create one per package and signing key. The
+   clients made on 4 December 2026 are listed in ww-backend's
+   [GOOGLE_SIGN_IN.md](https://github.com/wildlifeai/ww-backend/blob/dev/documentation/resources/GOOGLE_SIGN_IN.md).
+   - `com.wildlife.wildlifewatcher` with the app signing key's SHA-1. The EAS keystore and
+     Play App Signing use the same key, so one client covers Play installs and EAS `preview`,
+     `staging` and `production` builds (`eas credentials -p android`, or Play Console, App
+     integrity, App signing).
+   - `com.wildlife.wildlifewatcher.expo`, the debug package, with the SHA-1 of
+     `android/app/debug.keystore` for local builds (`keytool -list -v -keystore
+     android/app/debug.keystore -alias androiddebugkey -storepass android`). EAS `development`
+     builds need a client of their own only if they are signed with a different key.
 2. **iOS OAuth clients**, for the bundle IDs `com.wildlife.wildlifewatcher` and
    `com.wildlife.wildlifewatcher.expo` (`APP_VARIANT=development`). Each client's reversed ID,
    `com.googleusercontent.apps.<id>`, is that build's URL scheme.
@@ -374,7 +382,7 @@ native code, so a JS reload on an existing dev client is not enough.
 ### Deep links not working
 - Must use **Development Client** (not Expo Go) — Expo Go doesn't support custom URL schemes
 - Verify the `scheme` field in `app.config.ts` matches `wildlifewatcher://`
-- Test: `adb shell am start -W -a android.intent.action.VIEW -d "wildlifewatcher://auth/reset-password?token_hash=test&type=recovery" com.wildlife.wildlifewatcher`
+- Test: `adb shell am start -W -a android.intent.action.VIEW -d "wildlifewatcher://reset-password?token_hash=test&type=recovery" com.wildlife.wildlifewatcher.expo`, the development client's package (#666); `wildlifewatcher://auth/reset-password` opens the same screen
 
 ### Session not persisting
 - Verify `AsyncStorage` is properly installed (it's the storage backend for Supabase auth)
@@ -388,4 +396,4 @@ native code, so a JS reload on an existing dev client is not enough.
 
 ---
 
-**Last Updated**: 2026-10-01
+**Last Updated**: 2026-12-06

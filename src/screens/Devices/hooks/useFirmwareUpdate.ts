@@ -3,7 +3,7 @@ import { Platform, PermissionsAndroid } from 'react-native'
 import BleManager, { Peripheral } from 'react-native-ble-manager'
 
 import { createBleSession, BleSession } from '../../../ble/session/createBleSession'
-import { commandRegistry } from '../../../ble/protocol/commandRegistry'
+import { aiFirmwareRefusal, commandRegistry } from '../../../ble/protocol/commandRegistry'
 import { bleEventBus } from '../../../ble/protocol/eventBus'
 import { DfuService } from '../../../services/DfuService'
 import FirmwareService, { DownloadState, DownloadProgressData } from '../../../services/FirmwareService'
@@ -19,12 +19,13 @@ import { useBle } from '../../../hooks/useBle'
 import { himaxUpdateRecord } from '../../../services/himaxUpdateRecord'
 import { CameraVariant, parseVariant } from '../../../utils/cameraVariant'
 import {
-    classifyHimax, HimaxUpdateRecord, HimaxVariant, isRunningFromSelectedSlot, planPair, SlotsReply,
+    classifyHimax, HimaxUpdateImage, HimaxUpdateRecord, HimaxVariant, isRunningFromSelectedSlot, planPair, SlotsReply,
 } from '../../../utils/himaxFirmwareState'
 import { log, logError, logWarn } from '../../../utils/logger'
 import { isDfuBootloader } from '../../../utils/helpers'
 import type { BleFirmwareFile } from '../../../services/bleFirmwareFile'
 import { convertBleToSemanticVersion } from '../../../utils/versionUtils'
+import { bleIsBehind } from '../../../utils/softwareUpdate'
 
 // ────────────────────────────────────────────────────────────────────
 // Types
@@ -52,14 +53,135 @@ interface CameraReading {
 
 const otherCamera = (variant: HimaxVariant): HimaxVariant => (variant === 'RP3' ? 'HM0360' : 'RP3')
 
+/**
+ * An AI update's progress: the images it installs, how many are on the SD
+ * card (sent, or found there), and how many are installed. The update sends
+ * every image before it installs any, so it reads send 1, send 2, install 1,
+ * install 2. An image an earlier run installed counts in all three.
+ */
+export interface PairProgress {
+    total: number
+    onCard: number
+    done: number
+}
+
+/** An AI image picked on the phone, named for the card (Advanced, `utils/aiImage.ts`) */
+export interface PhoneAiImage {
+    /** Its name on the phone */
+    name: string
+    bytes: Uint8Array
+    /** Its 8.3 name on the card: `firmware83Filename` of its build and camera, the website's name for the same build */
+    filename: string
+    variant: HimaxVariant
+    /** The build the file says it is, or null */
+    version: string | null
+}
+
+/** One image of an AI update, as a run tracks it */
+interface UpdateImage {
+    /** Its 8.3 name on the SD card */
+    filename: string
+    variant: CameraVariant
+    /** The build, as `AI ver` answers once it runs; null when not known */
+    version: string | null
+    /** The catalogue row it downloads from; null for a card file named by hand or an image from the phone */
+    fw: Firmware | null
+    /** An image picked on the phone */
+    bytes?: Uint8Array
+    /**
+     * The CRC `AI firmware` is given, `0x1A2B`: the one its transfer
+     * computed, else the release's (or the one this phone's last transfer of
+     * it computed, for a release with none). Undefined installs unchecked.
+     */
+    crc?: string
+    /** On the card and correct: sent by this run, or found there */
+    onCard: boolean
+}
+
+/** `0x1A2B`, as `AI firmware` takes a CRC */
+const crcHex = (crc: number): string => `0x${crc.toString(16).toUpperCase().padStart(4, '0')}`
+
+/** A CRC from the catalogue, the camera or a record, as `crcHex` writes it; undefined for none */
+const normaliseCrc = (crc?: string | null): string | undefined => {
+    const hex = crc?.trim().replace(/^0x/i, '')
+    return hex && /^[0-9a-f]{1,4}$/i.test(hex) ? `0x${hex.toUpperCase().padStart(4, '0')}` : undefined
+}
+
+/**
+ * Whether `image` is already on the card and correct, so the update need not
+ * send it. `dir` lists the camera's current folder, which is not always
+ * MANIFEST, so a name it does not show is sent: that costs time, never
+ * correctness. A name it shows is checked with `AI crc` against the CRC the
+ * image should have. Firmware without `crc` leaves it to `AI firmware`, which
+ * checks the CRC itself, and a mismatch there sends the file again. With no
+ * CRC to check against, a card file is installed unverified only when the
+ * engineer chose the card, or there is nothing to download.
+ */
+const checkCardFile = async (
+    session: Pick<BleSession, 'execute'>,
+    image: UpdateImage,
+    source: HimaxFirmwareSource,
+    listing: string[] | null,
+    say: (line: string) => void,
+): Promise<boolean> => {
+    const named = listing ? listing.includes(image.filename.toUpperCase()) : source === 'sdcard'
+    if (!named) return false
+
+    let card: { crc: string; sizeBytes: number } | null = null
+    try {
+        card = await session.execute(() => commandRegistry.crc(image.filename))
+        say(`File on card: ${card.crc}, ${card.sizeBytes.toLocaleString()} bytes`)
+    } catch (e) {
+        logWarn('[FW Update] could not read the card file CRC:', e)
+        say(`Could not read the file's CRC from the card`)
+    }
+
+    const expected = image.crc
+    if (expected) {
+        if (card && normaliseCrc(card.crc) !== expected) {
+            say(`The file on the SD card does not match the release (it is ${card.crc}, the release is ${expected}). Sending it again.`)
+            return false
+        }
+        const size = image.fw?.fileSizeBytes
+        if (card && size && card.sizeBytes !== size) {
+            say(`The file on the SD card does not match the release (it is ${card.sizeBytes.toLocaleString()} bytes, the release is ${size.toLocaleString()} bytes). Sending it again.`)
+            return false
+        }
+        say(card ? `Already on the card (${expected}), not sent again.` : `On the card; the install checks its CRC (${expected}).`)
+        return true
+    }
+    if (source === 'sdcard' || !image.fw) {
+        // An SD-only file, or a release row with no CRC recorded. The device
+        // cannot verify what it is about to flash, and neither can we, so say
+        // so plainly rather than let it look checked.
+        say('No CRC to check this file against, so it is being flashed unverified')
+        return true
+    }
+    return false
+}
+
+/** The error an update stops on when `AI firmware` refuses, in words that say the camera is as it was */
+const describeRefusal = (error: unknown, filename: string): Error => {
+    switch (aiFirmwareRefusal(error)?.kind) {
+        case 'crc_mismatch':
+            return new Error(`The camera refused ${filename}: the file on its SD card does not match (CRC mismatch). Nothing was written.`)
+        case 'cannot_read':
+            return new Error(`The camera could not read ${filename} from its SD card, as happens when it is going to sleep. Nothing was written. Try again.`)
+        case 'failed':
+            return new Error(`${(error as Error).message}. The camera's firmware is unchanged, so it was not restarted.`)
+        default:
+            return error instanceof Error ? error : new Error(String(error))
+    }
+}
+
 export type UpdatePhase =
     | 'idle'
     | 'preflight'      // Querying battery + version
     | 'downloading'    // BLE only: downloading .zip from Supabase
     | 'entering_dfu'   // BLE only: sending `dfu` command
     | 'scanning'       // BLE only: scanning for the DFU bootloader
-    | 'transferring'   // Himax only: transferring firmware via BLE file transfer
-    | 'sending'        // Himax only: sending aifirmware command
+    | 'transferring'   // Himax only: sending an image to the SD card via BLE file transfer
+    | 'sending'        // Himax only: sending the aifirmware command that installs one
     | 'waking'         // Himax only: AI processor waking
     | 'flashing'       // DFU in progress / Himax writing
     | 'rebooting'      // Device resetting
@@ -83,6 +205,16 @@ const PHASE_PROGRESS: Record<UpdatePhase, number> = {
     verifying: 0.95,
     complete: 1.0,
     failed: 0,
+}
+
+/** How far through one install each phase is, for the dual-image bar */
+const INSTALL_SHARE: Partial<Record<UpdatePhase, number>> = {
+    sending: 0.05,
+    waking: 0.1,
+    flashing: 0.3,
+    rebooting: 0.8,
+    reconnecting: 0.9,
+    verifying: 0.95,
 }
 
 const BLE_PHASE_LABELS: Record<UpdatePhase, string> = {
@@ -286,13 +418,23 @@ export interface StartUpdateOptions {
     himaxSource?: HimaxFirmwareSource
     selectedFirmware?: Firmware | string
     /**
-     * AI only: stop once image 1 of the pair is in, leaving the update half
-     * done for the Bluetooth update to go between the two images (Update
-     * software, #529). The record says so, and the next AI update finishes it.
+     * AI only: send both images, install image 1 and stop without a restart,
+     * leaving the update half done for the Bluetooth update to go between the
+     * two installs: Update software's first AI step (#529), and the update
+     * screen's when `bleBehind` (#627). The record says so, and the next AI
+     * update installs image 2, already on the card.
      */
     stopAfterFirstImage?: boolean
     /** Bluetooth only: flash this package from the phone instead of the catalogue's latest */
     bleFile?: BleFirmwareFile
+    /** AI only: send and install this image from the phone, as one image (Advanced) */
+    himaxFile?: PhoneAiImage
+    /**
+     * AI only: send every image again, even one already on the card with the
+     * right CRC (Advanced). The firmware has no command to delete a file, so a
+     * repeated test would otherwise send nothing.
+     */
+    resendFiles?: boolean
 }
 
 /** The image one pass of a Himax update sends: its 8.3 name on the SD card, and its cloud path when it is a release */
@@ -361,6 +503,9 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
     const [downloadProgress, setDownloadProgress] = useState<DownloadProgressData | null>(null)
     
     const abortControllerRef = useRef<AbortController | null>(null)
+    // Why the hook stopped the update itself. Its abort makes the running step
+    // throw "Transfer cancelled by user", which must not replace it (#606)
+    const stopReasonRef = useRef<string | null>(null)
 
     // Keep the screen awake for the WHOLE update, not just the file transfer
     // (runFileTransferPipeline holds its own per-transfer tag). The Himax
@@ -390,13 +535,23 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
     // unfinished on the device, for the screen to say what finishing does (#374)
     const [cameraSlots, setCameraSlots] = useState<SlotsReply | null>(null)
     const [updateRecord, setUpdateRecord] = useState<HimaxUpdateRecord | null>(null)
-    const [pairProgress, setPairProgress] = useState<{ total: number; done: number } | null>(null)
-    // True while waiting for the device to come back between the two pair
-    // passes - drives an honest status label instead of "pre-flight checks".
+    const [pairProgress, setPairProgress] = useState<PairProgress | null>(null)
+    // True while waiting for the device to come back between the two
+    // installs - drives an honest status label instead of "pre-flight checks".
     const [interPassWait, setInterPassWait] = useState(false)
     const preflightDoneRef = useRef(false)
+    // After an update that finished, `previousVersion` stays the version it
+    // started from, for the result card. Its restart drops the link, and the
+    // pre-flight that runs when the camera is back would read the new build
+    // over it (#611). `rerunPreflight` reads it again.
+    const keepPreviousRef = useRef(false)
     // Bumped to run the pre-flight again, for Update software's retry (#529)
     const [preflightRun, setPreflightRun] = useState(0)
+    // AI only: the camera's Bluetooth firmware is older than the catalogue's,
+    // so an AI pair update stops after image 1 for the Bluetooth update (#527)
+    const [bleBehind, setBleBehind] = useState(false)
+    // The last AI update stopped after image 1 for the Bluetooth update
+    const [stoppedAfterFirstImage, setStoppedAfterFirstImage] = useState(false)
 
     const unmountedRef = useRef(false)
     const phaseRef = useRef<UpdatePhase>('idle')
@@ -484,13 +639,29 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
                         ? await session.execute(() => commandRegistry.version())
                         : await session.execute(() => commandRegistry.aiver())
                     currentVersion = ver
-                    if (!cancelled) setPreviousVersion(ver)
+                    if (!cancelled && !keepPreviousRef.current) setPreviousVersion(ver)
                     log(`[FW Update] Current ${target} version: ${ver}`)
                 } catch (e) {
                     logWarn('[FW Update] Version query failed:', e)
                 }
 
                 if (target === 'himax') {
+                    try {
+                        // Answered by the BLE processor itself. Older than the
+                        // catalogue's, by release number as Update software
+                        // judges it, the AI update stops after image 1 (#527)
+                        const raw = await session.execute(() => commandRegistry.version())
+                        const latestBle = await ReferenceDataService.getLatestFirmware('ble')
+                        const current = typeof raw === 'string' ? convertBleToSemanticVersion(raw) : null
+                        const latest = latestBle?.version ?? null
+                        const behind = bleIsBehind({ currentVersion: current, latestVersion: latest, isOutdated: !!latest && current !== latest })
+                        if (!cancelled) setBleBehind(behind)
+                        log(`[FW Update] Bluetooth firmware ${current ?? 'unknown'}, catalogue ${latest ?? 'none'}${behind ? ', behind' : ''}`)
+                    } catch (e) {
+                        logWarn('[FW Update] ver failed, the Bluetooth firmware is not known:', e)
+                        if (!cancelled) setBleBehind(false)
+                    }
+
                     try {
                         const files = await session.execute(() => commandRegistry.dir())
                         log(`[FW Update] dir command output:`, files)
@@ -568,6 +739,7 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
 
     /** Reads the camera again, as the screen does on opening */
     const rerunPreflight = useCallback(() => {
+        keepPreviousRef.current = false
         preflightDoneRef.current = false
         setIsPreflightDone(false)
         setPreflightRun(run => run + 1)
@@ -586,13 +758,14 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
 
             logError('[FW Update] Device unexpectedly disconnected during phase:', phase)
             
+            stopReasonRef.current = 'BLE connection lost halfway through the update.'
             // Abort any ongoing operations
             if (abortControllerRef.current) {
                 abortControllerRef.current.abort()
             }
 
             if (!unmountedRef.current) {
-                setErrorMsg('BLE connection lost halfway through the update.')
+                setErrorMsg(stopReasonRef.current)
                 advancePhase('failed')
             }
         }
@@ -859,36 +1032,38 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
     }, [readCamera, restartCamera, appendLog])
 
     /**
-     * Flash a single Himax firmware image (one A/B slot) and wait for the
-     * device to reset into it. The caller decides which image(s) and in
-     * which order - see runHimaxUpdate. `record` saves the update's progress
-     * just before the flash command and after its OK.
+     * Send images to the SD card, one straight after the other. Every image's
+     * bytes are on the phone and the BLE processor's version is read before
+     * the first `FILE_START`, so nothing goes between the first transfer's end
+     * and the second's start: AI firmware before Seeed PR 312 goes back to its
+     * op8 sleep timer (1 to 2 s) as soon as a transfer ends, and a second
+     * transfer that misses that window relies on the transfer's start again
+     * after Sleep. Each image's CRC, the one `AI firmware` is given, is the one
+     * the transfer computed over the bytes it sent.
      */
-    const flashHimaxImage = useCallback(async (
-        source: HimaxFirmwareSource,
-        fwToFlash: Firmware | null,
-        filenameToFlash: string,
-        passLabel: string,
-        record?: { beforeFlash: () => Promise<void>; afterFlash: () => Promise<void> },
-        restart = true,
+    const sendToCard = useCallback(async (
+        images: UpdateImage[],
+        labelOf: (image: UpdateImage) => string,
+        onSent: () => void,
     ) => {
+        if (images.length === 0) return
         if (!device?.connected) throw new Error('Device disconnected.')
-
-        if (!unmountedRef.current) setPassImage({ filename: filenameToFlash, locationPath: fwToFlash?.locationPath || null })
-
         const session = createBleSession(device)
 
-        // Download the release image from the cloud and stream it to the SD
-        // card, returning the CRC the app computed over the bytes it sent. Used
-        // both for an explicit 'download' and as the fallback when the card
-        // already holds a file of the right name but the wrong bytes.
-        const downloadTransferAndGetCrc = async (): Promise<string | undefined> => {
-            if (!fwToFlash) throw new Error('No firmware available for download. Sync reference data first.')
-
-            // 1. Download firmware
+        const payloads: Uint8Array[] = []
+        for (const image of images) {
+            if (image.bytes) {
+                payloads.push(image.bytes)
+                continue
+            }
+            const fw = image.fw
+            if (!fw) {
+                throw new Error(`${image.filename} is not on the SD card as the update needs it, and there is no cloud copy to send. Nothing was installed. Sync reference data and try again.`)
+            }
             advancePhase('downloading')
-            appendLog(`${passLabel}Downloading firmware package...`)
-            const localUri = await FirmwareService.ensureFirmwareDownloaded(fwToFlash, {
+            if (!unmountedRef.current) setPassImage({ filename: image.filename, locationPath: fw.locationPath || null })
+            appendLog(`${labelOf(image)}Downloading firmware package...`)
+            const localUri = await FirmwareService.ensureFirmwareDownloaded(fw, {
                 signal: abortControllerRef.current?.signal,
                 onStateChange: (state) => {
                     if (!unmountedRef.current) setDownloadState(state)
@@ -897,163 +1072,165 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
                     if (!unmountedRef.current) setDownloadProgress(data)
                 }
             })
-            appendLog(`${passLabel}Downloaded: ${fwToFlash.version}`)
+            appendLog(`${labelOf(image)}Downloaded: ${fw.version}`)
+            const bytes = await FirmwareService.readFirmwareAsBytes(localUri)
+            if (!bytes) throw new Error('Failed to read firmware bytes')
+            payloads.push(bytes)
+        }
 
-            const imgName = filenameToFlash;
-            appendLog(`${passLabel}Target firmware filename: ${imgName}`);
+        // Read once, so the second transfer sends no `ver` of its own
+        let bleFirmwareVersion: string | null = null
+        try {
+            const ver = await session.execute(() => commandRegistry.version())
+            bleFirmwareVersion = typeof ver === 'string' ? ver : null
+        } catch (e) {
+            logWarn('[FW Update] ver failed, so each transfer reads it:', e)
+        }
 
-            // 2. Transfer firmware to SD card
-            advancePhase('transferring')
-            // Clear the previous pass's progress so the transfer card starts
-            // fresh for image 2 of a dual-camera update
+        advancePhase('transferring')
+        for (let i = 0; i < images.length; i++) {
+            // A screen that has gone sends nothing more; the caller stops on it
+            if (unmountedRef.current) return
+            const image = images[i]
+            const label = labelOf(image)
+            if (!unmountedRef.current) {
+                setPassImage({ filename: image.filename, locationPath: image.fw?.locationPath || null })
+                // Each image's transfer card starts afresh
+                setFileTransferProgress(null)
+            }
+            appendLog(`${label}Sending ${image.filename} to the SD card...`)
+            const result = await runFileTransferPipeline(device, {
+                filename: image.filename,
+                data: payloads[i],
+                abortSignal: abortControllerRef.current?.signal,
+                bleFirmwareVersion,
+                onProgress: (p) => {
+                    if (!unmountedRef.current) setFileTransferProgress(p)
+                },
+            })
+            image.crc = typeof result?.crc === 'number' ? crcHex(result.crc) : normaliseCrc(image.fw?.crcChecksum)
+            image.onCard = true
+            // Presence is in flight; a failed transfer throws and its card stays up
             if (!unmountedRef.current) setFileTransferProgress(null)
-            appendLog(`${passLabel}Transferring firmware to device SD card...`)
-            const configBytes = await FirmwareService.readFirmwareAsBytes(localUri)
-
-            let computedCrc: string | undefined;
-
-            if (configBytes) {
-                const transferResult = await runFileTransferPipeline(device, {
-                    filename: imgName,
-                    data: configBytes,
-                    abortSignal: abortControllerRef.current?.signal,
-                    onProgress: (p) => {
-                        if (!unmountedRef.current) setFileTransferProgress(p)
-                    }
-                })
-
-                // Convert numeric CRC back to 0xNNNN hex string to match firmware CLI expectations
-                if (transferResult && typeof transferResult.crc === 'number') {
-                    computedCrc = '0x' + transferResult.crc.toString(16).toUpperCase().padStart(4, '0')
-                    appendLog(`${passLabel}Transfer complete. Local CRC: ${computedCrc}`)
-                } else {
-                    appendLog(`${passLabel}Transfer complete.`)
-                }
-                // Transfer done - drop the progress card (presence == in flight;
-                // on failure the pipeline throws and the failed card stays up)
-                if (!unmountedRef.current) setFileTransferProgress(null)
-            } else {
-                throw new Error('Failed to read firmware bytes')
-            }
-
-            return computedCrc
+            appendLog(`${label}On the card${image.crc ? `, CRC ${image.crc}` : ''}.`)
+            onSent()
         }
+    }, [device, advancePhase, appendLog])
 
-        // CRC to hand the device's `AI firmware` command: the one the app
-        // computed over a fresh transfer, or the release's recorded CRC when we
-        // flash a file that is already on the card.
-        let crcForFlash: string | undefined
-
-        if (source === 'download') {
-            crcForFlash = await downloadTransferAndGetCrc()
-        } else {
-            // Source is 'sdcard' — verify the file already on the card before
-            // anything touches flash.
-            //
-            // The card copy is trusted on filename alone: `dir` finds
-            // R6905142.IMG and the screen offers it as "on SD card". A file of
-            // that name whose bytes are wrong, truncated by an interrupted
-            // transfer, or left by an older build, would otherwise be flashed
-            // as if it were the real image. The transfer path has a whole-file
-            // CRC; this path reads the device's `crc` and compares.
-            const targetCrc = fwToFlash?.crcChecksum || undefined
-            let onCard: { crc: string; sizeBytes: number } | null = null
+    /**
+     * Step 1 of an AI update: every image on the SD card and correct before
+     * any is installed, so a transfer that fails changes nothing on the camera
+     * (Seeed's advice of 3 December 2026). What the card holds is asked first,
+     * `AI dir` then `AI crc` for each image it names, and an image already
+     * there with the right CRC is not sent again: a later run does only what
+     * is missing. The rest are sent, back to back.
+     */
+    const putOnCard = useCallback(async (
+        images: UpdateImage[],
+        source: HimaxFirmwareSource,
+        labelOf: (image: UpdateImage) => string,
+        onChange: () => void,
+        resend = false,
+    ) => {
+        if (!device?.connected) throw new Error('Device disconnected.')
+        const session = createBleSession(device)
+        // Sending again, as asked, reads nothing off the card: every image goes
+        const toCheck = resend ? [] : images.filter(image => !image.onCard && !image.bytes)
+        if (resend) appendLog('Sending the files again, whatever the card holds.')
+        if (toCheck.length > 0) {
+            let listing: string[] | null = null
             try {
-                onCard = await session.execute(() => commandRegistry.crc(filenameToFlash))
-                appendLog(`${passLabel}File on card: ${onCard.crc}, ${onCard.sizeBytes.toLocaleString()} bytes`)
-            } catch (e: any) {
-                // Older firmware has no `crc` command. Not fatal: the device
-                // still checks the CRC itself when we pass one below.
-                logWarn('[FW Update] could not read the card file CRC:', e)
-                appendLog(`${passLabel}Could not read the file's CRC from the card`)
+                listing = parseSdCardFiles(await session.execute(() => commandRegistry.dir()))
+            } catch (e) {
+                logWarn('[FW Update] dir failed, the card is not known:', e)
             }
-
-            // A matching name is not matching bytes. Compare what is on the card
-            // against the release; a difference is recoverable, not fatal.
-            let mismatchReason: string | null = null
-            if (targetCrc && onCard) {
-                const expected = targetCrc.toUpperCase().startsWith('0X')
-                    ? `0X${targetCrc.slice(2).toUpperCase().padStart(4, '0')}`
-                    : `0X${targetCrc.toUpperCase().padStart(4, '0')}`
-                const actual = onCard.crc.toUpperCase()
-                if (actual !== expected) {
-                    mismatchReason = `it is ${onCard.crc}, the release is ${targetCrc}`
-                } else {
-                    const expectedSize = fwToFlash?.fileSizeBytes
-                    if (expectedSize && onCard.sizeBytes !== expectedSize) {
-                        mismatchReason = `it is ${onCard.sizeBytes.toLocaleString()} bytes, the release is ${expectedSize.toLocaleString()} bytes`
-                    }
-                }
-            }
-
-            if (mismatchReason) {
-                // The card holds a file of the right name but the wrong bytes
-                // (an interrupted transfer, or an older build's image). Rather
-                // than refuse the update, overwrite it with the correct copy
-                // from the cloud — but only when we have a release record to
-                // download (a bare SD-card filename has nothing to fetch).
-                if (fwToFlash) {
-                    appendLog(`${passLabel}The file on the SD card does not match the release (${mismatchReason}). Replacing it with the cloud copy.`)
-                    // The phase machine is forward-only; rewind so the download
-                    // and transfer phases show correctly (as the retry path does).
-                    phaseRef.current = 'preflight'
-                    if (!unmountedRef.current) setPhase('preflight')
-                    crcForFlash = await downloadTransferAndGetCrc()
-                } else {
-                    const msg = `The file on the SD card does not match the release: ${mismatchReason}. Nothing was written, and there is no cloud copy to send — sync reference data and try again.`
-                    appendLog(`${passLabel}${msg}`)
-                    throw new Error(msg)
-                }
-            } else {
-                if (targetCrc && onCard) {
-                    appendLog(`${passLabel}Card file matches the release (${targetCrc}). Flashing.`)
-                } else if (!targetCrc) {
-                    // An SD-only file, or a release row with no CRC recorded. The
-                    // device cannot verify what it is about to flash, and neither
-                    // can we, so say so plainly rather than let it look checked.
-                    appendLog(`${passLabel}No CRC to check this file against, so it is being flashed unverified`)
-                }
-                crcForFlash = targetCrc
+            for (const image of toCheck) {
+                image.onCard = await checkCardFile(session, image, source, listing, line => appendLog(`${labelOf(image)}${line}`))
             }
         }
+        onChange()
+        await sendToCard(images.filter(image => !image.onCard), labelOf, onChange)
+    }, [device, appendLog, sendToCard])
 
-        // Flash the image now on the card (freshly transferred, or verified in
-        // place). The device's `AI firmware <name> 0xCRC` refuses to touch flash
-        // on a CRC mismatch — the last line of defence.
-        advancePhase('sending')
-        appendLog(`${passLabel}Sending firmware flash command...`)
+    /**
+     * Install one image already on the card, `AI firmware <file> 0xCRC`, and
+     * restart the camera into it unless `restart` is false. `firmware` checks
+     * the file's CRC before it touches flash, and each reply leads somewhere
+     * different (`aiFirmwareRefusal` in commandRegistry.ts): OK restarts the
+     * camera; a CRC mismatch, an old or partial file, sends the file again
+     * with `resend` and installs once more; a failure, or a file the camera
+     * still could not read after the resends that follow each Sleep, stops
+     * the update with the camera as it was, and nothing restarts it.
+     * `record` saves the update's progress before the command and after its OK.
+     */
+    const installImage = useCallback(async (
+        image: UpdateImage,
+        passLabel: string,
+        options: {
+            restart: boolean
+            record?: { beforeFlash: () => Promise<void>; afterFlash: () => Promise<void> }
+            resend?: () => Promise<void>
+        },
+    ) => {
+        if (!device?.connected) throw new Error('Device disconnected.')
+        if (unmountedRef.current) return
+        setPassImage({ filename: image.filename, locationPath: image.fw?.locationPath || null })
+        const session = createBleSession(device)
 
         // The device reports nothing over BLE while it erases/writes flash
         // (its progress prints go to the local UART console only); the next
         // line we receive is the final "Firmware update OK/FAILED", minutes
         // later. Start the elapsed clock and advance to 'flashing' after a
         // short grace so the UI never sits frozen on "waking up".
-        await record?.beforeFlash()
-        flashStartRef.current = Date.now()
-        setFlashElapsedSec(0)
-        const flashPhaseTimer = setTimeout(() => advancePhase('flashing'), 8000)
-        try {
-            await session.execute(() => commandRegistry.aifirmware(filenameToFlash, crcForFlash))
-        } finally {
-            clearTimeout(flashPhaseTimer)
-            flashStartRef.current = null
+        const sendFirmware = async () => {
+            advancePhase('sending')
+            appendLog(`${passLabel}Installing ${image.filename}${image.crc ? ` (CRC ${image.crc})` : ''}...`)
+            await options.record?.beforeFlash()
+            flashStartRef.current = Date.now()
+            setFlashElapsedSec(0)
+            const flashPhaseTimer = setTimeout(() => advancePhase('flashing'), 8000)
+            try {
+                await session.execute(() => commandRegistry.aifirmware(image.filename, image.crc))
+            } finally {
+                clearTimeout(flashPhaseTimer)
+                flashStartRef.current = null
+            }
         }
-        await record?.afterFlash()
+
+        try {
+            await sendFirmware()
+        } catch (e) {
+            if (aiFirmwareRefusal(e)?.kind !== 'crc_mismatch' || !options.resend) throw describeRefusal(e, image.filename)
+            appendLog(`${passLabel}The ${image.filename} on the card is not the file this update sent (CRC mismatch). Nothing was written. Sending it again...`)
+            image.onCard = false
+            await options.record?.beforeFlash()
+            // The phase machine is forward-only; rewind it so the transfer shows
+            phaseRef.current = 'preflight'
+            if (!unmountedRef.current) setPhase('preflight')
+            await options.resend()
+            if (unmountedRef.current) return
+            try {
+                await sendFirmware()
+            } catch (again) {
+                throw describeRefusal(again, image.filename)
+            }
+        }
+        await options.record?.afterFlash()
 
         if (unmountedRef.current) return
 
-        if (!restart) {
+        if (!options.restart) {
             // Image 1 of Update software with the Bluetooth update next (#529):
             // the new Bluetooth firmware resets the AI processor when it boots,
             // and the finish restarts the camera before image 2 anyway. Across
             // Seeed PR #284 this restart only waited out its timeouts, 36 s on
             // the bench (WILD-CAAE, 21 November 2026), since the new image
             // cannot answer the old Bluetooth processor.
-            appendLog(`${passLabel}Firmware write complete. The camera starts it after the Bluetooth update.`)
+            appendLog(`${passLabel}Installed. The camera starts it after the Bluetooth update.`)
             return
         }
 
-        appendLog(`${passLabel}Firmware write complete. Waiting for device to sleep...`)
+        appendLog(`${passLabel}Installed. Waiting for device to sleep...`)
 
         // Wait for the Himax to finish and send Sleep signal
         await session.waitForSleep(5000)
@@ -1103,22 +1280,29 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
      *
      * The WW500 holds TWO firmware images in A/B flash slots (RP3 colour
      * camera and HM0360 night/IR camera). Each `AI firmware` command writes
-     * the INACTIVE slot and switches to it, so a full update is two passes -
+     * the INACTIVE slot and switches to it, so a full update is two installs,
      * ordered so the device finishes on the camera variant it started with.
      *
-     * An update this phone left unfinished is finished instead (#374): it
-     * ends on the camera that update started on, and writes only what is
-     * left, see `planPair`. Its progress is saved before each write, see
-     * `services/himaxUpdateRecord.ts`.
+     * Both images go to the SD card first, then each is installed in turn,
+     * the camera restarting into each (Seeed's advice of 3 December 2026).
+     * A transfer that fails leaves the camera as it was, and only the short
+     * `AI firmware` crosses each restart.
      *
-     * Falls back to the single-image flow when variant-labelled records are
-     * not available (legacy firmware database) or when an explicit SD-card
-     * filename is given.
+     * An update this phone left unfinished is finished instead (#374): it
+     * ends on the camera that update started on, and installs only what is
+     * left, see `planPair`; a file already on the card is not sent again. Its
+     * progress is saved before each install, see `services/himaxUpdateRecord.ts`.
+     *
+     * Falls back to a single image when variant-labelled records are not
+     * available (legacy firmware database), and for an explicit SD-card
+     * filename or an image picked on the phone.
      */
     const runHimaxUpdate = useCallback(async (
         source: HimaxFirmwareSource = 'sdcard',
         selectedFirmware?: Firmware | string,
         stopAfterFirstImage = false,
+        phoneImage?: PhoneAiImage,
+        resendFiles = false,
     ) => {
         if (!device?.connected) throw new Error('Device disconnected.')
 
@@ -1176,13 +1360,28 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
 
         advancePhase('preflight')
 
-        // Explicit SD-card filename: single-pass legacy behaviour (the variant
-        // cannot be known from a bare filename)
-        if (typeof selectedFirmware === 'string') {
-            if (!unmountedRef.current) setPairProgress({ total: 1, done: 0 })
+        // One image, named by hand on the card or picked on the phone: no
+        // pair, no record. The variant cannot be known from a bare filename;
+        // a phone image's comes from the file or the engineer.
+        if (typeof selectedFirmware === 'string' || phoneImage) {
+            const image: UpdateImage = phoneImage
+                ? { filename: phoneImage.filename, variant: phoneImage.variant, version: phoneImage.version, fw: null, bytes: phoneImage.bytes, onCard: false }
+                : { filename: selectedFirmware as string, variant: 'unknown', version: null, fw: null, onCard: true }
+            if (phoneImage) {
+                appendLog(`${phoneImage.name} from this phone: the ${phoneImage.variant} image, ${phoneImage.version ?? 'build unknown'}, sent as ${phoneImage.filename}`)
+            }
+            const progress = (done: number) => {
+                if (!unmountedRef.current) setPairProgress({ total: 1, onCard: image.onCard ? 1 : 0, done })
+            }
+            progress(0)
+            await sendToCard(image.onCard ? [] : [image], () => '', () => progress(0))
+            if (unmountedRef.current) return
             if ((await readCamera()).slots) await checkBeforeWrite(null, null, '')
-            await flashHimaxImage(source, null, selectedFirmware, '')
-            if (!unmountedRef.current) setPairProgress({ total: 1, done: 1 })
+            await installImage(image, '', {
+                restart: true,
+                resend: image.bytes ? () => sendToCard([image], () => '', () => progress(0)) : undefined,
+            })
+            progress(1)
             await verifyAndComplete(null)
             return
         }
@@ -1217,7 +1416,7 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
 
         // Older firmware has no `slots`: the order then decides nothing about
         // correctness, only which camera ends up active, and nothing is
-        // checked before a write or saved for a finish
+        // checked before an install or saved for a finish
         let reading = await readCamera()
         const slotsSupported = !!reading.slots
 
@@ -1238,7 +1437,7 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
         if (reading.slots && (finishingTo || !isRunningFromSelectedSlot(reading.slots))) {
             // A camera an update left part way may still run its previous
             // image while the selector names the new one. Restart it into the
-            // selected slot before working out what is left to write.
+            // selected slot before working out what is left to install.
             appendLog(finishingTo
                 ? 'Finishing the last update. Restarting the camera first...'
                 : 'The camera is not running from its selected slot. Restarting it first...')
@@ -1247,16 +1446,17 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
             if (!reading.slots || !isRunningFromSelectedSlot(reading.slots)) throw new Error(NOT_RESTARTED)
             if (finishingTo && (await settleRecord()) === 'finished') {
                 // The restart was all it lacked
-                if (!unmountedRef.current) setPairProgress({ total: 2, done: 2 })
+                if (!unmountedRef.current) setPairProgress({ total: 2, onCard: 2, done: 2 })
                 await verifyAndComplete(finishingTo)
                 return
             }
         }
 
         // The camera the update ends on: the one an unfinished update started
-        // on, else the one running now. Each flash switches the device to the
-        // newly-written slot, so the OTHER camera's image goes first and this
-        // one's last, and an image the camera already runs is not written again.
+        // on, else the one running now. Each install switches the device to
+        // the newly-written slot, so the OTHER camera's image goes first and
+        // this one's last, and an image the camera already runs is not
+        // installed again.
         const running = reading.slots ? parseVariant(reading.slots.running) : 'unknown'
         const endVariant: HimaxVariant | null = isPair
             ? record?.endVariant ?? (running !== 'unknown' ? running : null)
@@ -1271,85 +1471,66 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
         const total = pair.length
         const skipped = total - plan.length
 
-        // What the record saves before each write; none without `slots`, since
-        // it could not say which camera to end on
+        // This run's images, in install order. A release with no CRC recorded
+        // is checked against the one this phone's last transfer of it computed.
+        const earlier = (filename: string) => record?.images.find(image => image.filename === filename)
+        const images: UpdateImage[] = plan.map(fw => {
+            const filename = firmware83Filename(fw.version, fw.buildDate, fw.cameraVariant)
+            const before = earlier(filename)
+            return {
+                filename,
+                variant: parseVariant(fw.cameraVariant ?? undefined),
+                version: fw.version,
+                fw,
+                crc: normaliseCrc(fw.crcChecksum) ?? (before?.version === fw.version ? normaliseCrc(before.crc) : undefined),
+                onCard: false,
+            }
+        })
+        const labelOf = (image: UpdateImage) => total === 2
+            ? `[${skipped + images.indexOf(image) + 1}/2 ${image.variant}] `
+            : ''
+
+        // What the record saves before each install; none without `slots`,
+        // since it could not say which camera to end on
         const recordBase = endVariant && reading.slots ? {
             startedAt: record?.startedAt ?? new Date().toISOString(),
             endVariant,
             startActiveSlot: record ? record.startActiveSlot : reading.slots.activeSlot,
             startVersion: record ? record.startVersion : reading.version,
-            images: [byVariant[otherCamera(endVariant)]!, byVariant[endVariant]!].map(fw => ({
-                variant: fw.cameraVariant as HimaxVariant,
-                version: fw.version,
-                filename: firmware83Filename(fw.version, fw.buildDate, fw.cameraVariant),
-            })),
         } : null
-
-        if (!unmountedRef.current) setPairProgress({ total, done: skipped })
-
-        // Errors from a transient link drop (the AI reset between passes tears
-        // the BLE session down) - retried once after re-establishing contact.
-        const TRANSIENT_ERROR = /Session Reset|DEVICE_DISCONNECTED|time.?out/i
-
-        for (let i = 0; i < plan.length; i++) {
-            const fw = plan[i]
-            // This image's place in the pair: a finish starts at image 2
-            const n = skipped + i
-            const passLabel = total === 2
-                ? `[${n + 1}/2 ${fw.cameraVariant ?? 'unknown'}] `
-                : ''
-            const filename = firmware83Filename(fw.version, fw.buildDate, fw.cameraVariant)
-            const saveRecord = (sent: number, flashed: number) =>
-                recordBase ? himaxUpdateRecord.save(device.id, { ...recordBase, sent, flashed }) : Promise.resolve()
-            // The camera the write must find running: the image this update
-            // wrote before it, or for a finish, the other camera's image the
-            // last update left it on
-            const expectRunning: CameraVariant | null = i > 0
-                ? parseVariant(plan[i - 1].cameraVariant ?? undefined)
-                : (skipped > 0 && endVariant ? otherCamera(endVariant) : null)
-
-            // Update the completed-pass count BEFORE the boundary wait/phase
-            // rewind, so the overall progress bar never runs backwards at the
-            // pass boundary (it jumps from ~41% to 51%, not down to ~10%).
-            if (!unmountedRef.current) setPairProgress({ total, done: n })
-
-            if (i > 0) {
-                // The phase machine is forward-only within a pass; rewind it for
-                // the second image so downloading/transferring show correctly
-                phaseRef.current = 'preflight'
-                if (!unmountedRef.current) setPhase('preflight')
-                appendLog(`Starting second image (${fw.cameraVariant ?? 'unknown'})...`)
-            }
-
-            // Update software stops after image 1 for the Bluetooth update (#529)
-            const stopsHere = stopAfterFirstImage && n === 0 && plan.length > 1
-            const runPass = async () => {
-                if (slotsSupported) {
-                    if (!unmountedRef.current) setInterPassWait(n > 0)
-                    let check: 'ready' | 'installed'
-                    try {
-                        check = await checkBeforeWrite(
-                            { variant: parseVariant(fw.cameraVariant ?? undefined), version: fw.version }, expectRunning, passLabel)
-                    } finally {
-                        if (!unmountedRef.current) setInterPassWait(false)
-                    }
-                    if (check === 'installed') {
-                        appendLog(`${passLabel}The camera already runs this image.`)
-                        await saveRecord(n + 1, n + 1)
-                        return
-                    }
+        const recordImages = (): HimaxUpdateImage[] =>
+            [byVariant[otherCamera(endVariant!)]!, byVariant[endVariant!]!].map(fw => {
+                const filename = firmware83Filename(fw.version, fw.buildDate, fw.cameraVariant)
+                const now = images.find(image => image.filename === filename)
+                const before = earlier(filename)
+                const onCard = now ? now.onCard : before?.onCard
+                const crc = now ? now.crc : before?.crc
+                return {
+                    variant: fw.cameraVariant as HimaxVariant,
+                    version: fw.version,
+                    filename,
+                    ...(onCard === undefined ? {} : { onCard }),
+                    ...(crc ? { crc } : {}),
                 }
-                await flashHimaxImage(source, fw, filename, passLabel, {
-                    beforeFlash: () => saveRecord(n + 1, n),
-                    afterFlash: () => saveRecord(n + 1, n + 1),
-                }, !stopsHere)
-            }
+            })
+        const saveRecord = (sent: number, flashed: number) =>
+            recordBase ? himaxUpdateRecord.save(device.id, { ...recordBase, images: recordImages(), sent, flashed }) : Promise.resolve()
 
+        const progress = (done: number) => {
+            if (!unmountedRef.current) {
+                setPairProgress({ total, onCard: skipped + images.filter(image => image.onCard).length, done })
+            }
+        }
+
+        // Errors from a transient link drop (the AI reset between installs
+        // tears the BLE session down) - retried once after re-establishing contact.
+        const TRANSIENT_ERROR = /Session Reset|DEVICE_DISCONNECTED|time.?out/i
+        const retriedOnce = async (passLabel: string, step: () => Promise<void>) => {
             try {
-                await runPass()
+                await step()
             } catch (e: any) {
                 if (!TRANSIENT_ERROR.test(String(e?.message ?? e))) throw e
-                appendLog(`${passLabel}Link dropped during flash - reconnecting and retrying once...`)
+                appendLog(`${passLabel}Link dropped - reconnecting and retrying once...`)
                 if (!unmountedRef.current) setInterPassWait(true)
                 try {
                     await waitForAiReady(25000)
@@ -1359,21 +1540,84 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
                 if (unmountedRef.current) return
                 phaseRef.current = 'preflight'
                 if (!unmountedRef.current) setPhase('preflight')
-                await runPass()
+                await step()
             }
+        }
+
+        // 1. Every image on the card, before any is installed
+        // A retry after a dropped link sends only what the first try did not
+        let resend = resendFiles
+        await retriedOnce('', async () => {
+            const all = resend
+            resend = false
+            await putOnCard(images, source, labelOf, () => progress(skipped), all)
+        })
+        if (unmountedRef.current) return
+
+        // 2. Install each in turn, the camera restarting into each
+        for (let i = 0; i < images.length; i++) {
+            const image = images[i]
+            // This image's place in the pair: a finish starts at image 2
+            const n = skipped + i
+            const passLabel = labelOf(image)
+            // The camera the install must find running: the image this update
+            // installed before it, or for a finish, the other camera's image
+            // the last update left it on
+            const expectRunning: CameraVariant | null = i > 0
+                ? images[i - 1].variant
+                : (skipped > 0 && endVariant ? otherCamera(endVariant) : null)
+
+            progress(n)
+            if (i > 0) {
+                // The phase machine is forward-only; rewind it for the second install
+                phaseRef.current = 'preflight'
+                if (!unmountedRef.current) setPhase('preflight')
+                appendLog(`Installing the second image (${image.variant})...`)
+            }
+
+            // Update software stops after install 1 for the Bluetooth update (#529)
+            const stopsHere = stopAfterFirstImage && n === 0 && images.length > 1
+            await retriedOnce(passLabel, async () => {
+                if (slotsSupported) {
+                    if (!unmountedRef.current) setInterPassWait(n > 0)
+                    let check: 'ready' | 'installed'
+                    try {
+                        check = await checkBeforeWrite(
+                            { variant: image.variant, version: image.version ?? '' }, expectRunning, passLabel)
+                    } finally {
+                        if (!unmountedRef.current) setInterPassWait(false)
+                    }
+                    if (check === 'installed') {
+                        appendLog(`${passLabel}The camera already runs this image.`)
+                        await saveRecord(n + 1, n + 1)
+                        return
+                    }
+                }
+                // A file a CRC refusal left unsent, on a retry
+                if (!image.onCard) await sendToCard([image], labelOf, () => progress(n))
+                await installImage(image, passLabel, {
+                    restart: !stopsHere,
+                    record: {
+                        beforeFlash: () => saveRecord(n + 1, n),
+                        afterFlash: () => saveRecord(n + 1, n + 1),
+                    },
+                    resend: image.fw ? () => sendToCard([image], labelOf, () => progress(n)) : undefined,
+                })
+            })
             if (unmountedRef.current) return
             if (stopsHere) {
-                if (!unmountedRef.current) setPairProgress({ total, done: 1 })
-                appendLog('Image 1 of 2 written. Image 2 goes after the Bluetooth update.')
+                if (!unmountedRef.current) setStoppedAfterFirstImage(true)
+                progress(1)
+                appendLog('Image 1 of 2 installed, and image 2 is on the card. Image 2 is installed after the Bluetooth update.')
                 advancePhase('complete')
                 return
             }
         }
 
-        if (!unmountedRef.current) setPairProgress({ total, done: total })
+        progress(total)
 
         await verifyAndComplete(endVariant)
-    }, [device, latestFirmware, advancePhase, appendLog, flashHimaxImage, waitForAiReady, readCamera, restartCamera, checkBeforeWrite])
+    }, [device, latestFirmware, advancePhase, appendLog, putOnCard, sendToCard, installImage, waitForAiReady, readCamera, restartCamera, checkBeforeWrite])
 
     // ── Public start ───────────────────────────────────────────────
 
@@ -1390,10 +1634,12 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
         setDownloadState('idle')
         setPairProgress(null)
         setInterPassWait(false)
+        setStoppedAfterFirstImage(false)
         phaseRef.current = 'idle'
         setPhase('idle')
         
         abortControllerRef.current = new AbortController()
+        stopReasonRef.current = null
 
         // Mark DFU in progress so the disconnect banner is suppressed
         if (device?.id) dispatch(setDfuStatus({ id: device.id, status: true }))
@@ -1405,18 +1651,19 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
             if (target === 'ble') {
                 await runBleDfu(options?.bleFile)
             } else {
-                await runHimaxUpdate(options?.himaxSource, options?.selectedFirmware, options?.stopAfterFirstImage)
+                await runHimaxUpdate(options?.himaxSource, options?.selectedFirmware, options?.stopAfterFirstImage, options?.himaxFile, options?.resendFiles)
             }
             // Read through the ref: the run moves it, which the compiler cannot see
             finished = (phaseRef.current as UpdatePhase) === 'complete'
         } catch (err: any) {
             if (!unmountedRef.current) {
                 logError(`[FW Update] ${target} update failed:`, err)
-                setErrorMsg(err.message || String(err))
+                setErrorMsg(stopReasonRef.current ?? (err.message || String(err)))
                 advancePhase('failed')
             }
         } finally {
             releaseCache()
+            keepPreviousRef.current = finished
             // Clear DFU flag regardless of success/failure
             if (device?.id) dispatch(setDfuStatus({ id: device.id, status: false }))
             if (!unmountedRef.current) setIsUpdating(false)
@@ -1427,13 +1674,21 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
     // ── Derived values ─────────────────────────────────────────────
 
     const labels = target === 'ble' ? BLE_PHASE_LABELS : HIMAX_PHASE_LABELS
-    // Pass-aware status for dual-image updates: an honest boundary message while
-    // waiting for the device to restart, and an "Image N of M" prefix otherwise.
+    // Stage-aware status for dual-image updates: an honest boundary message
+    // while waiting for the device to restart, and which image is being sent
+    // or installed otherwise. Both downloads come before either transfer.
     let statusLabel = labels[phase]
-    if (target === 'himax' && isUpdating && pairProgress && pairProgress.total > 1) {
-        statusLabel = interPassWait
-            ? `Image ${pairProgress.done} of ${pairProgress.total} installed — waiting for the camera to restart…`
-            : `[Image ${Math.min(pairProgress.done + 1, pairProgress.total)} of ${pairProgress.total}] ${labels[phase]}`
+    if (target === 'himax' && isUpdating && pairProgress && pairProgress.total > 1 && phase !== 'downloading') {
+        const { total, onCard, done } = pairProgress
+        if (interPassWait) {
+            statusLabel = done > 0
+                ? `Image ${done} of ${total} installed, waiting for the camera to restart...`
+                : 'Waiting for the camera to answer again...'
+        } else {
+            statusLabel = phase === 'transferring' || onCard < total
+                ? `[Sending image ${Math.min(onCard + 1, total)} of ${total}] ${labels[phase]}`
+                : `[Installing image ${Math.min(done + 1, total)} of ${total}] ${labels[phase]}`
+        }
     }
     // While the Himax writes flash the phone hears nothing over BLE — show a
     // ticking elapsed clock so the long quiet window reads as work, not a hang.
@@ -1456,11 +1711,15 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
         progress = PHASE_PROGRESS[phase]
     }
 
-    // Dual-image update: scale the per-pass progress into an overall bar so it
-    // never runs backwards at the pass boundary (pass 1 = 0-50%, pass 2 = 50-100%).
+    // Dual-image update: four equal stages, send 1, send 2, install 1 and
+    // install 2, so the bar never runs backwards from one to the next.
     if (target === 'himax' && pairProgress && pairProgress.total > 1) {
-        progress = Math.min(1, (pairProgress.done + Math.min(progress, 1)) / pairProgress.total)
-        if (phase === 'complete') progress = 1
+        const within = phase === 'transferring'
+            ? (fileTransferProgress ? fileTransferProgress.percentage / 100 : 0)
+            : INSTALL_SHARE[phase] ?? 0
+        progress = phase === 'complete'
+            ? 1
+            : Math.min(1, (pairProgress.onCard + pairProgress.done + within) / (2 * pairProgress.total))
     }
 
     const cancelUpdate = useCallback(() => {
@@ -1516,6 +1775,8 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
         cameraSlots,
         updateRecord,
         pairProgress,
+        bleBehind,
+        stoppedAfterFirstImage,
 
         // Actions
         startUpdate,

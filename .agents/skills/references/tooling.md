@@ -95,11 +95,61 @@ shell boundary, and none of them reproduced in a Linux container.
   the 15 s test limit instead. Advance them (`await jest.advanceTimersByTimeAsync(ms)`), as
   `lorawanPing.test.ts` does; a small advance that returns the result also proves the code acted
   on a message rather than a give-up (#552, 27 November 2026).
+- **A real WatermelonDB under fake timers hangs on two writes at once.** The in-memory LokiJS
+  database (`storedDates.test.ts`, `OutboxService.test.ts`) runs one writer at a time and starts
+  the next on a `setTimeout(0)`, which the fake timers hold back, and one set during a tick lands
+  1 ms later. Await writes one by one, or advance the timers 1 ms at a time until the promise
+  settles, as `settle` in `ReferenceDataService.sync.test.ts` does for the six-table pull. And
+  `jest.setup.js` answers every `randomUUID` with `test-uuid`, so mock `utils/uuid` in a test
+  that tells two generated ids apart, such as two outbox operations (1 December 2026).
+- **A bug found on the bench becomes a Jest test by replaying the bench's own messages.**
+  `tests/setup/helpers/bleReplay.ts` plays a fixture back at the Bluetooth boundary
+  (`writeToDevice` out, `rxRouter` in), so the queue, the registry's matchers, timeouts and
+  retries, and the Sleep and Wake signals are the app's own. To add one:
+  1. `node scripts/bench-log-to-replay.js <log> --from 22:19:31.8 --to 22:19:42.7 --out
+     src/ble/__tests__/benchReplay/fixtures/<name>.txt`. The log is the bench folder's
+     `nrf.log`, the order on the air at the camera and the only leg a release build has, or
+     the phone's logcat, the order in the app, which redacts `setutc` and `setgps`. The
+     fixture keeps command and line text and times only, never a key, a token or a LoRaWAN id.
+  2. Fill in its `What:` line, and cut the steps another screen sent: every `>` is a write the
+     flow under test must make.
+  3. Beside it, `replayCamera(benchFixture(__dirname, '<name>.txt'))`, a session on
+     `camera.peripheral`, `await camera.play(() => flow(session))`, then assert on the result
+     and on `camera.at('> AI setdid *', 2)`. `play` advances the fake timers itself.
+  4. Revert the fix and watch it fail. A wrong order can fail as a time, not a write: the
+     setdid resend in `stopMonitoring.test.ts` is the same write after 8 s without PR #564.
+
+  It fails, naming the fixture line, on a write that is not the next `>`, on a write before a
+  camera line listed ahead of it, and on a `>` the flow never made. Lines that crossed on the
+  air within 100 ms may be listed in either order; reorder a wider crossing by hand.
+- **Since RNTL 14 (#543), `render`, `renderHook`, `fireEvent`, `act`, `rerender` and `unmount`
+  return promises.** Await every one, in a helper too (`renderWithProviders` in
+  `tests/setup/utils/testUtils.tsx` is async), or the assertions after it read the tree before
+  React has rendered. The type check catches a dropped `render` whose result is read, but not a
+  dropped `fireEvent` or `act`. An awaited `fireEvent.press` also waits for the handler's own
+  promise, so a handler that waits on a reply that never comes, or on a fake timer nobody
+  advances, hangs the test to the 15 s limit. To look at the state while it waits, press inside
+  an act without awaiting the press, `await act(async () => { fireEvent.press(button) })`, as
+  the loading tests in `Login.integration.test.tsx` and `Register.integration.test.tsx` do. A
+  bare un-awaited press followed by another act overlaps the two acts: React logs "overlapping
+  act() calls" and the next test in the file can fail (30 November 2026). A helper that does
+  this and hands back the pending promise must wrap it, `return { started }`: an async function
+  returning a promise waits for it, so the helper hangs too (`startToMap` in
+  `useStartDeployment.noLocation.test.ts`, #601).
+- **A restart is `jest.isolateModules`, and it brings fresh global mocks.** Requiring the module
+  again inside it gives a new copy of everything it imports, the AsyncStorage mock from
+  `tests/setup/sanitySetup.ts` included, whose `jest.fn()`s answer `undefined` until given an
+  implementation, so a test of a setting that survives a restart reads nothing back unless it
+  points that copy at the same store. Pick a value against the default, or the test passes
+  with nothing stored (`offlineChoices.test.ts`, #345, 6 December 2026). The fake database is
+  the exception: a `jest.mock` factory that requires `tests/setup/helpers/fakeDatabase` hands
+  the restarted copy the same rows, so change the rows that must not carry over before the
+  restart, or the test passes on them.
 - **"Accessing the Jest environment after it has been torn down" after a button press.** The
   root `afterEach` in `tests/setup/sanitySetup.ts` switches to real timers before RNTL's
   cleanup unmounts, so the store notification RTK auto-batches for the unmounted mutation goes
   out on a real `requestAnimationFrame` and fires after teardown. The tests pass, but the line
-  is noise. Unmount in the test's own `afterEach` (`screen.unmount()`, then
+  is noise. Unmount in the test's own `afterEach` (`await screen.unmount()`, then
   `jest.runOnlyPendingTimers()`), as `GoogleSignIn.integration.test.tsx` does (1 October 2026).
 - **A render test's first render can take longer than the 15 s test limit.** React Native loads
   its components lazily, so the first render in a test file pays for loading them: 16 s for
@@ -109,7 +159,16 @@ shell boundary, and none of them reproduced in a Linux container.
 - **The shared `react-native-paper` mock renders a `List.Item`'s title and children only.**
   The one in `tests/setup/sanitySetup.ts` drops `description`, `left` and `right`, so a switch
   or radio on the right of a row never renders. Mock paper in the test file, as
-  `SettingsScreen.test.tsx` does (#573, 28 November 2026).
+  `SettingsScreen.test.tsx` does (#573, 28 November 2026). Its `Dialog` draws its content whether
+  or not it is visible, inside a View that carries its props, so read whether a popup is open with
+  `expect(screen.getByTestId('dialog')).toHaveProp('visible', true)`, as
+  `DeviceCheckActions.test.tsx` does: RNTL 14 renders host elements only and has no
+  `UNSAFE_getByType`.
+- **The shared `@react-navigation/native` mock cannot build a navigator**, and the native stack
+  needs native views Jest does not have. A test of what navigation does to the stack
+  `jest.unmock`s the library and drives a bare navigator on its `StackRouter`, the native
+  stack's router, as `navigation/__tests__/linking.test.tsx` does for every link (#636). That
+  file also mocks expo-linking's scheme check, so `parse` is the real one.
 - **The coverage floor is a ratchet, not a target.** `FLOOR` in
   `.github/workflows/quality-gate-validation.yml` sets it; the value is in the
   [Testing Guide](../../../documentation/resources/Testing-Guide.md#cicd)'s CI/CD table. Raise it by

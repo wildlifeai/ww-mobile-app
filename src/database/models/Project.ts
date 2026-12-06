@@ -40,6 +40,8 @@ export default class Project extends Model {
     @field('is_archived') isArchived!: boolean
     /** The project's GBIF dataset, set on the website for the GBF report (ww-backend #329) */
     @text('gbif_dataset_key') gbifDatasetKey?: string | null
+    /** The project monitors an area under restoration, set on the website for the GBF report's Target 2 (ww-backend #442) */
+    @field('restoration_site') restorationSite!: boolean
     @text('project_image') projectImage?: string | null
     @text('website') website?: string | null
     @text('created_by') createdBy?: string

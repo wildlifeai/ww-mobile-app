@@ -27,7 +27,7 @@ Developers **must** use the correct write path for each use case. Misuse causes 
 | Motion detection `setop`/`capture` | `bleSession.execute()` | Queued commands, the holds included. |
 | Motion detection grid events | passive `textLine` subscription | Async text lines parsed via `useMotionDetectionStream`. |
 | Light sensor registers (`HM0360 AE regs`) and decision (`AE light check`) | passive `textLine` subscription | Both sent after every capture and every light check, including ones the app did not request. The register block is the measurement; the decision line is parsed by `lightCheck.ts` as optional metadata. Surfaced through `useLightSensor`. See [Light-Sensor.md](./Light-Sensor.md). |
-| Self-test result (`Error bits = 0x…`) | passive `textLine` subscription | The device announces this after **every wake**, unprompted. `ble/protocol/selfTestCache.ts` keeps the latest reading per connection; the pre-deployment checks, the Capture Picture health card and `useCameraReadiness` read it and send `selftest` only when nothing has been heard since the wake they care about. A reading with bit 15 set went out before the SD card was mounted; the cache stores it but never hands it out as fresh, and waits for the final one (#521). |
+| Self-test result (`Error bits = 0x…`) | passive `textLine` subscription | The device announces this after **every wake**, unprompted. `ble/protocol/selfTestCache.ts` keeps the latest reading per connection; the pre-deployment checks, the Capture Picture health card and `useCameraReadiness` read it and send `selftest` only when nothing has been heard since the wake they care about. A reading with bit 15 set went out before the SD card was mounted; the cache stores it but never hands it out as fresh, and waits for the final one (#521). The reply to `selftest ack` is the same line, so the cache records it as a reading too; the screens that sent it keep the warning they showed (#589). |
 | LoRaWAN radio lines (`Joined.`, `Uplink message acknowledged.`, `Downlink message. RSSI=…`) | passive `textLine` subscription | The nRF sends them unasked after a join, after each confirmed uplink and for each downlink. Parsed by `parseLorawanRadioLine` in `commandRegistry.ts`, and listened to only while a LoRaWAN Signal test runs (`workflows/lorawanPing.ts`, #552). |
 
 > [!TIP]
@@ -81,12 +81,11 @@ The `bleEventBus` emits **7 event types**. This contract is frozen. All events i
 | `RAW_RX` | `rawRx` | `{ line: string, ts: number, deviceId: string }` | Raw inbound text (for logging) |
 | `BINARY_PACKET` | `binaryPacket` | `{ data: Uint8Array, ts: number, deviceId: string, packetNum: number, length: number }` | Image binary data |
 | `QUEUE_STATE_CHANGED` | `queueStateChanged` | `{ isBusy: boolean, ts: number, deviceId?: string }` | Command queue busy/idle transitions |
-| `DEVICE_SIGNAL` | `deviceSignal` | `{ signal: DeviceSignalType, ts: number, deviceId: string }` | Sleep/Wake/Busy/ConfigError/Disconnect lifecycle signals |
+| `DEVICE_SIGNAL` | `deviceSignal` | `{ signal: DeviceSignalType, ts: number, deviceId: string }` | Sleep/Wake/ConfigError/Disconnect lifecycle signals |
 | `HEARTBEAT_PAUSE` | `heartbeatPause` | `{ isPaused: boolean, ts: number, deviceId?: string }` | Pauses/resumes heartbeat during long-running operations |
 
-`DeviceSignalType` is one of: `'SLEEP'`, `'WAKE'`, `'BUSY'`, `'CONFIG_ERROR'`, `'DISCONNECT'`.
+`DeviceSignalType` is one of: `'SLEEP'`, `'WAKE'`, `'CONFIG_ERROR'`, `'DISCONNECT'`.
 
-- **`BUSY`**: Transient. Device temporarily unavailable. Queue pauses, retries after delay.
 - **`CONFIG_ERROR`**: Persistent. Device in invalid state (e.g. `Camera system not enabled` = OP 10 is 0). Queue does NOT pause. Command rejected immediately, non-retryable.
 
 **File:** [eventBus.ts](../../src/ble/protocol/eventBus.ts), [deviceSignals.ts](../../src/ble/protocol/deviceSignals.ts)
@@ -494,19 +493,23 @@ stateDiagram-v2
     Timeout --> Retry: retryPolicy.maxRetries > 0
     Retry --> Running: re-send command
     Timeout --> Rejected: no retries left
+    Failed --> WaitingForSleep: sleep refusal, a resend left (of 3)
+    WaitingForSleep --> Running: Sleep, then SLEEP_SETTLE_MS
+    WaitingForSleep --> Rejected: no Sleep within 15 s
 
     Resolved --> [*]
     Failed --> [*]
     Rejected --> [*]
 ```
 
-**Transport states:** `IDLE` → `RUNNING` → `PAUSED_SLEEP` / `PAUSED_BUSY` (driven by device signals). A sleep pause lifts on a Wake or after `SLEEP_SETTLE_MS` (500 ms), whichever comes first: the Himax is woken only by a command, so a pause that waited for a Wake alone stranded everything queued behind it (found 3 September 2026).
+**Transport states:** `IDLE` → `RUNNING` → `PAUSED_SLEEP` (driven by device signals). A sleep pause lifts on a Wake or after `SLEEP_SETTLE_MS` (500 ms), whichever comes first: the Himax is woken only by a command, so a pause that waited for a Wake alone stranded everything queued behind it (found 3 September 2026).
 
 **Image stream gate:** beside those states, the queue sends nothing from the reassembler's `onImageStart` (the `N bytes in` line) to its `onImageComplete` or `onImageError` (`bleTransport.isStreaming`), with `IMAGE_STREAM_STALL_MS` (10 s of silence) as the backstop. A command sent into a stream is forwarded to the Himax at once, restarts the nRF's packet counter, and is answered only once the file has finished (found 3 September 2026: `slots` on re-entry, `AI processor not responding`, 412 phantom gaps, reply 14 s late).
 
 **Key features:**
 - **No echo dependency:** Unlike the legacy manager, there is no echo-waiting phase. The command matches against `successMatcher` / `failureMatcher` directly.
 - **Retry with policy:** Each command defines its own `retryPolicy` (max retries and optional delay). `DEVICE_DISCONNECTED`, `CONFIG_ERROR` and `COMMAND_CANCELLED` are non-retryable.
+- **Sent again after Sleep, apart from the retries:** a reply that refuses a request only because the AI processor is on its way to sleep (`isSleepRefusal` in `commandRegistry.ts`: `Error: going to sleep, try again.`, `Error: no captures until after the first sleep.`, `aifirmware`'s `Error: cannot read '<path>' for CRC check`, and `ftx err 6` to a file transfer's `FILE_START`, unless the camera's last final self-test reported no SD card) is answered by `sleepRefusalResends` in [deviceSleep.ts](../../src/ble/protocol/deviceSleep.ts), which `runCommandPipeline` and `runFileTransferPipeline` share. It waits for a Sleep, one that came with the refusal or the next within `SLEEP_REFUSAL_WAIT_MS` (15 s), then `SLEEP_SETTLE_MS`, and sends the same request, at most `SLEEP_REFUSAL_MAX_RESENDS` (3) times, inside the same queue task. Never on a timer: with no Sleep the refusal stands, and the retry budget never resends a refusal. The processor does not queue a refused request and handles the message after its Sleep normally (Charles Palmer's update advice, Seeed `dev` 9a217a24; Victor, 4 December 2026).
 - **Queue state broadcasting:** Emits `QUEUE_STATE_CHANGED` events so UI can show busy/idle state.
 - **Disconnect fail-fast:** On `DEVICE_SIGNAL(DISCONNECT)`, calls `clearAll()` — rejecting every queued and active command instantly instead of letting each time out.
 - **Cancellation reaches the command:** the transport hands each task an `AbortSignal` and aborts it wherever the task becomes `CANCELLED`: `clearAll()`, which `session.reset()` and the Motion Detection stream also call, and the caller's own `signal`. `runCommand` then rejects with `COMMAND_CANCELLED`, removing its listeners and its timeout at once. Until #257 only the caller's promise was rejected; the command kept its listeners and timeout for up to its full timeout, two minutes for `aifirmware`, and a retryable one could write again after the cancel. A dropped task that settles late also no longer frees the queue slot of the command that started after it.
@@ -550,7 +553,7 @@ const gpsSet = await session.execute(() => commandRegistry.setgps(gpsString))
 
 **Waiting on the device's own signals:** `waitForSleep(timeoutMs)` resolves on the next Sleep broadcast (at once when the device is already known to be asleep) and `waitForWake(timeoutMs)` on the next Wake; both return whether the signal came. A flow that needs the device to sleep, such as the camera switch whose reset happens on the way into DPD, must send nothing while it waits, since every command restarts the inactivity timer, and must budget for the timer the device woke with (op8 is read at wake, so a `setop 8` only changes the next window).
 
-**Holding the device awake:** a screen that sends several commands per visit can raise the device's inactivity timeout (op8) for the visit with `keepAwake.acquire(session, deviceId)` and put it back with `release`. The original value is kept on disk as well as in memory; if the link dropped before the release, it is written back the next time a flow takes a hold on that device, because op8 is a persisted field setting, not a session one. Nothing is written at connect time: connecting, and the Engineer Console, must change nothing on the device. While a hold is active, `keepAwake.holds(deviceId)` lets a flow skip its waits for sleep. Capture Picture is the first user.
+**Holding the device awake:** a screen that sends several commands per visit can raise the device's inactivity timeout (op8) for the visit with `keepAwake.acquire(session, deviceId)` and put it back with `release`. The original value is kept on disk as well as in memory; if the link dropped before the release, it is written back the next time a flow takes a hold on that device, because op8 is a persisted field setting, not a session one. Nothing is written at connect time: connecting, and the Engineer Console, must change nothing on the device. The one exception is the scanner's GPS check on a camera with an open deployment ([05-DEVICE-FLOWS.md](../onboarding/05-DEVICE-FLOWS.md#the-cameras-gps-on-connection), #601). While a hold is active, `keepAwake.holds(deviceId)` lets a flow skip its waits for sleep. Capture Picture is the first user.
 
 **Cancelling:** `execute(cmd, { signal })` takes an `AbortSignal`. Aborting it rejects the caller with `Command cancelled` and stops the command underneath, whether it is still queued or already waiting for its reply (#257). Cancelling a command that is already out frees the queue at once, so the next command can reach the nRF while the Himax is still answering the cancelled one. Cancel when you are giving up on the device, not to tidy up a poll that is about to finish: `useDeploymentMonitor` stops scheduling its poll instead.
 
@@ -753,7 +756,7 @@ The **Engineer Console** (`EngineerConsoleScreen.tsx`) has two distinct surfaces
 | Problem | Likely Cause | Fix |
 |---|---|---|
 | Command timeout | `successMatcher` regex doesn't match response | Check regex in `commandRegistry.ts`. Adjust `timeoutMs`. |
-| `AI NACK` | AI processor was sleeping | Device auto-wakes. Check logs for retry attempts. |
+| `AI NACK` | The BLE processor's I2C write met an AI processor asleep or on its way to sleep | Nothing: the BLE processor wakes it and sends the command again, and the command waits for that reply. Neither `AI NACK` nor the `Sleep` it forwards in between is an answer, `AI info` included (#647). |
 | Image glitched (shifted/gray) | Firmware buffer overflow | Check for `BLE out: Failed to send` in firmware logs. Ensure `ConnectionPriority.High` succeeded. |
 | Image not saved | `expo-file-system` wrong import | Must use `'expo-file-system/legacy'` import path. |
 | Silent BLE failures | `ListenToBleEngineProvider` missing | Verify it exists in the `App.tsx` provider tree. |
@@ -870,7 +873,7 @@ const results = await runCommandPipeline(peripheral, [
 
 ---
 
-*Last Updated: May 16, 2026 — Scan session state machine (idle/active/suspended/expired), auto-connect suspend/resume, operation tokens, SyncBarrier for project readiness, updated rxRouter hex passthrough, DFU disconnect suppression via Redux, capture preview getops pre-flight*
+*Last Updated: December 6, 2026*
 
 ---
 
@@ -890,8 +893,12 @@ loops reported in field testing (CGP, April 2026).
 | Every screen the Engineer Console opens, and `SoftwareUpdateScreen` | Child |
 | `AdvancedSettingsSection` (in Start Monitoring) | Child |
 
-One exception: a BLE DFU in `useFirmwareUpdate` disconnects so the nRF can reboot into its
-bootloader, then reconnects (see [DFU](#dfu-device-firmware-update)). The screens are listed in
+Two exceptions. A BLE DFU in `useFirmwareUpdate` disconnects so the nRF can reboot into its
+bootloader, then reconnects (see [DFU](#dfu-device-firmware-update)). The Device Check's
+**Restart camera** sends `reset` and disconnects, so the BLE processor resets and cold-boots a
+hung AI processor, and its **Connect** reconnects with the console's own `connectDevice` after
+the camera's middle button (`useDeviceCheck`, #654, [Device-Check.md](Device-Check.md)). The
+screens are listed in
 [02-CODEBASE-GUIDE.md](../onboarding/02-CODEBASE-GUIDE.md#srcscreens-screen-components).
 
 ### Child Screen Rules

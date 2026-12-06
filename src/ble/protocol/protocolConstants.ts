@@ -2,7 +2,6 @@ export const BLE_PROTOCOL_TIMINGS = {
   DEFAULT_RESPONSE_TIMEOUT_MS: 6000,
   LONG_RESPONSE_TIMEOUT_MS: 120000, // E.g., for firmware flashing
   POST_COMPLETION_DRAIN_WINDOW_MS: 10, // Ghost line rejection buffer
-  BUSY_RETRY_DELAY_MS: 1000, // Delay before retrying on DEVICE_BUSY
   // How long the queue holds off after a Sleep signal before sending again.
   // A sleeping Himax is woken only by a command, so the pause cannot wait for
   // a Wake that nothing will cause; it waits for the device to finish entering

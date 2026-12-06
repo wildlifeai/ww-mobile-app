@@ -15,7 +15,8 @@ src/features/maps/
 │   ├── DeploymentMarker.tsx         # Deployment location pins
 │   ├── DeploymentCard.tsx           # Deployment info card overlay
 │   ├── MapControls.tsx              # Zoom, center-on-user, map type controls
-│   └── LocationPermissionPrompt.tsx # Permission request UI
+│   ├── LocationPermissionPrompt.tsx # Permission request UI
+│   └── PinMap.tsx                   # Satellite map with one pin to drag onto the camera (#601)
 ├── hooks/
 │   ├── useLocation.ts               # Location permission & tracking (expo-location)
 │   └── useMapRegion.ts              # Map viewport/region management
@@ -23,8 +24,12 @@ src/features/maps/
 │   └── MapScreen.tsx                # Main map screen (used in tab navigation)
 ├── types/
 │   └── index.ts                     # MapRegion, MapType, MapViewConfig types
-└── index.ts                         # Exports MapScreen, the one thing used from outside
+└── index.ts                         # Exports MapScreen
 ```
+
+`PinMap` is the one component used from outside the feature, imported from its own file: Start
+Monitoring's "Where is the camera?" (`StartLocationPicker`) and the Deployment Location screen
+place a deployment with it ([05-DEVICE-FLOWS.md](../onboarding/05-DEVICE-FLOWS.md#part-4-correcting-a-deployments-location)).
 
 A deployed camera's marker is ringed when its LoRaWAN check-ins, read live, need attention, by
 the states in [`cameraHealth.ts`](../../src/utils/cameraHealth.ts) (#546). The marker's card opens
@@ -36,6 +41,9 @@ the Monitoring Summary, whose Remote check-in card shows the last check-in.
 - **`expo-location`** over `@react-native-community/geolocation` (better Expo integration)
 - **Gesture-only region updates** — `handleRegionChangeComplete` ignores programmatic changes to prevent infinite loops
 - **5-second location interval** with `balanced` priority for battery efficiency
+- **No Location Accuracy dialog.** The Map tab's requests pass `mayShowUserSettingsDialog: false`
+  and its first fix is asked for once, so Google's dialog never opens there; it looped until
+  #660 ([traps.md](../../.agents/skills/references/traps.md))
 - **Custom controls** — built-in Android toolbar disabled, custom `MapControls` used instead
 
 ---
@@ -89,7 +97,7 @@ plugins: [
    | Build | Package Name | SHA-1 |
    |-------|-------------|-------|
    | Development | `com.wildlife.wildlifewatcher.expo` | `5E:8F:16:06:2E:A3:CD:2C:4A:0D:54:78:76:BA:A6:F3:8C:AB:F6:25` |
-   | Production | `com.wildlife.wildlifewatcher` | Get from release keystore |
+   | Production | `com.wildlife.wildlifewatcher` | `7C:44:45:EB:DD:A7:E7:01:E8:98:64:42:18:69:73:71:E7:8E:C4:3D` |
 
    > [!NOTE]
    > On **iOS** the bundle ID switches on `APP_VARIANT` in `app.config.ts`. On **Android**
@@ -100,8 +108,8 @@ plugins: [
    >
    > That entry therefore covers **local debug builds only**. EAS `preview` and `staging`
    > builds are release-type: they keep the production package name and are signed with the
-   > EAS keystore, so maps in those builds depend on the Production row, whose SHA-1 is
-   > still recorded here as "Get from release keystore".
+   > EAS keystore, so maps in those builds depend on the Production row. The EAS keystore
+   > and Play App Signing use the same key, so that one SHA-1 covers Play installs too.
 
 3. **Restrict API access** to Maps SDK for Android, Maps SDK for iOS, and Geolocation API only.
 
@@ -166,4 +174,4 @@ const MyMapScreen = () => {
 - [react-native-maps](https://github.com/react-native-maps/react-native-maps)
 - [expo-location](https://docs.expo.dev/versions/latest/sdk/location/)
 
-*Last Updated: May 16, 2026*
+*Last Updated: December 6, 2026*

@@ -22,15 +22,29 @@ const TEST_COORDS = {
     accuracy: 5
 }
 
+export interface GetLocationOptions {
+    /**
+     * Whether a failure shows this hook's own alert, "Permission Denied" or
+     * "Location Error". A function is asked when the request fails. False
+     * leaves the failure to the caller, so Start Monitoring's "No location"
+     * does not get a second alert stacked on it.
+     */
+    showAlert?: boolean | (() => boolean)
+}
+
 export const useGPSLocation = () => {
     const dispatch = useAppDispatch()
     const [isGettingLocation, setIsGettingLocation] = useState(false)
     const [location, setLocalLocation] = useState<GPSLocation | null>(null)
     const locationSubscription = useRef<Location.LocationSubscription | null>(null)
+    // Google's Location Accuracy dialog comes at most once per screen: the
+    // first high-accuracy request may show it, nothing after it does (#660)
+    const askedForAccuracy = useRef(false)
 
-    const getLocation = useCallback(async (): Promise<GPSLocation | null> => {
+    const getLocation = useCallback(async ({ showAlert = true }: GetLocationOptions = {}): Promise<GPSLocation | null> => {
         log('[GPS] Starting location request...')
         setIsGettingLocation(true)
+        const alertOnFailure = () => (typeof showAlert === 'function' ? showAlert() : showAlert)
 
         // TEST MODE: Return hardcoded coordinates
         if (TEST_MODE) {
@@ -59,10 +73,12 @@ export const useGPSLocation = () => {
 
             if (status !== 'granted') {
                 log('[GPS] Permission denied by user')
-                Alert.alert(
-                    'Permission Denied',
-                    'Location permission is required to set GPS coordinates on the device.'
-                )
+                if (alertOnFailure()) {
+                    Alert.alert(
+                        'Permission Denied',
+                        'Location permission is required to set GPS coordinates on the device.'
+                    )
+                }
                 setIsGettingLocation(false)
                 return null
             }
@@ -84,8 +100,11 @@ export const useGPSLocation = () => {
             
             try {
                 // Add a race with timeout 
+                const mayShowUserSettingsDialog = !askedForAccuracy.current
+                askedForAccuracy.current = true
                 const locationPromise = Location.getCurrentPositionAsync({
                     accuracy: Location.Accuracy.High,
+                    mayShowUserSettingsDialog,
                 })
 
                 const timeoutPromise = new Promise<never>((_, reject) => {
@@ -103,6 +122,7 @@ export const useGPSLocation = () => {
                     log('[GPS] No last known position available, attempting balanced accuracy fallback...')
                     const balancedPromise = Location.getCurrentPositionAsync({
                         accuracy: Location.Accuracy.Balanced,
+                        mayShowUserSettingsDialog: false,
                     })
                     const balancedTimeoutPromise = new Promise<never>((_, reject) => {
                         setTimeout(() => reject(new Error('Balanced location request timed out')), 10000)
@@ -130,10 +150,12 @@ export const useGPSLocation = () => {
             return locationData
         } catch (error) {
             logError('[GPS] Failed to get location:', error)
-            Alert.alert(
-                'Location Error',
-                'Failed to get current location. Please ensure location services are enabled.'
-            )
+            if (alertOnFailure()) {
+                Alert.alert(
+                    'Location Error',
+                    'Failed to get current location. Please ensure location services are enabled.'
+                )
+            }
             return null
         } finally {
             setIsGettingLocation(false)
@@ -162,6 +184,7 @@ export const useGPSLocation = () => {
                     accuracy: Location.Accuracy.High,
                     timeInterval: 4000,
                     distanceInterval: 1, // Require at least 1 meter of movement
+                    mayShowUserSettingsDialog: false,
                 },
                 (loc) => {
                     log('[GPS] Geolocation update received:', loc.coords)

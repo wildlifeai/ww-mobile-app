@@ -69,6 +69,15 @@ class SelfTestCache {
      * a failure needs this one.
      */
     private faults: Map<string, SelfTestReading> = new Map()
+    /**
+     * The last final reading (bit 15 clear) on this connection. A warm wake
+     * replaces the current reading with a provisional one before the camera
+     * has mounted its card, and a refusal can arrive between the two: on
+     * WILD-JEI5 on 3 December 2026 a resent FILE_START got `Error bits =
+     * 0x8000`, then `ftx err 6`, then `Error bits = 0x0800`. Explaining that
+     * refusal needs the final reading from before it (#602).
+     */
+    private finals: Map<string, SelfTestReading> = new Map()
     private lastWake: Map<string, number> = new Map()
     private listeners: Map<string, Set<Listener>> = new Map()
 
@@ -89,6 +98,7 @@ class SelfTestCache {
         } else if (event.signal === DeviceSignal.DISCONNECT) {
             this.readings.delete(event.deviceId)
             this.faults.delete(event.deviceId)
+            this.finals.delete(event.deviceId)
             this.lastWake.delete(event.deviceId)
         }
     }
@@ -122,6 +132,16 @@ class SelfTestCache {
         return this.faults.get(deviceId) ?? null
     }
 
+    /**
+     * The last final reading this connection saw (bit 15 clear, so bit 11 is
+     * real), even when a provisional one has come since; null if none. Like
+     * `getLastFault`, it explains a failure and is not a freshness question.
+     */
+    public getLastFinal(deviceId: string): SelfTestReading | null {
+        this.attach()
+        return this.finals.get(deviceId) ?? null
+    }
+
     /** Store a reading the device has just sent, and tell anyone listening. */
     public record(deviceId: string, bits: number, ts: number = Date.now()) {
         this.attach()
@@ -129,6 +149,7 @@ class SelfTestCache {
         this.readings.set(deviceId, reading)
         // eslint-disable-next-line no-bitwise
         if ((bits & FAULT_BITS_MASK) !== 0) this.faults.set(deviceId, reading)
+        if (!isProvisional(bits)) this.finals.set(deviceId, reading)
         this.listeners.get(deviceId)?.forEach(fn => fn(reading))
     }
 
@@ -199,6 +220,7 @@ class SelfTestCache {
         this.attach()
         this.readings.clear()
         this.faults.clear()
+        this.finals.clear()
         this.lastWake.clear()
     }
 }

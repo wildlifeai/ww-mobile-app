@@ -170,7 +170,7 @@ Augment:    2 bytes of 0x00 appended after data
 | FILE_DATA | `writeWithoutResponse()` | No per-packet retry; the silence timeout aborts a stalled session |
 | FILE_END | `write()` (with BLE response) | BLE-level confirmation; no app retries |
 
-**Session-level retry:** on `ftx err 7` (SD write fail) the device closes the file, so the app restarts the whole session from `FILE_START`, up to `MAX_SESSION_RETRIES` (2) additional attempts. A write timeout is retried the same way. `ftx err 6` at `FILE_START` is started once more, after the camera's next `Sleep`: an AI processor that has begun to sleep has unmounted the card and refuses the file (Seeed `dev` 56870445, `fatfs_task.c`), and a new `FILE_START` reaching it asleep makes the nRF wake it with the card mounted (#555). The `Sleep` is the signal, not a timer; with no `Sleep` within `SLEEP_REFUSAL_WAIT_MS` the refusal stands. Any other `ftx err` ends the transfer; `isRecoverable` and the `ftx err 6` branch in [`runFileTransferPipeline.ts`](../../src/ble/protocol/fileTransfer/runFileTransferPipeline.ts) are the whole policy.
+**Session-level retry:** on `ftx err 7` (SD write fail) the device closes the file, so the app restarts the whole session from `FILE_START`, up to `MAX_SESSION_RETRIES` (2) additional attempts. A write timeout is retried the same way. `ftx err 6` at `FILE_START` is started again after each of the camera's `Sleep`s, three times at most: an AI processor that has begun to sleep has unmounted the card and refuses the file (Seeed `dev` 56870445, `fatfs_task.c`), and a new `FILE_START` reaching it asleep makes the nRF wake it with the card mounted (#555). The resend wakes it and can meet the same window again, hence more than one (Seeed #305; Victor, 4 December 2026). The `Sleep` is the signal, not a timer: one that arrived with the refusal counts, otherwise the next within `SLEEP_REFUSAL_WAIT_MS`, then `SLEEP_SETTLE_MS` before the `FILE_START`; with no `Sleep` the refusal stands. These resends are the rule every request refused on the way to sleep follows (`sleepRefusalResends` in [`deviceSleep.ts`](../../src/ble/protocol/deviceSleep.ts)), and they do not use up the `ftx err 7` retries. The exception is a camera with no card, which refuses every `FILE_START` the same way: when its last final self-test reading has bit 11 set, the first `ftx err 6` ends the transfer at once with the card words (`noSdCard`, #602). Any other `ftx err` ends the transfer; `isRecoverable` and the sleep-refusal branch in [`runFileTransferPipeline.ts`](../../src/ble/protocol/fileTransfer/runFileTransferPipeline.ts) are the whole policy.
 
 ### Timeout Values
 
@@ -251,7 +251,8 @@ Per-phone variance is expected and large; a per-handset timing table is tracked 
 | Wrong CRC | `ftx err 9` (CRC mismatch), file deleted |
 | Disconnect mid-transfer | Partial `.tmp` file deleted on next boot |
 | Duplicate FILE_DATA | No duplicate data written, `ftx ack <N>` re-sent |
-| No/faulty SD card | `ftx err 6` (file open failed) |
+| No/faulty SD card | `ftx err 6` (file open failed); with bit 11 in the last final self-test the app fails at once, no restart |
+| AI processor going to sleep (card unmounted, Seeed #305) | `ftx err 6` too; the app starts the file again after each Sleep, three times at most, and words the last refusal from the self-test (#602) |
 | SD card full | `ftx err 7` (SD write failed) |
 
 ---

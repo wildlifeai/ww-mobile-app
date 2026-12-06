@@ -37,7 +37,9 @@ ever run.
   motion test do this. The motion test also holds op11, the HM0360's
   motion rate, the same way through `ble/session/mdIntervalHold.ts`, and
   with a flash chosen, op13 and op9 through `ble/session/flashLedHold.ts`.
-  Connecting itself never writes to the device.
+  Connecting itself never writes to the device, except the scanner's GPS
+  check on a camera with an open deployment
+  ([05](./05-DEVICE-FLOWS.md#the-cameras-gps-on-connection), #601).
 - iOS: `peripheral.id` is a phone-local CoreBluetooth UUID (never a MAC —
   Android's id IS the MAC). Pending iOS connects never time out on their
   own; every connect must carry an app-side timeout AND a cancel
@@ -76,6 +78,7 @@ order-dependent — "advertise, then open console" found nothing while
 | Advertise-then-scan finds nothing; scan-then-advertise works | native cache flush blocks the Android scanner past the advertising window | fixed: console skips native removal |
 | Auto-connect to the device just disconnected from | stale cache entry trusted by auto-connect | fixed: `lastSeen` session gate |
 | Firmware Status spinner forever (iOS) | silent no-op when device not connected; no deadline on the check | fixed: error + 30 s deadline + pull-to-refresh |
+| Firmware Status on "Checking…" with the AI processor hung, then "may have gone to sleep" | rows written only once every query ended; `AI ver` and `AI slots` each waited 8 s twice, past the 30 s deadline; a second check ran alongside | fixed (#613): Bluetooth row on `ver`, the check ends on `AI processor not responding`, one check at a time |
 | Transfer dies mid-file (iOS), reason 0x8 | iOS stretches the conn interval; nRF fast-param request deferred and never retried | firmware fix: ww-hardware #30 (0.30.48) |
 
-*Last updated: 21 Jul 2026*
+*Last updated: 6 Dec 2026*
