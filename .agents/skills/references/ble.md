@@ -100,6 +100,11 @@ day are in [traps.md](traps.md).
   navigated to it. Never add a write to `useBle.connectDevice`, the console screen or the
   heartbeat path. A deferred sleep-timer restore was briefly wired into the connect path on
   3 September 2026 and removed the same day for this reason. It now waits for the next hold.
+  The one exception, decided on 6 December 2026 (#601): connecting from the scanner to a camera
+  whose deployment is open in a project that records GPS reads `AI getgps`, and sends `AI setgps`
+  with the deployment's point when the two are more than 1 m apart (`ble/workflows/cameraGps.ts`).
+  It runs after the scanner's own checks and before End Deployment opens, so nothing else is
+  writing, and never from the console, Device Check or an update.
 - **The device sleeps aggressively.** Deep Power Down after about 1000 ms of inactivity, and
   the BLE link drops after 60 s with nothing sent either way. The heartbeat pings after 30 s of
   air silence, `HEARTBEAT_IDLE_MS`: at 58 s a JS timer running late lost the link six times in

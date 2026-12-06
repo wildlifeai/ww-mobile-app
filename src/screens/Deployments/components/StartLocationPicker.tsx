@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Modal, StyleSheet, View } from 'react-native'
 import { Text, useTheme } from 'react-native-paper'
-import { Marker } from 'react-native-maps'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
-import { BasicMapView } from '../../../features/maps/components/BasicMapView'
+import { PinMap, pinMapSpan } from '../../../features/maps/components/PinMap'
 import { WWButton } from '../../../components/ui/WWButton'
 import { MapPoint, pinMessage, pinnedLocation, StartLocation } from '../../../utils/startLocation'
 
@@ -17,11 +16,6 @@ export interface StartLocationPrompt {
     /** The placed point, or null for Start without location */
     resolve: (location: StartLocation | null) => void
 }
-
-const METRES_PER_DEGREE = 111_000
-/** About four times the fix's accuracy across, so the pin can reach the camera; the last known position, further out */
-const spanOf = (fix: StartLocation | null) =>
-    fix?.accuracy ? Math.max(0.002, (4 * fix.accuracy) / METRES_PER_DEGREE) : 0.01
 
 /**
  * Start Monitoring's map when the phone's fix is not good enough to place the
@@ -38,13 +32,7 @@ export const StartLocationPicker = ({ prompt }: { prompt: StartLocationPrompt | 
         setMoved(false)
     }, [prompt])
 
-    const region = useMemo(() => prompt && ({
-        ...prompt.start,
-        latitudeDelta: spanOf(prompt.fix),
-        longitudeDelta: spanOf(prompt.fix),
-    }), [prompt])
-
-    if (!prompt || !pin || !region) return null
+    if (!prompt || !pin) return null
 
     return (
         // The start waits on this answer, so Back does not close it
@@ -53,17 +41,17 @@ export const StartLocationPicker = ({ prompt }: { prompt: StartLocationPrompt | 
                 <Text variant="titleMedium" style={styles.title}>Where is the camera?</Text>
                 <Text variant="bodyMedium" style={styles.message}>{pinMessage(prompt.fix)}</Text>
                 <View style={styles.map}>
-                    <BasicMapView region={region} mapType="hybrid">
-                        <Marker
-                            testID="start-location-pin"
-                            draggable
-                            coordinate={pin}
-                            onDragEnd={(e: { nativeEvent: { coordinate: MapPoint } }) => {
-                                setPin(e.nativeEvent.coordinate)
-                                setMoved(true)
-                            }}
-                        />
-                    </BasicMapView>
+                    {/* The last known position, with no fix, opens further out */}
+                    <PinMap
+                        center={prompt.start}
+                        span={pinMapSpan(prompt.fix?.accuracy)}
+                        pin={pin}
+                        pinTestID="start-location-pin"
+                        onPinMoved={(point) => {
+                            setPin(point)
+                            setMoved(true)
+                        }}
+                    />
                 </View>
                 <View style={styles.actions}>
                     <WWButton mode="contained" onPress={() => prompt.resolve(pinnedLocation(prompt.fix, pin, moved))}>

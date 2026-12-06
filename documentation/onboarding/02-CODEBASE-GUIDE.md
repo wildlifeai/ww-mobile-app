@@ -112,6 +112,7 @@ screens/                                  navigation/screens/
 ├── Deployments/                          ├── auth/
 │   ├── StartMonitoringScreen.tsx         │   ├── LoginScreen.tsx
 │   ├── StopMonitoringScreen.tsx          │   ├── RegisterScreen.tsx
+│   ├── DeploymentLocationScreen.tsx      │   │
 │   ├── components/                       │   └── ForgotPasswordScreen.tsx
 │   │   └── DeploymentMonitorView.tsx     ├── user/
 │   └── hooks/                            ├── system/
@@ -311,6 +312,7 @@ ble/
     ├── focusTest.ts            # The focus test: a photo at each lens position (rule in utils/deviceCheck/lensSweep.ts, #614)
     ├── downloadPhoto.ts        # One photo off the SD card, outside a screen
     ├── selfTestAck.ts          # `selftest ack <bits>`: clears the self-test bits BLE 0.30.64 keeps until reported (#589)
+    ├── cameraGps.ts            # The camera's EXIF location in step with its open deployment's: on connection and after a correction (#601)
     └── lorawanPing.ts          # LoRaWAN test: does the network hear the camera (join, acknowledgement, signal), its words and warnings; the first and final check-ins
 ```
 

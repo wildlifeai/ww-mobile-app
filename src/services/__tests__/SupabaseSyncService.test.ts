@@ -1441,3 +1441,35 @@ describe('a deployment start (#451)', () => {
 		expect(sentIds('deployments')).toEqual([[deployment.id]])
 	})
 })
+
+describe('a location correction pulled (#601)', () => {
+	// Corrected on the website: set_deployment_location set both (ww-backend issue 416)
+	const corrected = {
+		id: 'dep-1', project_id: 'project-1', device_id: 'device-1', name: 'Ridge',
+		latitude: -41.3, longitude: 174.79,
+		location_changed_at: '2026-12-05T21:00:00.000Z', location_changed_by: USER_A,
+		updated_at: '2026-12-05T21:00:00Z',
+	}
+
+	it('arrives with who changed it and when, on a phone that never had the deployment', async () => {
+		pullRows.deployments = [corrected]
+
+		await service.syncDeployments()
+
+		expect(rowsIn('deployments')).toEqual([expect.objectContaining({
+			id: 'dep-1', latitude: -41.3, locationChangedAt: '2026-12-05T21:00:00.000Z', locationChangedBy: USER_A,
+		})])
+	})
+
+	it('updates a deployment the phone holds', async () => {
+		seedRows('deployments', [{ id: 'dep-1', projectId: 'project-1', deviceId: 'device-1', name: 'Ridge',
+			latitude: -41.29, longitude: 174.78, locationChangedAt: null, locationChangedBy: null }])
+		pullRows.deployments = [corrected]
+
+		await service.syncDeployments()
+
+		expect(rowsIn('deployments')).toEqual([expect.objectContaining({
+			latitude: -41.3, locationChangedAt: '2026-12-05T21:00:00.000Z', locationChangedBy: USER_A,
+		})])
+	})
+})

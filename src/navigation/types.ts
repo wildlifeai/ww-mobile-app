@@ -9,6 +9,8 @@ export interface InitPayload {
     initErrors: { selftest?: string; setUtc?: string; deviceHealth?: string[] }
     /** The post-wake self-test the warnings were read from, for Start Monitoring's `selftest ack` (#589) */
     selfTestBits?: number | null
+    /** What the connection did besides reading, for the activity log, such as setting the camera's GPS (#601) */
+    connectNotes?: string[]
 }
 
 export interface RootStackParamList extends ParamListBase {
@@ -33,6 +35,8 @@ export interface RootStackParamList extends ParamListBase {
 	// autoScan: start the search on arrival, for a screen that sent the user to connect (#575)
 	DeviceDiscovery: { autoScan?: boolean } | undefined
 	DeviceMonitoringSummary: { deviceId?: string; deploymentId?: string }
+	// Correct a deployment's location on a map, open or ended (#601)
+	DeploymentLocation: { deploymentId: string }
 	ProjectVisualizationScreen: { projectId: string }
 	EngineerConsoleScreen: { deviceId: string }
 	StandaloneMotionDetectionScreen: { deviceId: string }

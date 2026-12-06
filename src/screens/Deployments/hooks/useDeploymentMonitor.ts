@@ -26,10 +26,18 @@ const IMAGE_COUNT_POLL_INTERVAL_MS = 60000 // Poll every 60 seconds — frequent
 export const useDeploymentMonitor = (
     device: ExtendedPeripheral | null,
     deploymentStartTime?: Date | string | null,
-    options?: { pausePolling?: boolean },
+    // connectNotes: what the connection did besides reading, listed first (#601)
+    options?: { pausePolling?: boolean; connectNotes?: string[] },
 ) => {
     const pausePolling = options?.pausePolling ?? false
-    const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([])
+    const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>(() =>
+        (options?.connectNotes ?? []).map((label, index) => ({
+            category: 'info',
+            label,
+            icon: 'map-marker',
+            id: `connect-${index}`,
+            timestamp: Date.now(),
+        })))
     const [stats, setStats] = useState<MonitorStats>({
         photoCount: 0,
         motionCount: 0,

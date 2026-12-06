@@ -112,7 +112,7 @@ flowchart TD
 
 ### BLE Initialization
 
-BLE initialization happens **upstream** in the Scanner connection flow, and the results reach this screen via the `initPayload` navigation parameter. Connecting is **read-only**: it sends six commands and writes nothing (since #268, Sep 2026; it used to send thirteen, including a factory reset):
+BLE initialization happens **upstream** in the Scanner connection flow, and the results reach this screen via the `initPayload` navigation parameter. Connecting is **read-only**: it sends six commands and writes nothing (since #268, Sep 2026; it used to send thirteen, including a factory reset). The one write a connection makes is to a camera with an open deployment, [its GPS](#the-cameras-gps-on-connection) (#601):
 
 | Step | Commands | Notes |
 |---|---|---|
@@ -450,6 +450,27 @@ Stop Monitoring asks for end notes first: one **Notes** box, its examples behind
 mark, then Cancel or Confirm Stop (26 October 2026). Return adds a line, so a tap outside the box
 closes the keyboard, and on iOS the buttons sit above the keyboard while it is open (#610).
 
+### The camera's GPS on connection
+
+The one write a connection makes (#601, decided by Victor on 6 December 2026). When the scanner
+routes a camera here and the deployment's project records GPS in its images, it sends
+`AI getgps` after its own checks and before this screen opens, and `AI setgps` with the
+deployment's point when the camera's is more than 1 m away (`checkCameraGpsOnConnect` in
+`ble/workflows/cameraGps.ts`). That puts right a camera still stamping a location corrected
+since its start, on this phone or on the website ([Part 4](#part-4-correcting-a-deployments-location)).
+The activity log then opens with "Camera GPS set to the deployment's location", or with
+"Camera GPS not checked:" and the reason when a command did not get through; the next
+connection asks again. A project with GPS off is sent nothing, so its camera keeps the 0,0 the
+start wrote, and a deployment with no point sends nothing either. Neither does a connection whose
+own checks failed, nor the Engineer Console, Device Check or an update, which do not go through
+the scanner's routing.
+
+The firmware prints each fraction with `%d`, so `6.05` seconds come back as `6.5`
+([the contract](../../.agents/skills/references/cross-repo-contracts.md)). A reply that is exactly what the deployment's point prints is in
+step; otherwise every value the reply can stand for must be within 1 m, altitude included. Each
+command is tried once: a camera that does not answer costs the BLE processor's
+`AI processor not responding`, about 10 s, before this screen opens.
+
 ### Who may end it
 
 Before the sequence, and before Force End is offered, the phone's roles are asked whether this
@@ -519,6 +540,38 @@ If the device is not connected, the user can "Force End (Database Only)":
 
 ---
 
+## Part 4: Correcting a deployment's location
+
+**Screen:** `DeploymentLocationScreen.tsx` (`DeploymentLocation`)
+**Entry:** **Correct location** on the deployment of the Monitoring Summary, open or ended. It is
+there for a member, a project admin or a `ww_admin`, and not for a viewer (`locationRefusal` in
+`deploymentAccess.ts`), as `set_deployment_location` allows; the screen asks again and tells a
+viewer why not.
+
+A correction is for a point recorded wrong, an indoor fix or a pin left in the wrong place. A
+camera that moved is a new deployment, so a pin left more than 500 m from the stored point says
+"If the camera was moved, end this deployment and start a new one." Saving it anyway is allowed.
+
+- **The map** is Start Monitoring's ("Where is the camera?", `PinMap`): satellite, one pin on the
+  phone's fix and how close the fix is. With no fix the pin starts on the stored point, and Save
+  waits for a drag; with neither, the screen says so. The phone is asked without Google's
+  Location Accuracy dialog (`mayShowUserSettingsDialog: false`, #660), and a viewer is not asked.
+- **Changed by** names who made the last correction and when, from `location_changed_by` and
+  `location_changed_at`, pulled with the deployment.
+- **Save** keeps the fix as it is, altitude and accuracy included, or the dragged point with
+  neither (`pinnedLocation`). `DeploymentService.correctLocation` writes it to the phone and
+  queues one UPDATE with the point whole and `location_changed_at`, which works offline; the
+  server takes it through `set_deployment_location`, where the later correction wins
+  ([the contract](../../.agents/skills/references/cross-repo-contracts.md)).
+- **The camera** gets the new point with `AI setgps` when it is connected, the deployment is open
+  and the project records GPS (`sendCorrectedGps`). Otherwise, or when the camera does not take
+  it, [its next connection](#the-cameras-gps-on-connection) does.
+
+There is no way back to the phone's first fix: the server's `location_data` would hold it, but
+the app has never sent it, so it is empty for deployments started on a phone.
+
+---
+
 ## Troubleshooting
 
 ### Scanner Routing
@@ -562,7 +615,16 @@ If the device is not connected, the user can "Force End (Database Only)":
 | "LoRaWAN: the final check-in did not get through" | No gateway in range where the camera was collected, or the camera not on the network | Nothing to do: the deployment ended and LoRaWAN is off. The website shows the end after the phone's next sync |
 | "Warning: LoRaWAN not turned off" | The camera did not confirm `AI setop 32 0` | The camera keeps checking in. Send `AI setop 32 0` from the [Engineer Console](./04-ENGINEER-CONSOLE.md) |
 | "Camera not answering" | The Himax did not answer the probe, usually asleep in its motion loop; the record is ended but the camera keeps capturing | Wake the camera with its button, reconnect, and clear it from the [Engineer Console](./04-ENGINEER-CONSOLE.md) |
+| "Camera GPS not checked: ..." in the activity log | The camera did not answer `AI getgps` or `AI setgps` on connection | Nothing to do: the next connection checks again. |
+
+### Correcting a Location
+
+| Issue | Cause | Fix |
+|-------|-------|-----|
+| No **Correct location** on the Monitoring Summary | This account is a viewer in the project, or its roles have not synced | A project admin makes you a member, or connect so the app syncs. |
+| "The pin is more than 500 m from this deployment's location" | The pin is far from the stored point | If the camera was moved, end this deployment and start a new one. If the stored point was wrong, Save. |
+| "Location saved": "The camera did not take the new location ..." | The camera was connected but did not answer `AI setgps` | Nothing to do: the correction is saved, and the camera gets it at its next connection. |
 
 ---
 
-*Last Updated: May 27, 2026*
+*Last Updated: December 6, 2026*

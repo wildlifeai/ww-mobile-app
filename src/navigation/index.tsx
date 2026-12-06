@@ -40,6 +40,7 @@ import { StopMonitoringDetailsStep } from "../screens/Deployments/StopMonitoring
 // import { Devices as DevicesListScreen } from "../screens/Devices/DevicesListScreen"
 import { DeviceDiscoveryScreen } from "../screens/Devices/DeviceDiscoveryScreen"
 import { DeviceMonitoringSummaryScreen } from "../screens/Devices/DeviceMonitoringSummaryScreen"
+import { DeploymentLocationScreen } from "../screens/Deployments/DeploymentLocationScreen"
 import { EngineerConsoleScreen } from "../screens/Devices/EngineerConsoleScreen"
 import { StandaloneMotionDetectionScreen } from "../screens/Devices/StandaloneMotionDetectionScreen"
 import { CapturePictureScreen } from "../screens/Devices/CapturePictureScreen"
@@ -203,6 +204,11 @@ export const MainNavigation = () => {
 							name="DeviceMonitoringSummary"
 							component={DeviceMonitoringSummaryScreen}
 							options={{ title: "Device Summary" }}
+						/>
+						<Stack.Screen
+							name="DeploymentLocation"
+							component={DeploymentLocationScreen}
+							options={{ title: "Deployment Location" }}
 						/>
 						<Stack.Screen
 							name="ProjectVisualizationScreen"

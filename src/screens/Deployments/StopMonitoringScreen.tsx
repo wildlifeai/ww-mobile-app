@@ -288,6 +288,7 @@ const StopMonitoringDetailsStepComponent: React.FC<InnerProps> = ({ deployment }
                 onStopMonitoring={handleStopMonitoring}
                 isStoppingMonitoring={isEnding}
                 stopBlockedReason={endRefusalReason}
+                connectNotes={initPayload?.connectNotes}
             />
             <FinishProgressDialog
                 visible={isFinishing}
