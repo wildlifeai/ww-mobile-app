@@ -108,6 +108,6 @@ describe('useEngineerConsoleActions system back', () => {
 
         expect(handled).toBe(true)
         expect(disconnectDevice).toHaveBeenCalledWith(device)
-        expect(navigation.navigate).toHaveBeenCalledWith('Home', { initialTab: 'devices' })
+        expect(navigation.navigate).toHaveBeenCalledWith('Home', { initialTab: 'devices' }, { pop: true })
     })
 })

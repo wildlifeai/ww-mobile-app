@@ -533,7 +533,7 @@ export const useStartDeployment = ({
                     bleSession?.execute(commandRegistry.disconnect).finally(() => disconnectDevice(bleDevice)).catch((err: any) => logWarn('[Deployment] Auto-disconnect failed:', err))
                 }
 
-                navigation.navigate('Home')
+                navigation.navigate('Home', undefined, { pop: true })
             }
         })
 
@@ -547,7 +547,7 @@ export const useStartDeployment = ({
                 logWarn('[Monitor] Connection lost. Auto-navigating to home.')
                 Alert.alert('Connection Lost', 'Connection lost. The device continues recording.', [{ text: 'OK' }])
                 isNavigatingAway.current = true
-                navigation.navigate('Home')
+                navigation.navigate('Home', undefined, { pop: true })
             } else {
                 // During setup the screen says so itself and offers Reconnect, keeping
                 // what was entered (#571). An alert raised while the phone camera was in

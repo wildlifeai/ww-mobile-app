@@ -95,7 +95,7 @@ export const TutorialScreen = () => {
 
     useEffect(() => {
         if (wasPendingRef.current && !pendingTutorial) {
-            navigation.navigate('Home')
+            navigation.navigate('Home', undefined, { pop: true })
         }
     }, [pendingTutorial, navigation])
 
@@ -105,7 +105,7 @@ export const TutorialScreen = () => {
         } else if (navigation.canGoBack()) {
             navigation.goBack()
         } else {
-            navigation.navigate('Home')
+            navigation.navigate('Home', undefined, { pop: true })
         }
     }, [dispatch, navigation, pendingTutorial])
 

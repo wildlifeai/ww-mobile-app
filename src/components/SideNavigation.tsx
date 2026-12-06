@@ -75,8 +75,10 @@ export const SideNavigation = ({ drawerControls }: Props) => {
 		}
 	}, [user?.email])
 
+	// The drawer opens over any screen, so the link may already be in the
+	// stack: go back to it rather than push a second one (#636)
 	const goTo = (link: string) => {
-		navigation.navigate(link)
+		navigation.navigate(link, undefined, { pop: true })
 		drawerControls(false)
 	}
 

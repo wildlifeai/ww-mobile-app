@@ -155,6 +155,11 @@ shell boundary, and none of them reproduced in a Linux container.
   `expect(screen.getByTestId('dialog')).toHaveProp('visible', true)`, as
   `DeviceCheckActions.test.tsx` does: RNTL 14 renders host elements only and has no
   `UNSAFE_getByType`.
+- **The shared `@react-navigation/native` mock cannot build a navigator**, and the native stack
+  needs native views Jest does not have. A test of what navigation does to the stack
+  `jest.unmock`s the library and drives a bare navigator on its `StackRouter`, the native
+  stack's router, as `navigation/__tests__/linking.test.tsx` does for every link (#636). That
+  file also mocks expo-linking's scheme check, so `parse` is the real one.
 - **The coverage floor is a ratchet, not a target.** `FLOOR` in
   `.github/workflows/quality-gate-validation.yml` sets it; the value is in the
   [Testing Guide](../../../documentation/resources/Testing-Guide.md#cicd)'s CI/CD table. Raise it by

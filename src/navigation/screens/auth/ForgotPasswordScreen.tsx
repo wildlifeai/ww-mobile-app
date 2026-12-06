@@ -77,7 +77,7 @@ export const ForgotPassword = () => {
 				[
 					{
 						text: "Back to Login",
-						onPress: () => navigation.navigate("Login"),
+						onPress: () => navigation.navigate("Login", undefined, { pop: true }),
 					},
 				],
 			)
@@ -130,7 +130,7 @@ export const ForgotPassword = () => {
 						text: "Go to Login",
 						onPress: () => {
                             // Navigate to Login screen
-                            navigation.navigate("Login")
+                            navigation.navigate("Login", undefined, { pop: true })
 						},
 					},
 				],
@@ -254,7 +254,7 @@ export const ForgotPassword = () => {
 
 					<Button
 						mode="text"
-						onPress={() => navigation.navigate("Login")}
+						onPress={() => navigation.navigate("Login", undefined, { pop: true })}
 						style={styles.textButton}
 						disabled={isLoading}
 					>

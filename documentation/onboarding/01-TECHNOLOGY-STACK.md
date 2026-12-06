@@ -158,7 +158,7 @@ Bidirectional sync between WatermelonDB and Supabase, tracking per-entity status
 
 ### React Navigation
 
-**Packages:** `@react-navigation/native`, `@react-navigation/native-stack`
+**Packages:** `@react-navigation/native`, `@react-navigation/native-stack`, version 7 (#636)
 
 **File:** [navigation/index.tsx](../../src/navigation/index.tsx)
 
@@ -213,6 +213,29 @@ const navigation = useNavigation<NavigationProp>()
 
 navigation.navigate('ProjectDetailsScreen', { projectId })
 ```
+
+#### navigate goes back only when asked
+
+In React Navigation 7 `navigate` pushes the screen even when it is already lower in the stack;
+only `{ pop: true }` goes back to it, as 6 always did. Every call whose screen can be in the
+stack already passes it:
+
+- every `navigate` to `Home`, which the flows above it return to
+- the drawer's links (`SideNavigation`) and Engineer Connect (`useEngineerConnect`), which open
+  over any screen
+- `Login` from Register and Forgot password, and the Tutorial from Settings
+- `FirmwareUpdateScreen`, which the DFU path of Engineer Connect can leave under the console
+- the two auth links in `useDeepLinking`, and any link the container handles while the app
+  runs, through `getActionFromState` in `navigation/linking.ts`
+
+A call to a screen that cannot be lower in the stack, such as a project's details from the
+list, behaves the same either way and is left as it was. A new call whose screen can already be
+open passes `{ pop: true }`. `navigation/__tests__/linking.test.tsx` runs every link the app
+answers through the real container.
+
+The main stack has no `initialRouteName`. Each set of screens it renders opens on its first,
+`Home` included, and 7 throws at launch when `initialRouteName` names a screen its first render
+does not have: signed out, there is no `Home`.
 
 ---
 

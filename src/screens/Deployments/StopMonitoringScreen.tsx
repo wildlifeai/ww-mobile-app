@@ -134,7 +134,7 @@ const StopMonitoringDetailsStepComponent: React.FC<InnerProps> = ({ deployment }
                             }
                         }
                         
-                        navigation.navigate('Home')
+                        navigation.navigate('Home', undefined, { pop: true })
                     }
                 }
             ]

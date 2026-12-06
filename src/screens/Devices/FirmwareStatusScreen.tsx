@@ -134,7 +134,7 @@ export const FirmwareStatusScreen = () => {
                             isChecking={isChecking}
                             isConnected={!!device?.connected}
                             waitsForAi={bleUpdateWaits(statuses)}
-                            onUpdate={() => navigation.navigate('FirmwareUpdateScreen', { deviceId, target: 'ble' })}
+                            onUpdate={() => navigation.navigate('FirmwareUpdateScreen', { deviceId, target: 'ble' }, { pop: true })}
                         />
                         
                         <FirmwareComponentCard
@@ -144,7 +144,7 @@ export const FirmwareStatusScreen = () => {
                             spacing={spacing}
                             isChecking={isChecking}
                             isConnected={!!device?.connected}
-                            onUpdate={() => navigation.navigate('FirmwareUpdateScreen', { deviceId, target: 'himax' })}
+                            onUpdate={() => navigation.navigate('FirmwareUpdateScreen', { deviceId, target: 'himax' }, { pop: true })}
                         />
 
                     </>

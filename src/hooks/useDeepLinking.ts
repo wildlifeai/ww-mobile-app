@@ -63,11 +63,14 @@ export const useDeepLinking = () => {
 
 				if (token && type === "recovery") {
 					log("Navigating to ForgotPassword with token")
+					// A link arrives over whatever screen is open: go back to the
+					// screen if it is already in the stack, as React Navigation 6
+					// did, rather than push a second one (#636)
 					navigation.navigate("ForgotPassword", {
 						token,
 						refreshToken,
 						mode: "reset",
-					})
+					}, { pop: true })
 				} else {
 					log("Token or type missing/invalid, params:", allParams)
 				}
@@ -83,7 +86,7 @@ export const useDeepLinking = () => {
 					log("Email confirmed, navigating to Login")
 					navigation.navigate("Login", {
 						confirmed: true,
-					})
+					}, { pop: true })
 				}
 			}
 		}
