@@ -338,7 +338,9 @@ The outbox is uploaded in a fixed foreign-key order, `projects`, then `devices`,
 `deployments`, so a parent row always lands before the child that references it. A camera's
 device row is queued once, when the scanner or a Dev Deployment Test first registers it
 (`registerCamera`, then `DeviceService.createDevice`), and not at all when it takes the server's
-row instead ([A camera the server already has](#a-camera-the-server-already-has)).
+row instead ([A camera the server already has](#a-camera-the-server-already-has)). The one
+device `UPDATE` fills a DevEUI the record lacks, read from the camera
+([05-DEVICE-FLOWS.md](./05-DEVICE-FLOWS.md#a-camera-whose-record-has-no-deveui), #620).
 `createDeployment` refuses a deployment without a camera or a project, which the server could
 never take (#480). A deployment start queues no device `CREATE` (#451):
 until then it queued one with every deployment, which the server refused with `42501` for a

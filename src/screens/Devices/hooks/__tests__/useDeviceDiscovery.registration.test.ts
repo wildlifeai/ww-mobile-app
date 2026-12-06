@@ -9,7 +9,7 @@ import { DeviceService } from '../../../../services/DeviceService'
  * registers it (#451). Since ww-backend #346 a camera belongs to no
  * organisation, so any signed-in account registers one the server lacks, an
  * account with no organisation included (#501), with the DevEUI it reads from
- * the camera (#536).
+ * the camera (#536). A camera whose record has none gets it the same way (#620).
  */
 
 const mockState: any = {
@@ -49,6 +49,7 @@ jest.mock('../../../../services/DeviceService', () => ({
 		getDeviceByBluetoothId: jest.fn(),
 		adoptFromServer: jest.fn(),
 		createDevice: jest.fn(),
+		fillDeviceEui: jest.fn(),
 		calculateDeviceStatus: jest.fn(),
 	},
 }))
@@ -86,6 +87,7 @@ beforeEach(() => {
 	deviceService.getDeviceByBluetoothId.mockResolvedValue(undefined)
 	deviceService.adoptFromServer.mockResolvedValue({ kind: 'none' })
 	deviceService.createDevice.mockResolvedValue({ id: 'device-new' } as any)
+	deviceService.fillDeviceEui.mockResolvedValue(true)
 	mockExecute.mockClear()
 	mockExecute.mockResolvedValue(EUI)
 	deviceService.calculateDeviceStatus.mockResolvedValue('needs_preparation')
@@ -94,7 +96,7 @@ beforeEach(() => {
 
 describe('the scanner and a camera this phone has not met (#451)', () => {
 	it("uses the server's device when this account may read it, and registers nothing", async () => {
-		deviceService.adoptFromServer.mockResolvedValue({ kind: 'found', device: { id: 'device-server' } as any })
+		deviceService.adoptFromServer.mockResolvedValue({ kind: 'found', device: { id: 'device-server', deviceEui: EUI } as any })
 
 		await selectCamera()
 
@@ -174,6 +176,69 @@ describe('the scanner and a camera this phone has not met (#451)', () => {
 
 		expect(deviceService.adoptFromServer).not.toHaveBeenCalled()
 		expect(deviceService.calculateDeviceStatus).toHaveBeenCalledWith('device-here')
+	})
+})
+
+/**
+ * A camera registered before 0.0.72 has no DevEUI on its record, so the server
+ * cannot link its LoRaWAN messages (#620). The scanner reads it from the camera
+ * once, and nothing that goes wrong there holds up the connection.
+ */
+describe('the scanner and a camera whose record has no DevEUI (#620)', () => {
+	const routedOn = () => expect(mockNavigation.navigate).toHaveBeenCalledWith('StartMonitoringDetailsStep', expect.objectContaining({
+		deviceId: 'device-here',
+	}))
+
+	beforeEach(() => {
+		deviceService.getDeviceByBluetoothId.mockResolvedValue({ id: 'device-here', bluetoothId: 'ble-1' } as any)
+	})
+
+	it('reads it from a camera on this phone, saves it, and carries on', async () => {
+		await selectCamera()
+
+		expect(mockExecute).toHaveBeenCalledTimes(1)
+		expect(mockExecute.mock.calls[0][0]().build()).toBe('get deveui')
+		expect(deviceService.fillDeviceEui).toHaveBeenCalledWith('device-here', EUI, 'user-1')
+		routedOn()
+	})
+
+	it("reads it for the server's row too", async () => {
+		deviceService.getDeviceByBluetoothId.mockResolvedValue(undefined)
+		deviceService.adoptFromServer.mockResolvedValue({ kind: 'found', device: { id: 'device-server', bluetoothId: 'ble-1' } as any })
+
+		await selectCamera()
+
+		expect(deviceService.fillDeviceEui).toHaveBeenCalledWith('device-server', EUI, 'user-1')
+		expect(deviceService.createDevice).not.toHaveBeenCalled()
+	})
+
+	it('asks the camera nothing when the record has one', async () => {
+		deviceService.getDeviceByBluetoothId.mockResolvedValue({ id: 'device-here', deviceEui: 'D0C324FEFF1C0FE2' } as any)
+
+		await selectCamera()
+
+		expect(mockExecute).not.toHaveBeenCalled()
+		expect(deviceService.fillDeviceEui).not.toHaveBeenCalled()
+		routedOn()
+	})
+
+	it('carries on with nothing saved when the camera does not answer', async () => {
+		mockExecute.mockRejectedValue(new Error('deveui: Timeout after 3000ms'))
+
+		await selectCamera()
+
+		expect(deviceService.fillDeviceEui).not.toHaveBeenCalled()
+		expect(alert).not.toHaveBeenCalled()
+		routedOn()
+	})
+
+	it('carries on when the phone cannot save it', async () => {
+		deviceService.fillDeviceEui.mockRejectedValue(new Error('database is locked'))
+
+		await selectCamera()
+
+		expect(alert).not.toHaveBeenCalled()
+		routedOn()
 	})
 })
 

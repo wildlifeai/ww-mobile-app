@@ -30,8 +30,8 @@ export interface RegistrationSession {
  * is written, never the camera.
  *
  * A new row carries the camera's DevEUI, read from `session` with `get deveui`,
- * because the server takes it on insert only and matches the camera's LoRaWAN
- * messages by it (#536). The server's row is taken as it is.
+ * because the server matches the camera's LoRaWAN messages by it (#536). The
+ * server's row is taken as it is, but for a DevEUI it lacks (`fillDeviceEui`).
  *
  * `isCancelled` is asked between the server lookup and the local create, the
  * one point where the scanner can stop without having written anything.
@@ -51,7 +51,10 @@ export async function registerCamera(args: {
     log(`Server lookup for ${bluetoothId}: ${onServer.kind}`)
 
     if (isCancelled?.()) return { kind: 'cancelled' }
-    if (onServer.kind === 'found') return { kind: 'registered', device: onServer.device }
+    if (onServer.kind === 'found') {
+        if (session) await fillDeviceEui(onServer.device, session, userId)
+        return { kind: 'registered', device: onServer.device }
+    }
 
     const deviceEui = session ? await readDeviceEui(session, bluetoothId) : undefined
     if (isCancelled?.()) return { kind: 'cancelled' }
@@ -69,6 +72,29 @@ export async function registerCamera(args: {
 }
 
 /**
+ * Give a camera's record the DevEUI it lacks, read from the camera (#620). A
+ * camera registered before 0.0.72 has none, so the server cannot link its
+ * LoRaWAN messages and #619 deploys it with LoRaWAN off. The scanner calls this
+ * for a camera on the phone, and `registerCamera` for the server's row.
+ *
+ * One `get deveui`, a read, and only when the record has no DevEUI. It is
+ * answered by the BLE processor itself, and fails within its 3 s with no
+ * retry; a failure of the read or of the save is logged, and the connection
+ * carries on as it would have. The value goes up with the device's UPDATE at
+ * the next sync (`DeviceService.fillDeviceEui`).
+ */
+export async function fillDeviceEui(device: Device, session: RegistrationSession, userId?: string): Promise<void> {
+    if (device.deviceEui) return
+    const deviceEui = await readDeviceEui(session, device.bluetoothId)
+    if (!deviceEui) return
+    try {
+        await DeviceService.fillDeviceEui(device.id, deviceEui, userId)
+    } catch (error) {
+        logError(`Could not save the DevEUI of ${device.bluetoothId} on this phone:`, error)
+    }
+}
+
+/**
  * The firmware's built-in DevEUI (ww-hardware se-identity.h, STATIC_DEVICE_EUI
  * 1): every camera reports it until it is given its own with `deveui`, so it
  * names no one camera. Recorded on two cameras, the server would link either's
@@ -77,8 +103,8 @@ export async function registerCamera(args: {
 const DEFAULT_DEVICE_EUI = '0080E10101010101'
 
 /**
- * The camera's DevEUI, or undefined when it cannot be read: the camera is then
- * registered without one, as before #536. All zeros is a camera with no LoRaWAN
+ * The camera's DevEUI, or undefined when it cannot be read: the camera then
+ * stays without one, as before #536. All zeros is a camera with no LoRaWAN
  * identity, and the firmware's default is shared by every camera not given its
  * own, so neither is recorded.
  */
@@ -86,13 +112,13 @@ async function readDeviceEui(session: RegistrationSession, bluetoothId: string):
     try {
         const eui = await session.execute(commandRegistry.deveui)
         if (/^0+$/.test(eui) || eui === DEFAULT_DEVICE_EUI) {
-            logWarn(`Camera ${bluetoothId} reports ${eui === DEFAULT_DEVICE_EUI ? "the firmware's default" : 'an all-zero'} DevEUI, registering it without one`)
+            logWarn(`Camera ${bluetoothId} reports ${eui === DEFAULT_DEVICE_EUI ? "the firmware's default" : 'an all-zero'} DevEUI, none is recorded`)
             return undefined
         }
         log(`Camera ${bluetoothId} DevEUI: ${eui}`)
         return eui
     } catch (error) {
-        logWarn(`Could not read the DevEUI of ${bluetoothId}, registering it without one:`, error)
+        logWarn(`Could not read the DevEUI of ${bluetoothId}, none is recorded:`, error)
         return undefined
     }
 }

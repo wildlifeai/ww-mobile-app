@@ -185,7 +185,7 @@ services/
 ├── DeviceService.ts           # Device record management
 ├── goneFromServer.ts          # The mark on a deployment the server no longer has but the phone keeps for unsent work (#411)
 ├── serverDevices.ts           # A camera's server row: read by Bluetooth id, written to the phone (#451)
-├── cameraRegistration.ts      # A row for a camera the phone lacks, for the scanner and the Dev Deployment Test (#480)
+├── cameraRegistration.ts      # A row for a camera the phone lacks, for the scanner and the Dev Deployment Test (#480); a DevEUI for a record with none (#620)
 ├── UserRoleService.ts         # User role management
 ├── roleAccess.ts              # What the roles let a user see, and do with a deployment
 ├── deploymentAccess.ts        # May this account start or end a deployment, from the phone's roles (#450)

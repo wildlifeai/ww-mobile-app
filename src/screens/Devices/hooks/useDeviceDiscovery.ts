@@ -8,7 +8,7 @@ import { useDevicePreDeploymentChecks } from '../../../hooks/useDevicePreDeploym
 import { useAppSelector } from '../../../redux'
 import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
 import { DeviceService } from '../../../services/DeviceService'
-import { registerCamera } from '../../../services/cameraRegistration'
+import { fillDeviceEui, registerCamera } from '../../../services/cameraRegistration'
 import { createBleSession } from '../../../ble/session/createBleSession'
 import { selectCurrentOrganisation } from '../../../redux/slices/authSlice'
 import { DeploymentService } from '../../../services/DeploymentService'
@@ -279,6 +279,10 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                             return
                         }
                         if (registration.kind === 'registered') dbDevice = registration.device
+                    } else {
+                        // A camera registered before 0.0.72 has no DevEUI on its
+                        // record: read it now, a failure only logged (#620)
+                        await fillDeviceEui(dbDevice, createBleSession(connectedDevice), user?.id)
                     }
 
                     await addLog('Finding the state of the device...')

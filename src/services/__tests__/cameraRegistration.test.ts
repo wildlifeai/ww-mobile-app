@@ -5,7 +5,8 @@
  * the local device for the server's is one WatermelonDB accepts, nor that the
  * deployment change already read for this push carries the server's id.
  * Also how a camera the phone lacks gets its row, for the scanner and the Dev
- * Deployment Test alike, and that no deployment is saved without one (#480).
+ * Deployment Test alike, and that no deployment is saved without one (#480),
+ * and how a record with no DevEUI gets the camera's (#620).
  */
 import { Q } from '@nozbe/watermelondb'
 
@@ -17,8 +18,10 @@ import SupabaseSyncService from '../SupabaseSyncService'
 import { DeploymentService } from '../DeploymentService'
 import { DeviceService } from '../DeviceService'
 import ProjectService from '../ProjectService'
-import { registerCamera } from '../cameraRegistration'
+import { fillDeviceEui, registerCamera } from '../cameraRegistration'
+import { prepareDeviceRow } from '../serverDevices'
 import type { CommandContext } from '../../ble/protocol/commandRegistry'
+import { logWarn } from '../../utils/logger'
 
 jest.mock('../../database', () => {
 	const { Database } = require('@nozbe/watermelondb')
@@ -35,7 +38,7 @@ jest.mock('../../database', () => {
 				// Loki saves every 500 ms by default, which keeps Jest from exiting
 				extraLokiOptions: { autosave: false },
 			}),
-			modelClasses: ['Deployment', 'Device', 'Project', 'ProjectInvitation', 'SyncOutbox', 'User', 'UserRole'].map(model),
+			modelClasses: ['Deployment', 'Device', 'Project', 'ProjectInvitation', 'SyncOutbox', 'SyncState', 'User', 'UserRole'].map(model),
 		}),
 	}
 })
@@ -51,7 +54,10 @@ const mockServerDevice = { id: SERVER, bluetooth_id: 'D4:5E', name: 'WILD-LENT',
 	device_eui: null, deleted_at: null, modified_by: null, created_at: '2026-09-01T00:00:00Z', updated_at: '2026-09-02T00:00:00Z' }
 // Every push_changes call, and what the server answers
 const mockPushes: any[] = []
+// The phone has no signal: every push_changes call fails before the server
+let mockNetworkDown = false
 const mockPush = (changes: any) => {
+	if (mockNetworkDown) return { data: null, status: 0, error: { message: 'TypeError: Network request failed' } }
 	if (changes.devices.created.length > 0) {
 		return { data: null, status: 409, error: {
 			code: '23505', message: 'duplicate key value violates unique constraint "devices_bluetooth_id_key"',
@@ -74,6 +80,7 @@ jest.mock('../supabase', () => ({
 			const chain: any = {
 				select: () => chain,
 				eq: () => chain,
+				gt: () => chain,
 				is: () => chain,
 				in: () => chain,
 				then: (resolve: any, reject: any) => Promise.resolve(
@@ -89,9 +96,25 @@ jest.mock('../supabase', () => ({
 
 const outbox = (table: string) => database.get<SyncOutbox>('sync_outbox').query(Q.where('table_name', table)).fetch()
 
+// A connected camera that answers every command with `reply`, or never
+const cameraAnswering = (reply: string | Error) => {
+	const sent: string[] = []
+	const session = {
+		execute: async <T>(make: () => CommandContext<T>): Promise<T> => {
+			const cmd = make()
+			sent.push(cmd.build())
+			if (reply instanceof Error) throw reply
+			cmd.collect(reply)
+			return cmd.parser()
+		},
+	}
+	return { sent, session }
+}
+
 beforeEach(async () => {
 	await database.write(() => database.unsafeResetDatabase())
 	mockPushes.length = 0
+	mockNetworkDown = false
 	mockDevicesOnServer = [mockServerDevice]
 	jest.spyOn(ProjectService, 'getProjectById').mockResolvedValue(null)
 	jest.spyOn(SupabaseSyncService, 'requestSync').mockImplementation(() => {})
@@ -154,20 +177,6 @@ describe('registerCamera, shared by the scanner and the Dev Deployment Test (#48
 	})
 
 	describe("the camera's DevEUI (#536)", () => {
-		// A connected camera that answers every command with `reply`, or never
-		const cameraAnswering = (reply: string | Error) => {
-			const sent: string[] = []
-			const session = {
-				execute: async <T>(make: () => CommandContext<T>): Promise<T> => {
-					const cmd = make()
-					sent.push(cmd.build())
-					if (reply instanceof Error) throw reply
-					cmd.collect(reply)
-					return cmd.parser()
-				},
-			}
-			return { sent, session }
-		}
 		const createPayload = async () => JSON.parse((await outbox('devices'))[0].payload)
 
 		beforeEach(() => { mockDevicesOnServer = [] })
@@ -200,15 +209,30 @@ describe('registerCamera, shared by the scanner and the Dev Deployment Test (#48
 			expect((await createPayload()).device_eui).toBeNull()
 		})
 
-		it("asks nothing of a camera the server already has, and keeps the server's row as it is", async () => {
+		// Registered before 0.0.72, as WILD-JEI5 was (#620)
+		it("fills it on the server's row when that has none, with an UPDATE", async () => {
 			mockDevicesOnServer = [mockServerDevice]
 			const { sent, session } = cameraAnswering('DevEui: 70:B3:D5:7E:D0:07:00:01')
 
 			const result = await registerCamera({ ...camera, session })
 
 			expect(result).toEqual({ kind: 'registered', device: expect.objectContaining({ id: SERVER }) })
+			expect(sent).toEqual(['get deveui'])
+			expect((await database.get<Device>('devices').find(SERVER)).deviceEui).toBe('70B3D57ED0070001')
+			const [update] = await outbox('devices')
+			expect(update.operationType).toBe('UPDATE')
+		})
+
+		it("asks nothing of a camera whose server row has one, and keeps that row as it is", async () => {
+			mockDevicesOnServer = [{ ...mockServerDevice, device_eui: 'D0C324FEFF1C0FE2' }]
+			const { sent, session } = cameraAnswering('DevEui: 70:B3:D5:7E:D0:07:00:01')
+
+			const result = await registerCamera({ ...camera, session })
+
+			expect(result).toEqual({ kind: 'registered', device: expect.objectContaining({ id: SERVER }) })
 			expect(sent).toEqual([])
-			expect((await database.get<Device>('devices').find(SERVER)).deviceEui).toBeFalsy()
+			expect((await database.get<Device>('devices').find(SERVER)).deviceEui).toBe('D0C324FEFF1C0FE2')
+			expect(await outbox('devices')).toEqual([])
 		})
 	})
 
@@ -219,6 +243,117 @@ describe('registerCamera, shared by the scanner and the Dev Deployment Test (#48
 
 		expect(result).toEqual({ kind: 'cancelled' })
 		expect(await database.get<Device>('devices').query().fetch()).toEqual([])
+		expect(await outbox('devices')).toEqual([])
+	})
+})
+
+/**
+ * A camera the phone has met whose record has no DevEUI, registered before
+ * 0.0.72 as WILD-JEI5 was (#620). The scanner reads it from the camera, and the
+ * next sync takes it up in the device's UPDATE, where push_changes passes it to
+ * fill_device_eui (ww-backend #420).
+ */
+describe('fillDeviceEui, a record with no DevEUI (#620)', () => {
+	const EUI = 'D0C324FEFF1C0FE2'
+	const JEI5_REPLY = 'DevEui: D0:C3:24:FE:FF:1C:0F:E2'
+	// The server's row on the phone, as a sync left it: no DevEUI, nothing queued
+	const cameraOnPhone = async () => {
+		const found = await DeviceService.adoptFromServer('D4:5E')
+		if (found.kind !== 'found') throw new Error(`expected found, got ${found.kind}`)
+		return found.device
+	}
+	const storedEui = async () => (await database.get<Device>('devices').find(SERVER)).deviceEui
+
+	it('reads it, saves it on the record and queues an UPDATE carrying the stored name, sending nothing yet', async () => {
+		const device = await cameraOnPhone()
+		const { sent, session } = cameraAnswering(JEI5_REPLY)
+
+		await fillDeviceEui(device, session, ME)
+
+		expect(sent).toEqual(['get deveui'])
+		expect(await storedEui()).toBe(EUI)
+		const [update] = await outbox('devices')
+		expect(update.operationType).toBe('UPDATE')
+		expect(update.status).toBe('pending')
+		expect(JSON.parse(update.payload)).toEqual({ id: SERVER, name: 'WILD-LENT', device_eui: EUI, modified_by: ME })
+		expect(mockPushes).toEqual([])
+	})
+
+	it('pushes it in the device update at the next sync', async () => {
+		await fillDeviceEui(await cameraOnPhone(), cameraAnswering(JEI5_REPLY).session, ME)
+
+		await expect((SupabaseSyncService as any).uploadOutbox(ME)).resolves.toBeUndefined()
+
+		expect(mockPushes).toHaveLength(1)
+		expect(mockPushes[0].devices.created).toEqual([])
+		expect(mockPushes[0].devices.updated).toEqual([
+			expect.objectContaining({ id: SERVER, name: 'WILD-LENT', device_eui: EUI, modified_by: ME }),
+		])
+		expect((await outbox('devices'))[0].status).toBe('synced')
+	})
+
+	it('keeps it on the phone through a failed push and a pull, and pushes it once the phone is back online', async () => {
+		await fillDeviceEui(await cameraOnPhone(), cameraAnswering(JEI5_REPLY).session, ME)
+
+		mockNetworkDown = true
+		await expect((SupabaseSyncService as any).uploadOutbox(ME)).rejects.toThrow('Push incomplete')
+		expect((await outbox('devices'))[0].status).toBe('failed')
+		// The server's row, newer and still without one, does not write over it
+		mockDevicesOnServer = [{ ...mockServerDevice, updated_at: '2026-12-06T00:00:00Z' }]
+		await (SupabaseSyncService as any).syncDevices()
+		expect(await storedEui()).toBe(EUI)
+
+		mockNetworkDown = false
+		await expect((SupabaseSyncService as any).uploadOutbox(ME)).resolves.toBeUndefined()
+
+		expect(mockPushes[mockPushes.length - 1].devices.updated).toEqual([expect.objectContaining({ id: SERVER, device_eui: EUI })])
+		expect((await outbox('devices'))[0].status).toBe('synced')
+	})
+
+	it('never writes over a DevEUI the record has, and asks the camera nothing', async () => {
+		mockDevicesOnServer = [{ ...mockServerDevice, device_eui: '70B3D57ED0070001' }]
+		const { sent, session } = cameraAnswering(JEI5_REPLY)
+
+		await fillDeviceEui(await cameraOnPhone(), session, ME)
+
+		expect(sent).toEqual([])
+		expect(await storedEui()).toBe('70B3D57ED0070001')
+		expect(await outbox('devices')).toEqual([])
+	})
+
+	it("keeps one the record gained during the read, and only logs the camera's other one", async () => {
+		const device = await cameraOnPhone()
+		// A sync brings a ww_admin's value while the camera answers
+		const session = {
+			execute: async <T>(make: () => CommandContext<T>): Promise<T> => {
+				await database.write(async () => {
+					await database.batch(await prepareDeviceRow({ ...mockServerDevice, device_eui: '70B3D57ED0070001' }))
+				})
+				const cmd = make()
+				cmd.collect(JEI5_REPLY)
+				return cmd.parser()
+			},
+		}
+
+		await fillDeviceEui(device, session, ME)
+
+		expect(await storedEui()).toBe('70B3D57ED0070001')
+		expect(await outbox('devices')).toEqual([])
+		expect(logWarn).toHaveBeenCalledWith(expect.stringContaining(`reports DevEUI ${EUI}, its record has 70B3D57ED0070001`))
+	})
+
+	it.each([
+		['the firmware default', 'DevEui: 00:80:E1:01:01:01:01:01'],
+		['all zeros', 'DevEui: 00:00:00:00:00:00:00:00'],
+		['a refusal', 'Failed 2'],
+		['no answer', new Error('deveui: Timeout after 3000ms')],
+	])('records and queues nothing for %s', async (_, reply) => {
+		const { sent, session } = cameraAnswering(reply)
+
+		await expect(fillDeviceEui(await cameraOnPhone(), session, ME)).resolves.toBeUndefined()
+
+		expect(sent).toEqual(['get deveui'])
+		expect(await storedEui()).toBeFalsy()
 		expect(await outbox('devices')).toEqual([])
 	})
 })

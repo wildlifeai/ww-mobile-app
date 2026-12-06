@@ -77,7 +77,7 @@ Direct commands handled by the BLE chip, no `AI` prefix.
 
 | Command | Response | Purpose |
 |---------|----------|---------|
-| `get deveui` | `DevEui: 70:B3:D5:7E:D0:07:00:01` / `Failed N` | Read LoRaWAN DevEUI. Registration records it (#536) |
+| `get deveui` | `DevEui: 70:B3:D5:7E:D0:07:00:01` / `Failed N` | Read LoRaWAN DevEUI. Registration records it (#536), and the scanner fills a record with none (#620) |
 | `get appeui` | `AppEui: XX:XX:...` | Read LoRaWAN AppEUI (JoinEUI) |
 | `join` | `Already joined` / `OK` / `OK (one-off join, LoRaWAN is off)` (BLE 0.30.56 on, op32 at 0) / `Wrong state: ...` | Request LoRaWAN join. While LoRaWAN is off it joins once and leaves op32 as it is. Ends in `Joined.` or `Failed to join.` |
 | `ping` | `OK` / `Not joined yet.` / `Busy` / `LoRaWAN is off. Use 'AI setop 32 <minutes>' or 'join'` (BLE 0.30.56 on, op32 at 0) | Send LoRaWAN test packet, a confirmed uplink: `Uplink message acknowledged.` or `Uplink message NOT acknowledged.` follows |
