@@ -382,7 +382,7 @@ native code, so a JS reload on an existing dev client is not enough.
 ### Deep links not working
 - Must use **Development Client** (not Expo Go) — Expo Go doesn't support custom URL schemes
 - Verify the `scheme` field in `app.config.ts` matches `wildlifewatcher://`
-- Test: `adb shell am start -W -a android.intent.action.VIEW -d "wildlifewatcher://auth/reset-password?token_hash=test&type=recovery" com.wildlife.wildlifewatcher`
+- Test: `adb shell am start -W -a android.intent.action.VIEW -d "wildlifewatcher://reset-password?token_hash=test&type=recovery" com.wildlife.wildlifewatcher.expo`, the development client's package (#666); `wildlifewatcher://auth/reset-password` opens the same screen
 
 ### Session not persisting
 - Verify `AsyncStorage` is properly installed (it's the storage backend for Supabase auth)
@@ -396,4 +396,4 @@ native code, so a JS reload on an existing dev client is not enough.
 
 ---
 
-**Last Updated**: 2026-10-01
+**Last Updated**: 2026-12-06

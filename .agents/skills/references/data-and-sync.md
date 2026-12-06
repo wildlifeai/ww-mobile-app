@@ -100,9 +100,10 @@ version for humans is
   `AiModelService.isDownloaded` or `FirmwareService.isFirmwareDownloaded`, the same checks the
   downloads make, and hold `FirmwareService.holdCache()` or `AiModelService.holdCache()` for
   the whole of anything that reads an image or a model file: since #345 each pass also
-  removes what Settings, Offline does not keep (a project switched off, or not set and never
-  seen by this phone with an active deployment; Software updates off), offline too, and a
-  hold is the only thing that stops it. `syncAiModel` holds the model cache for its whole run. The two triggers, in
+  removes what
+  [Settings, Offline does not keep](../../../documentation/onboarding/03-DATA-AND-SYNC.md#what-the-phone-keeps-settings-offline),
+  offline too, and a hold is the only thing that stops it. `syncAiModel` holds the model cache
+  for its whole run. The two triggers, in
   `SupabaseSyncService.sync` once the pull is in and at the end of
   `ReferenceDataService.syncReferenceData`, are lazy `require`s: Jest here rejects a dynamic
   `import()` (no VM modules flag), so a trigger written that way type-checks and never runs
@@ -179,13 +180,13 @@ version for humans is
   29 September). `ProjectService.updateProject` diffs the record before and after and queues
   only the changed columns; `push_changes` keeps any column the payload leaves out. Deployment
   updates do the same since #411, through `prepareDeploymentUpdate`: ending a deployment or
-  swapping in a photo path used to put a stale phone's location back over a website edit. A
-  location correction sends the point whole with `location_changed_at` (#601,
-  [cross-repo-contracts.md](cross-repo-contracts.md)). A `CREATE` is still the whole record. A
-  device update is the exception: `push_changes` writes its `name` every time, a NOT NULL
-  column, so it carries the stored name ([cross-repo-contracts.md](cross-repo-contracts.md),
-  #620). The outbox never merges two changes to one row: each goes up as its own row, oldest
-  first.
+  swapping in a photo path used to put a stale phone's location back over a website edit. Two
+  updates send columns they did not change, both in
+  [cross-repo-contracts.md](cross-repo-contracts.md): a location correction sends the point
+  whole with `location_changed_at` (#601), and a device update carries the stored name, because
+  `push_changes` writes a device's `name` every time and the column is NOT NULL (#620). A
+  `CREATE` is still the whole record. The outbox never merges two changes to one row: each goes
+  up as its own row, oldest first.
 - **A deployment or device the server deletes or takes away leaves the phone (#411)**, from the
   `deleted` lists of `pull_changes` (`applyServerDeletions`), unless it holds work not yet
   uploaded: then it stays, marked `GONE_FROM_SERVER`, and nothing more is uploaded for it. A

@@ -174,8 +174,8 @@ Bidirectional sync between WatermelonDB and Supabase, tracking per-entity status
 | Onboarding | `Tutorial` |
 | Shell | `Home` (BottomTabs: Scanner, Map, Projects), `Notifications`, `Profile`, `Settings` |
 | Projects | `NewProjectScreen`, `ProjectDetailsScreen`, `EditProjectScreen`, `ProjectMembersScreen`, `ProjectDevicesScreen`, `ProjectVisualizationScreen` |
-| Deployment | `DeviceDiscovery`, `DeviceMonitoringSummary`, `StartMonitoringDetailsStep`, `StopMonitoringDetailsStep`, `SoftwareUpdateScreen` |
-| Engineer Console | `EngineerConsoleScreen`, `CapturePictureScreen`, `StandaloneMotionDetectionScreen`, `LightSensorScreen`, `DeviceResetScreen`, `DeviceCheckScreen`, `DevDeploymentTestScreen` |
+| Deployment | `DeviceDiscovery`, `DeviceMonitoringSummary`, `DeploymentLocation`, `StartMonitoringDetailsStep`, `StopMonitoringDetailsStep`, `SoftwareUpdateScreen` |
+| Engineer Console | `EngineerConsoleScreen`, `CapturePictureScreen`, `StandaloneMotionDetectionScreen`, `LightSensorScreen`, `DeviceResetScreen`, `DeviceCheckScreen`, `FocusTestScreen`, `DevDeploymentTestScreen` |
 | Firmware and transfer, from the Engineer Console | `FirmwareUpdateScreen`, `FirmwareStatusScreen`, `FileTransferTestScreen`, `ModelValidationTestScreen` |
 
 Dev-only routes (`__DEV__`): `DevBuildInfo`, `AuthTestScreen`, `DeveloperSettings`.

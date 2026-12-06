@@ -35,10 +35,10 @@ src/
 ├── database/               # WatermelonDB schema and models
 ├── types/                  # TypeScript type definitions
 ├── hooks/                  # Custom React hooks (BLE, sync, auth)
-├── utils/                  # Utility functions (incl. cameraVariant.ts, firmwareWords.ts, firmwareOrder.ts, softwareUpdate.ts, himaxFirmwareState.ts, aiImage.ts, flashCameraMatch.ts, networkErrors.ts, cameraHealth.ts)
+├── utils/                  # Utility functions (incl. cameraVariant.ts, firmwareWords.ts, firmwareOrder.ts, softwareUpdate.ts, himaxFirmwareState.ts, aiImage.ts, flashCameraMatch.ts, networkErrors.ts, cameraHealth.ts, startLocation.ts and deploymentLocation.ts for placing a deployment (#601), cacheFiles.ts for Settings, Offline's sizes (#345))
 ├── providers/              # React context providers
 ├── ble/                    # BLE protocol engine (protocol/, session/, command registry)
-├── features/               # Feature-specific modules (maps)
+├── features/               # Feature-specific modules (maps, laid out in resources/Maps.md)
 └── assets/                 # Images, fonts
 ```
 
@@ -115,10 +115,11 @@ screens/                                  navigation/screens/
 │   ├── StopMonitoringScreen.tsx          │   ├── RegisterScreen.tsx
 │   ├── DeploymentLocationScreen.tsx      │   │
 │   ├── components/                       │   └── ForgotPasswordScreen.tsx
-│   │   └── DeploymentMonitorView.tsx     ├── user/
-│   └── hooks/                            ├── system/
-│       ├── useStartDeployment.ts         ├── developer/       # __DEV__ only
-│       ├── useEndDeployment.ts           └── MapsScreen.tsx
+│   │   ├── DeploymentMonitorView.tsx     ├── user/
+│   │   └── StartLocationPicker.tsx       ├── system/
+│   └── hooks/                            ├── developer/       # __DEV__ only
+│       ├── useStartDeployment.ts         └── MapsScreen.tsx
+│       ├── useEndDeployment.ts
 │       ├── useSoftwareState.ts       # Start Monitoring's word on the software (#529)
 │       └── useDeploymentMonitor.ts
 ├── Devices/
@@ -163,7 +164,8 @@ navigation/
 ├── index.tsx              # Stack navigator + route definitions
 ├── BottomTabs.tsx         # Bottom tab navigator (Scanner, Map, Projects, 3 tabs)
 ├── types.ts               # Navigation TypeScript types
-├── linking.ts             # Deep linking configuration
+├── linking.ts             # Deep linking configuration; a link to a screen already in the stack goes back to it (#636)
+├── __tests__/linking.test.tsx # Every link the app answers, through the real container
 └── screens/               # Auth & utility screens
 ```
 
@@ -183,14 +185,14 @@ services/
 ├── connectivityWatch.ts       # NetInfo: offline and reconnect handlers, isKnownOffline(), isKnownWithoutInternet()
 ├── reconnectSync.ts           # One sync per reconnect, on a valid session
 ├── ProjectService.ts          # Project CRUD + outbox
-├── DeploymentService.ts       # Deployment lifecycle
+├── DeploymentService.ts       # Deployment lifecycle, and a corrected location (#601)
 ├── DeviceService.ts           # Device record management
 ├── goneFromServer.ts          # The mark on a deployment the server no longer has but the phone keeps for unsent work (#411)
 ├── serverDevices.ts           # A camera's server row: read by Bluetooth id, written to the phone (#451)
 ├── cameraRegistration.ts      # A row for a camera the phone lacks, for the scanner and the Dev Deployment Test (#480); a DevEUI for a record with none (#620)
 ├── UserRoleService.ts         # User role management
 ├── roleAccess.ts              # What the roles let a user see, and do with a deployment
-├── deploymentAccess.ts        # May this account start or end a deployment, from the phone's roles (#450)
+├── deploymentAccess.ts        # May this account start or end a deployment (#450), or correct its location (#601), from the phone's roles
 ├── InvitationService.ts       # Member invitations
 ├── AiModelService.ts          # AI model metadata, the model file cache
 ├── ReferenceDataService.ts    # Downloaded reference data (capture methods, etc.)
@@ -260,7 +262,7 @@ hooks/
 ├── useRemoteCheckIns.ts       # Live check-ins online, none offline; a deployment's camera state (#518)
 ├── useSupabaseAuth.ts         # Supabase auth hook
 ├── useUserOrganisations.ts    # Org management
-├── useGPSLocation.ts          # GPS access
+├── useGPSLocation.ts          # GPS access; Google's Location Accuracy dialog at most once per screen (#660)
 ├── useAndroidPermissions.ts   # Android runtime permissions
 ├── useDeepLinking.ts          # Deep link handling
 ├── useAppNavigation.tsx       # Typed navigation hook
@@ -503,4 +505,4 @@ const syncSlice = createSlice({
 
 ---
 
-*Last Updated: May 16, 2026*
+*Last Updated: December 6, 2026*

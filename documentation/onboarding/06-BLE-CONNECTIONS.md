@@ -81,4 +81,4 @@ order-dependent — "advertise, then open console" found nothing while
 | Firmware Status on "Checking…" with the AI processor hung, then "may have gone to sleep" | rows written only once every query ended; `AI ver` and `AI slots` each waited 8 s twice, past the 30 s deadline; a second check ran alongside | fixed (#613): Bluetooth row on `ver`, the check ends on `AI processor not responding`, one check at a time |
 | Transfer dies mid-file (iOS), reason 0x8 | iOS stretches the conn interval; nRF fast-param request deferred and never retried | firmware fix: ww-hardware #30 (0.30.48) |
 
-*Last updated: 21 Jul 2026*
+*Last updated: 6 Dec 2026*

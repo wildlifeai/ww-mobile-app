@@ -15,7 +15,8 @@ src/features/maps/
 │   ├── DeploymentMarker.tsx         # Deployment location pins
 │   ├── DeploymentCard.tsx           # Deployment info card overlay
 │   ├── MapControls.tsx              # Zoom, center-on-user, map type controls
-│   └── LocationPermissionPrompt.tsx # Permission request UI
+│   ├── LocationPermissionPrompt.tsx # Permission request UI
+│   └── PinMap.tsx                   # Satellite map with one pin to drag onto the camera (#601)
 ├── hooks/
 │   ├── useLocation.ts               # Location permission & tracking (expo-location)
 │   └── useMapRegion.ts              # Map viewport/region management
@@ -23,8 +24,12 @@ src/features/maps/
 │   └── MapScreen.tsx                # Main map screen (used in tab navigation)
 ├── types/
 │   └── index.ts                     # MapRegion, MapType, MapViewConfig types
-└── index.ts                         # Exports MapScreen, the one thing used from outside
+└── index.ts                         # Exports MapScreen
 ```
+
+`PinMap` is the one component used from outside the feature, imported from its own file: Start
+Monitoring's "Where is the camera?" (`StartLocationPicker`) and the Deployment Location screen
+place a deployment with it ([05-DEVICE-FLOWS.md](../onboarding/05-DEVICE-FLOWS.md#part-4-correcting-a-deployments-location)).
 
 A deployed camera's marker is ringed when its LoRaWAN check-ins, read live, need attention, by
 the states in [`cameraHealth.ts`](../../src/utils/cameraHealth.ts) (#546). The marker's card opens
@@ -36,6 +41,9 @@ the Monitoring Summary, whose Remote check-in card shows the last check-in.
 - **`expo-location`** over `@react-native-community/geolocation` (better Expo integration)
 - **Gesture-only region updates** — `handleRegionChangeComplete` ignores programmatic changes to prevent infinite loops
 - **5-second location interval** with `balanced` priority for battery efficiency
+- **No Location Accuracy dialog.** The Map tab's requests pass `mayShowUserSettingsDialog: false`
+  and its first fix is asked for once, so Google's dialog never opens there; it looped until
+  #660 ([traps.md](../../.agents/skills/references/traps.md))
 - **Custom controls** — built-in Android toolbar disabled, custom `MapControls` used instead
 
 ---
@@ -166,4 +174,4 @@ const MyMapScreen = () => {
 - [react-native-maps](https://github.com/react-native-maps/react-native-maps)
 - [expo-location](https://docs.expo.dev/versions/latest/sdk/location/)
 
-*Last Updated: May 16, 2026*
+*Last Updated: December 6, 2026*
