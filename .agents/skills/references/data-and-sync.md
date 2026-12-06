@@ -174,8 +174,10 @@ version for humans is
   only the changed columns; `push_changes` keeps any column the payload leaves out. Deployment
   updates do the same since #411, through `prepareDeploymentUpdate`: ending a deployment or
   swapping in a photo path used to put a stale phone's location back over a website edit. A
-  `CREATE` is still the whole record. The outbox never merges two changes to one row: each goes
-  up as its own row, oldest first.
+  `CREATE` is still the whole record. A device update is the exception: `push_changes` writes
+  its `name` every time, a NOT NULL column, so it carries the stored name
+  ([cross-repo-contracts.md](cross-repo-contracts.md), #620). The outbox never merges two
+  changes to one row: each goes up as its own row, oldest first.
 - **A deployment or device the server deletes or takes away leaves the phone (#411)**, from the
   `deleted` lists of `pull_changes` (`applyServerDeletions`), unless it holds work not yet
   uploaded: then it stays, marked `GONE_FROM_SERVER`, and nothing more is uploaded for it. A

@@ -46,10 +46,21 @@ The scanner looks the camera up by its Bluetooth id, on the phone first
 3. **Otherwise it registers the camera** (`DeviceService.createDevice`), which queues its
    `CREATE`. In no organisation: a camera belongs to none (ww-backend #327), so a field user
    invited to one project registers the camera in their hand (#501). First it reads the camera's
-   DevEUI with `get deveui` and puts it in the `CREATE` as `device_eui` (#536), the only time the
-   server takes it from the app. A refusal, no answer within 3 s, all zeros or the firmware's
-   built-in default (`00:80:E1:01:01:01:01:01`, shared by every camera not given its own)
-   registers the camera without one; a camera taken from the server in step 2 is asked nothing.
+   DevEUI with `get deveui` and puts it in the `CREATE` as `device_eui` (#536). A refusal, no
+   answer within 3 s, all zeros or the firmware's built-in default (`00:80:E1:01:01:01:01:01`,
+   shared by every camera not given its own) registers the camera without one; a camera taken
+   from the server in step 2 is asked only when its row has none (next section).
+
+### A camera whose record has no DevEUI
+
+A camera registered before 0.0.72 has no DevEUI on its record, so the server cannot link its
+LoRaWAN messages and Start Monitoring deploys it with LoRaWAN off (#619). When the scanner
+connects to one, on the phone or taken from the server in step 2, it reads the DevEUI with the
+same `get deveui` and the same rules (`fillDeviceEui` in `cameraRegistration.ts`, #620), saves it
+on the record and queues a device `UPDATE`, which waits on the phone until a sync gets through;
+the server fills a camera's empty DevEUI once (ww-backend #420). A record that has one is never
+changed and the camera is asked nothing. A failed read or save is logged and the connection
+carries on.
 
 The Engineer Console connects without any of this, so a camera met only through it has no
 device on the phone. The Dev Deployment Test runs the same steps 2 and 3 when Start is pressed on

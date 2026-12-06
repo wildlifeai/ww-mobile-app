@@ -8,7 +8,7 @@ import { DEPLOYMENT_STATUS } from './DeploymentService'
 
 import { isKnownOffline } from './connectivityWatch'
 import { DeviceRow, fetchDeviceRowByBluetoothId, prepareDeviceRow } from './serverDevices'
-import { log, logError } from '../utils/logger'
+import { log, logError, logWarn } from '../utils/logger'
 import { logCloudFailure } from '../utils/networkErrors'
 
 /**
@@ -207,9 +207,8 @@ export const DeviceService = {
      * sides (ww-backend #394, #533).
      *
      * `deviceEui` is the camera's LoRaWAN DevEUI as 16 hex digits, read over BLE
-     * by `registerCamera` (#536). The server takes it on insert only; after that
-     * only a ww_admin may change it, so a camera registered without one has none
-     * until a ww_admin sets it.
+     * by `registerCamera` (#536). After the insert only a ww_admin may change
+     * it; a camera registered without one is filled once (`fillDeviceEui`).
      */
     createDevice: async (bluetoothId: string, name: string, userId: string, deviceEui?: string): Promise<Device> => {
         const devicesCollection = database.get<Device>('devices')
@@ -242,5 +241,44 @@ export const DeviceService = {
         if (!newDevice) throw new Error("Failed to create device")
 
         return newDevice
+    },
+
+    /**
+     * Save a DevEUI read from the camera on a record that has none, and queue
+     * it for the server (#620). Never over one the record has: a ww_admin's
+     * value wins, and a camera that reports another is only logged. Returns
+     * whether it filled.
+     *
+     * The UPDATE carries the stored name: `push_changes` sets a device's name
+     * from every update, and counts a field worker's update, which row-level
+     * security keeps from the name, as applied only when it filled the DevEUI
+     * and named the stored name (ww-backend #420). `fill_device_eui` takes the
+     * DevEUI only for a live camera with none. No `user_id` on the operation,
+     * as for the CREATE: it is the camera's, not one account's work (#267).
+     */
+    fillDeviceEui: async (deviceId: string, deviceEui: string, userId?: string): Promise<boolean> => {
+        return await database.write(async () => {
+            const device = await database.get<Device>('devices').find(deviceId)
+            if (device.deviceEui) {
+                if (device.deviceEui.toUpperCase() !== deviceEui.toUpperCase()) {
+                    logWarn(`[DeviceService] Camera ${device.bluetoothId} reports DevEUI ${deviceEui}, its record has ${device.deviceEui}: kept the record's`)
+                }
+                return false
+            }
+            const outboxOp = OutboxService.recordOperation({
+                operation: 'UPDATE',
+                tableName: 'devices',
+                recordId: device.id,
+                payload: {
+                    id: device.id,
+                    name: device.name,
+                    device_eui: deviceEui,
+                    modified_by: userId ?? null,
+                },
+            })
+            await database.batch(device.prepareUpdate(d => { d.deviceEui = deviceEui }), outboxOp)
+            log(`[DeviceService] Camera ${device.bluetoothId} DevEUI ${deviceEui} saved, it goes to the server at the next sync`)
+            return true
+        })
     },
 }

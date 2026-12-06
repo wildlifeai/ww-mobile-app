@@ -600,7 +600,7 @@ export const useDevDeployment = ({
         // only through the console has none, and its deployment used to be
         // saved with no camera: never uploaded, and never found again (#480).
         // This writes the phone's database only, never the camera; it reads
-        // the camera's DevEUI for a new row (#536).
+        // the camera's DevEUI for a new row, or a server row with none (#536, #620).
         let cameraRow = device
         if (!cameraRow) {
             setSubmitting(true)
