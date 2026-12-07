@@ -101,6 +101,14 @@ export async function resetOps(
 
 
 /**
+ * How long the light check waits for the `Sleep` after `AI dpd`. A backstop,
+ * not the trigger: the Sleep is. Above the longest op8 a deployment writes
+ * (3 s, a burst at the 2 s maximum interval), so firmware without `AI dpd`
+ * still sleeps inside it.
+ */
+const MODEL_CHANGE_SLEEP_WAIT_MS = 5000
+
+/**
  * Run one light check on the device, without taking a photo.
  *
  * `AI light` is a throwaway single-frame AE check: no image file, no flash, no
@@ -115,11 +123,34 @@ export async function resetOps(
  * Returns `unsupported` for firmware built without the command, which answers
  * `Unrecognised`. Callers that need op25 refreshed on such a device must fall
  * back to a capture; on that firmware every capture runs the check anyway.
+ *
+ * `afterModelChange`: `syncAiModel` sent `AI loadmodel` or `AI erasemodel` in
+ * this connection. Both switch the RP3 off until the AI processor next sleeps
+ * (Seeed issue 231), and Start Monitoring keeps it awake from the load to here,
+ * so the check failed with `No frame` 7 s later on every RP3 camera whose model
+ * was updated (WILD-SIFK, WILD-CAAE, WILD-C2LD, 7 December 2026, #686). The
+ * check then sends `AI dpd` first and waits for the `Sleep`, and `AI light`
+ * wakes the processor with the camera on, as Device Check does before its first
+ * photo (#653).
  */
 export async function measureLight(
     session: BleSession,
-    deviceId: string
+    deviceId: string,
+    { afterModelChange = false }: { afterModelChange?: boolean } = {}
 ): Promise<'ok' | 'timeout' | 'unsupported' | 'failed'> {
+    if (afterModelChange) {
+        try {
+            await session.execute(() => commandRegistry.aidpd())
+        } catch (e) {
+            // A failure here leaves the light check to say so, and firmware
+            // without `AI dpd` still sleeps once its op8 inactivity period runs out
+            logWarn('[Deployment] AI dpd before the light check failed, waiting for the sleep timer:', e)
+        }
+        if (!(await session.waitForSleep(MODEL_CHANGE_SLEEP_WAIT_MS))) {
+            logWarn('[Deployment] no Sleep after the model change, the light check may fail with No frame')
+        }
+    }
+
     const pending = awaitAeRegisters(deviceId)
 
     // The registers are awaited directly; the command's own promise resolves on
@@ -241,11 +272,16 @@ async function resolveTargetModel(
  * Holds the phone's model cache while it runs, so the offline pre-download
  * removes no model file this step may read, whatever Settings, Offline says
  * (#345).
+ *
+ * Resolves true when it sent `AI loadmodel` or `AI erasemodel`. Both switch the
+ * RP3 off until the AI processor next sleeps, so a light check or a capture in
+ * the same wake fails with `No frame` (Seeed issue 231, #686). Pass it to
+ * `measureLight` as `afterModelChange`.
  */
-export async function syncAiModel(...args: Parameters<typeof syncAiModelHeld>): Promise<void> {
+export async function syncAiModel(...args: Parameters<typeof syncAiModelHeld>): Promise<boolean> {
     const releaseModels = AiModelService.holdCache()
     try {
-        await syncAiModelHeld(...args)
+        return await syncAiModelHeld(...args)
     } finally {
         releaseModels()
     }
@@ -259,10 +295,14 @@ async function syncAiModelHeld(
     eraseStaleModels: boolean = false,
     currentOps?: string[],
     bleFirmwareVersion?: string | null
-): Promise<void> {
+): Promise<boolean> {
     addLog('Checking AI model...')
     setStep('AI Model...')
     setProgress(0.10)
+
+    // Set as `AI loadmodel` or `AI erasemodel` goes out, whatever comes back:
+    // the firmware switches the camera off before it acts on either
+    let cameraStopped = false
 
     if (modelId) {
         // 1. Resolve the target model and its firmware IDs. A project that
@@ -290,7 +330,7 @@ async function syncAiModelHeld(
 
             if (currentId === numericId && currentVer === numericVer) {
                 addLog('AI model up to date')
-                return
+                return false
             }
 
             addLog(`Model mismatch (Device: ${currentId}v${currentVer}, Target: ${numericId}v${numericVer})`)
@@ -458,6 +498,7 @@ async function syncAiModelHeld(
             setStep('Loading model...')
             setProgress(0.19)
             try {
+                cameraStopped = true
                 await session.execute(() => commandRegistry.loadmodel(numericId, numericVer))
             } catch (loadError) {
                 // A refusal is a reply from a camera that is still running, and
@@ -508,6 +549,7 @@ async function syncAiModelHeld(
 
             if (currentId !== 0) {
                 addLog(`Device has stale model (ID: ${currentId}), erasing...`)
+                cameraStopped = true
                 await session.execute(() => commandRegistry.erasemodel())
                 addLog('Stale AI model erased')
             } else {
@@ -520,6 +562,7 @@ async function syncAiModelHeld(
     } else {
         addLog('No AI model required')
     }
+    return cameraStopped
 }
 
 /**
