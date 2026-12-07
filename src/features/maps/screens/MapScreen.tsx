@@ -21,7 +21,8 @@ import { MapType } from "../types"
 import { useAppNavigation } from "../../../hooks/useAppNavigation"
 import { useAppDrawer } from "../../../components/AppDrawer"
 import { useExtendedTheme } from "../../../theme"
-import { DeploymentService, DEPLOYMENT_STATUS } from "../../../services/DeploymentService"
+import { DeploymentService } from "../../../services/DeploymentService"
+import { isOpenDeployment } from "../../../services/deploymentStatus"
 import type Deployment from "../../../database/models/Deployment"
 import { log } from '../../../utils/logger'
 import { useRemoteCheckIns, remoteState } from "../../../hooks/useRemoteCheckIns"
@@ -75,7 +76,7 @@ const MapScreenComponent: React.FC<Props> = ({ deployments, selectedDeploymentId
 	// Filter deployments to only show active ones
 	const filteredDeployments = useMemo(() => {
 		return deployments.filter(d =>
-			d.deploymentStatusId === DEPLOYMENT_STATUS.STARTED &&
+			isOpenDeployment(d) &&
 			d.latitude != null &&
 			d.longitude != null
 		)

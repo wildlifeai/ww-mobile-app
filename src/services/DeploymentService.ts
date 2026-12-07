@@ -12,15 +12,10 @@ import { isKnownOffline } from './connectivityWatch'
 import { seesEverything, seesOrganisation } from './roleAccess'
 import { log, logError, logWarn } from '../utils/logger'
 import { logCloudFailure } from '../utils/networkErrors'
+import { DEPLOYMENT_STATUS, endedDeploymentClauses, openDeploymentClauses } from './deploymentStatus'
 
-
-// Deployment Status IDs based on backend deployment_statuses lookup table
-// 1 = planned, 2 = started (active), 3 = ended
-export const DEPLOYMENT_STATUS = {
-    PLANNED: 1,
-    STARTED: 2,
-    ENDED: 3
-}
+// The status ids and which deployments are open live in deploymentStatus.ts, so a test that mocks this service keeps them
+export { DEPLOYMENT_STATUS } from './deploymentStatus'
 
 /**
  * What the server said, before a start, about another open deployment on the
@@ -347,7 +342,7 @@ export const DeploymentService = {
         const deploymentsCollection = database.get<Deployment>('deployments')
         const deployments = await deploymentsCollection.query(
             Q.where('device_id', deviceId),
-            Q.where('deployment_status_id', DEPLOYMENT_STATUS.STARTED),
+            ...openDeploymentClauses(),
             Q.sortBy('deployment_start', Q.desc)
         ).fetch()
 
@@ -361,7 +356,7 @@ export const DeploymentService = {
         const deploymentsCollection = database.get<Deployment>('deployments')
         const deployments = await deploymentsCollection.query(
             Q.where('device_id', deviceId),
-            Q.where('deployment_status_id', DEPLOYMENT_STATUS.STARTED),
+            ...openDeploymentClauses(),
             Q.sortBy('deployment_start', Q.desc)
         ).fetch()
 
@@ -375,7 +370,7 @@ export const DeploymentService = {
         const deploymentsCollection = database.get<Deployment>('deployments')
         const deployments = await deploymentsCollection.query(
             Q.where('device_id', deviceId),
-            Q.where('deployment_status_id', DEPLOYMENT_STATUS.ENDED),
+            ...endedDeploymentClauses(),
             Q.sortBy('deployment_end', Q.desc),
             Q.take(1)
         ).fetch()
