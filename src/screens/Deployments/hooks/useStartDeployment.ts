@@ -712,7 +712,9 @@ export const useStartDeployment = ({
             // by the BLE module (not the AI processor), so it does NOT reset this timer.
             // If syncTime runs first, the IMAGE task dies before loadmodel arrives.
             // A `ver` reading already held spares the model transfer its own (#289)
-            await pipeline.syncAiModel(bleDevice, bleSession, project.model_id, cb, true, currentOps, bleVersion)
+            // True when it loaded or erased a model, which leaves the RP3 off
+            // until the next sleep: the light check sleeps the camera first (#686)
+            const modelChanged = await pipeline.syncAiModel(bleDevice, bleSession, project.model_id, cb, true, currentOps, bleVersion)
             await pipeline.syncTime(bleSession, cb)
 
             // 4. Gather snapshot data (unique to production deployment)
@@ -910,7 +912,7 @@ export const useStartDeployment = ({
                 let freshReading = false
 
                 if (lightSensorRuns && bleSession && bleDevice) {
-                    const outcome = await pipeline.measureLight(bleSession, bleDevice.id)
+                    const outcome = await pipeline.measureLight(bleSession, bleDevice.id, { afterModelChange: modelChanged })
                     let measured = outcome === 'ok'
 
                     if (outcome === 'unsupported') {

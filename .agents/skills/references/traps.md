@@ -92,6 +92,14 @@ file is the list of things that look like an app bug and are not, and the revers
   the camera, which reads as a motion fault. The tell is `read /MANIFEST/7V1.TFL` on the Himax
   console printing `PK`; only a reset brings it back. Since #428 the deployment checks the
   phone's copy for `TFL3` before sending it and stops on a `loadmodel` that goes unanswered.
+- **A capture or `AI light` in the same wake as `loadmodel` or `erasemodel` fails with `No frame`
+  on the RP3.** Both handlers call `configure_image_sensor(CAMERA_CONFIG_STOP)`, which takes
+  SENSOR_ENABLE low, and nothing powers the IMX708 again until the AI processor sleeps (Seeed
+  #231). The HM0360 is unaffected. Start Monitoring kept the processor awake from the load to the
+  light check, so on 7 December 2026 the check failed on WILD-SIFK, WILD-CAAE and WILD-C2LD and
+  the deployment logged a stale light verdict. Since #686 `syncAiModel` returns true when it sent
+  either command and `measureLight` then sends `AI dpd` and waits for `Sleep` first. Any new flow
+  that captures after a model change needs the same.
 - **A multi-image capture with a gap above op8 is cut short by the device** (Seeed #208).
   Images after the first never come, `Captured` is never sent, and the app receives `Sleep`
   instead. Keep any `capture N interval` below op8, and treat a `Sleep` during a capture as the
