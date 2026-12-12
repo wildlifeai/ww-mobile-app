@@ -7,6 +7,7 @@ import type { CommandContext } from '../../protocol/commandRegistry'
 import { keepAwake } from '../../session/keepAwake'
 import { flashHold } from '../../session/flashHold'
 import { mdIntervalHold } from '../../session/mdIntervalHold'
+import { withCapturePause } from '../../session/capturePause'
 import { SWEEP_UP, SWEEP_DOWN } from '../../../utils/deviceCheck/lensSweep'
 import { FACTORY_DEFAULTS } from '../../../hooks/useDeviceSettings'
 
@@ -397,6 +398,40 @@ describe('runDeviceCheck', () => {
         expect(steps.identity?.status).toBe('warn')
         expect(steps.identity?.summary).toMatch(/could not all be reset to factory defaults/)
         expect(steps.colour?.status).toBe('pass')
+    })
+
+    it('turns motion detection and time-lapse off for the check when the reset could not, and back at the end (#684)', async () => {
+        // The reset stops at op6, before it reaches op7 and op11
+        const device = fakeDevice({ refuseOp: 6 })
+        device.ops[7] = '900'
+        device.ops[11] = '2000'
+        const { steps } = await run(device)
+
+        expect(steps.identity?.status).toBe('warn')
+        expect(steps.motion?.status).toBe('pass')
+        // Off before the first step
+        expect(device.sent.slice(0, device.sent.indexOf('AI reset'))).toEqual(expect.arrayContaining(['AI setop 7 0', 'AI setop 11 0']))
+        // The motion step raises op11 for its burst inside the pause, and its hold puts the 0 back
+        const burst = device.sent.indexOf('AI capture 10 500')
+        expect(device.sent.slice(0, burst)).toContain('AI setop 11 500')
+        expect(device.sent.slice(burst)).toContain('AI setop 11 0')
+        // Back after the last photo
+        const lastPhoto = device.sent.map(c => c.startsWith('AI capture ')).lastIndexOf(true)
+        expect(device.sent.indexOf('AI setop 11 2000')).toBeGreaterThan(lastPhoto)
+        expect([device.ops[7], device.ops[11]]).toEqual(['900', '2000'])
+    })
+
+    it('leaves on factory defaults when an interrupted photo left motion detection owed (#684)', async () => {
+        // An earlier photo whose zeroing and write back both went unanswered
+        const earlier = fakeDevice({ refuseOp: 11 })
+        earlier.ops[11] = '2000'
+        await withCapturePause(earlier.session, DEVICE, async () => undefined)
+        // The camera took the 0 all the same
+        const device = fakeDevice()
+        await run(device)
+
+        expect(device.ops[11]).toBe('0')
+        expect(device.sent).not.toContain('AI setop 11 2000')
     })
 
     it('sends the motion burst again, once, when the camera does not start it', async () => {

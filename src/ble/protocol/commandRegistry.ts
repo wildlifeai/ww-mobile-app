@@ -115,19 +115,22 @@ export const CAPTURE_FAILED_LINE = /^Capture failed after \d+ of \d+ images/i;
 const SLEEP_REFUSAL = /^Error: (?:no captures until after the first sleep|going to sleep, try again)/i;
 
 /**
- * TEMPORARY WORKAROUND until the AI firmware is fixed (Seeed issue 321;
- * bench, WILD-DKOB, 6 December 2026): an `AI capture` that reaches the AI
- * processor while it is taking its own photos, the burst of a motion or
- * timelapse wake, is answered `About to capture ...` and then dropped. The
- * image task cannot start a capture in `NN Processing` or `Wait For Timer`,
- * and its only word is this unprompted line, 30 to 380 ms later
+ * A capture dropped during the camera's own burst (Seeed issue 321, closed as
+ * not planned; bench, WILD-DKOB, 6 December 2026): an `AI capture` that
+ * reaches the AI processor while it is taking its own photos, the burst of a
+ * motion or timelapse wake, is answered `About to capture ...` and then
+ * dropped. The image task cannot start a capture in `NN Processing` or
+ * `Wait For Timer`, and its only word is this unprompted line, 30 to 380 ms later
  * (flagUnexpectedEvent in the Seeed repo's image_task.c), seen 6 times in 6.
  * Only a command from the CLI starts a capture while the processor is awake,
  * and the app sends one command at a time, so the line means the capture the
  * app is waiting for was dropped. `capture` and `captureBurst` end on it as a
  * sleep refusal, so runCommandPipeline sends them again after the burst's
- * Sleep (`isSleepRefusal`), and no screen waits out its timeout. Remove this,
- * and CAPTURE_DROPPED_MSG, once the Seeed issue 321 fix is in production.
+ * Sleep (`isSleepRefusal`), and no screen waits out its timeout. The firmware
+ * keeps this behaviour, so the app's photos also run with motion detection and
+ * time-lapse off (`withCapturePause`, #684): the burst's Sleep then arms
+ * neither, and the resend is taken. The resend stays for a burst already
+ * running when the pause lands.
  */
 export const CAPTURE_DROPPED_LINE = /^IMAGE task unhandled event 'Image Event Start Capture'/i;
 
@@ -1100,7 +1103,7 @@ export const commandRegistry = {
     // A failed capture ends the command with the camera's own words, which
     // name the reason, rather than 30 s later with TIMEOUT (#476). A capture
     // dropped during the camera's own burst goes again after its Sleep
-    // (CAPTURE_DROPPED_LINE, a temporary workaround).
+    // (CAPTURE_DROPPED_LINE, beside the capture pause of #684).
     {
       timeoutMs: 30000,
       retryPolicy: { maxRetries: 0 },
