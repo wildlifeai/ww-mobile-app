@@ -155,7 +155,7 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
         wire: 'AI capture 1 500',
         accepts: 'Captured 1 images. Last is AAF67400.JPG (File write 20ms avg.)',
         // The second: a capture dropped during the camera's own burst, WILD-DKOB,
-        // 6 December 2026 (CAPTURE_DROPPED_LINE, a temporary workaround)
+        // 6 December 2026 (CAPTURE_DROPPED_LINE, Seeed issue 321)
         rejects: [
             'Capture failed after 0 of 1 images: No frame',
             "IMAGE task unhandled event 'Image Event Start Capture' in 'Wait For Timer'",

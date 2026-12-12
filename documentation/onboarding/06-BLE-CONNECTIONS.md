@@ -37,8 +37,10 @@ ever run.
   motion test do this. The motion test also holds op11, the HM0360's
   motion rate, the same way through `ble/session/mdIntervalHold.ts`, and
   with a flash chosen, op13 and op9 through `ble/session/flashLedHold.ts`.
-  Connecting itself never writes to the device, except the scanner's GPS
-  check on a camera with an open deployment
+  Connecting itself never writes to the device, except two scanner writes:
+  motion detection and time-lapse that an interrupted photo left off
+  ([05](./05-DEVICE-FLOWS.md#motion-detection-and-time-lapse-put-back-on-connection), #684),
+  and the GPS check on a camera with an open deployment
   ([05](./05-DEVICE-FLOWS.md#the-cameras-gps-on-connection), #601).
 - iOS: `peripheral.id` is a phone-local CoreBluetooth UUID (never a MAC —
   Android's id IS the MAC). Pending iOS connects never time out on their

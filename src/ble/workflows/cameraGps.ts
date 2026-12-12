@@ -13,8 +13,8 @@
  * - On every connection the scanner makes to a camera whose deployment is
  *   open (`checkCameraGpsOnConnect`): `AI getgps`, then `AI setgps` with the
  *   deployment's point when the camera's is more than GPS_IN_STEP_METRES away.
- *   The one write on connection the app makes, decided by Victor on
- *   6 December 2026 (SKILL.md rule 2).
+ *   One of the two writes on connection the app makes, decided by Victor on
+ *   6 December 2026 (SKILL.md rule 2). The other is capturePause's (#684).
  *
  * Both only for an open deployment in a project that records GPS. A project
  * with GPS off is never sent a real point: its camera keeps the 0,0 the start

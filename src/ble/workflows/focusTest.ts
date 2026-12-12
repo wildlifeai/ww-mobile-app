@@ -13,14 +13,17 @@
  * (`utils/deviceCheck/lensSweep.ts`, which also holds the lens codes and why).
  *
  * What it changes goes back on every way out, a stop or a failure included:
- * the camera image it started on, op8 through its hold, and op10 and op18 when
- * the capture pre-flight had to change them. The chosen position cannot be
- * kept for monitoring yet, since the lens forgets it at every sleep (Seeed
- * issue 309).
+ * the camera image it started on, op8 through its hold, op10 and op18 when
+ * the capture pre-flight had to change them, and op7 and op11, motion
+ * detection and time-lapse, off for the sweep (`capturePause`, #684), which
+ * the next scanner connection puts back if the link drops. The chosen
+ * position cannot be kept for monitoring yet, since the lens forgets it at
+ * every sleep (Seeed issue 309).
  */
 import type { CommandContext } from '../protocol/commandRegistry'
 import { commandRegistry } from '../protocol/commandRegistry'
 import { keepAwake, DEFAULT_HOLD_MS } from '../session/keepAwake'
+import { withCapturePause } from '../session/capturePause'
 import { downloadPhoto } from './downloadPhoto'
 import { OP_PARAMETER } from '../../hooks/useDeviceSettings'
 import { CAMERA_VARIANT_LABELS, CameraVariant, parseVariant } from '../../utils/cameraVariant'
@@ -160,7 +163,7 @@ export const runFocusTest = async (deps: FocusTestDeps): Promise<FocusTestReport
         return name.toUpperCase()
     }
 
-    try {
+    const sweep = async () => {
         // The capture path's pre-flight (useCapturePreview): a camera a stopped
         // deployment turned off (op10), or a motion test's no-files bit left in
         // op18, spoils every photo. Each goes back at the end.
@@ -217,6 +220,14 @@ export const runFocusTest = async (deps: FocusTestDeps): Promise<FocusTestReport
         }
         report.verdict = focusVerdict(photos)
         log(`[FocusTest] ${photos.map(p => `${p.position}=${p.bytes}`).join(' ')}: ${report.verdict.status}`)
+    }
+
+    try {
+        // Motion detection and time-lapse off for the sweep, so the camera's
+        // own burst cannot take a photo's place, and back on after it, a stop
+        // or a failure included (#684). The sleep or camera switch below is
+        // the one that leaves the detector off.
+        await withCapturePause(session, deviceId, sweep)
     } catch (e) {
         if (!(e instanceof Stop)) logWarn('[FocusTest] stopped:', e)
         report.stopped = explain(e)

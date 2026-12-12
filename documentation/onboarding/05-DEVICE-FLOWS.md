@@ -73,6 +73,26 @@ contract](../../.agents/skills/references/cross-repo-contracts.md). A camera reg
 the server already has under another id is settled by the push
 ([03-DATA-AND-SYNC.md](./03-DATA-AND-SYNC.md#a-camera-the-server-already-has)).
 
+### Motion detection and time-lapse put back on connection
+
+The app takes its photos with motion detection (op11) and time-lapse (op7) off, and puts both
+back after, because the AI firmware drops a capture that arrives during the camera's own burst
+(#684, `capturePause` in [ble.md](../../.agents/skills/references/ble.md)). When the link drops
+before they go back, the phone keeps the values it owes for that camera, and the scanner's next
+connection to it writes them first, before the steps above (`restoreCapturePauseOnConnect` in
+`ble/session/capturePause.ts`). A deployed camera left with motion detection off takes no
+photos, which is why this is the second write a connection makes, beside
+[the GPS check](#the-cameras-gps-on-connection).
+
+It reads the op table, and writes an op back only while the camera still reads 0, so a value set
+since (a deployment, Device Settings, the console) stands. With nothing owed it sends nothing. A
+write that does not get through stays owed for the next connection. On a camera routed to End
+Deployment the activity log then opens with "Motion detection and time-lapse put back after an
+interrupted photo", or with "not put back" and the reason. A deployment, Stop Monitoring, Reset to
+Defaults and the Device Check drop what is owed, because each writes op7 and op11 itself. A
+connection from the Engineer Console or for an update does not go through the scanner, so it
+leaves the values owed; the next photo on that camera pays them as well.
+
 ### ScannerRoutingDialog States
 
 The states are `ScannerRoutingState` in
@@ -112,7 +132,7 @@ flowchart TD
 
 ### BLE Initialization
 
-BLE initialization happens **upstream** in the Scanner connection flow, and the results reach this screen via the `initPayload` navigation parameter. Connecting is **read-only**: it sends six commands and writes nothing (since #268, Sep 2026; it used to send thirteen, including a factory reset), plus `get deveui` before them when the phone has no DevEUI for the camera ([Part 1](#a-camera-this-phone-has-not-met), #536, #620). The one write a connection makes is to a camera with an open deployment, [its GPS](#the-cameras-gps-on-connection) (#601):
+BLE initialization happens **upstream** in the Scanner connection flow, and the results reach this screen via the `initPayload` navigation parameter. Connecting is **read-only**: it sends six commands and writes nothing (since #268, Sep 2026; it used to send thirteen, including a factory reset), plus `get deveui` before them when the phone has no DevEUI for the camera ([Part 1](#a-camera-this-phone-has-not-met), #536, #620). A connection writes in two cases only: motion detection and time-lapse that an interrupted photo left off ([Part 1](#motion-detection-and-time-lapse-put-back-on-connection), #684), and on a camera with an open deployment, [its GPS](#the-cameras-gps-on-connection) (#601):
 
 | Step | Commands | Notes |
 |---|---|---|
@@ -454,7 +474,9 @@ closes the keyboard, and on iOS the buttons sit above the keyboard while it is o
 
 ### The camera's GPS on connection
 
-The one write a connection makes (#601, decided by Victor on 6 December 2026). When the scanner
+One of the two writes a connection makes, the other being
+[motion detection put back](#motion-detection-and-time-lapse-put-back-on-connection) (#601,
+decided by Victor on 6 December 2026). When the scanner
 routes a camera here and the deployment's project records GPS in its images, it sends
 `AI getgps` after its own checks and before this screen opens, and `AI setgps` with the
 deployment's point when the camera's is more than 1 m away (`checkCameraGpsOnConnect` in

@@ -22,7 +22,9 @@
  * goes back to those defaults, so the unit leaves on them: op8 and op34
  * through their holds (which survive a dropped link), op12 after the LED test,
  * op18 and op11 after the motion step, op9 and op13 after each flash photo,
- * and the camera that was running when the check started.
+ * and the camera that was running when the check started. op7 and op11 are 0
+ * from the reset; when it could not write them, the check turns them off for
+ * its photos and back on at the end (`capturePause`, #684).
  */
 import type { CommandContext } from '../protocol/commandRegistry'
 import { AI_NOT_ANSWERING_MSG, AI_REPLY_BACKSTOP_MS, commandRegistry, CAPTURE_DROPPED_MSG, CAPTURE_FAILED_LINE, isAiNotResponding } from '../protocol/commandRegistry'
@@ -32,6 +34,7 @@ import { selfTestCache } from '../protocol/selfTestCache'
 import { keepAwake, DEFAULT_HOLD_MS } from '../session/keepAwake'
 import { flashHold, FLASH_MODE_ALWAYS_ON } from '../session/flashHold'
 import { mdIntervalHold } from '../session/mdIntervalHold'
+import { forgetCapturePause, withCapturePause } from '../session/capturePause'
 import { downloadPhoto } from './downloadPhoto'
 import { executeResetToDefaults } from './resetToDefaults'
 import { OP_PARAMETER } from '../../hooks/useDeviceSettings'
@@ -514,6 +517,10 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
         // depends on, and the model is a slow transfer to put back.
         deps.instruct('Resetting the settings to factory defaults')
         try {
+            // The reset's 0 in op7 and op11 is the unit's setting from here,
+            // so a restore an interrupted photo left owed must not put an
+            // older value back over it (#684).
+            await forgetCapturePause(deviceId)
             await executeResetToDefaults(session, { currentOps: ops, preserveModel: true, skipIdentityReset: true })
         } catch (e) {
             logWarn('[DeviceCheck] could not reset the settings:', e)
@@ -529,7 +536,7 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
         holdsNotAnswering = isAiNotResponding(e)
     }
 
-    try {
+    const runSteps = async () => {
         await step('cameras', async () => {
             if (holdsNotAnswering) throw new StepFailure(AI_NOT_ANSWERING_MSG)
             const slots = await session.execute(() => commandRegistry.slots())
@@ -906,6 +913,16 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
                 ? { status: 'pass', summary: 'Both cameras see the card alike.' }
                 : { status: 'fail', summary: 'The cameras do not see the card alike. Check that both modules sit square in the case.' }
         }, { needsCameras: true })
+    }
+
+    try {
+        // Motion detection and time-lapse off for every photo and the motion
+        // burst, and back as they were after the last step (#684). The reset
+        // has normally set both to 0 already, and then nothing is written.
+        // The motion step raises op11 for its own burst inside this. Not
+        // tried on an AI processor that is not answering, where the read
+        // would only wait for the same line again.
+        await (holdsNotAnswering ? runSteps() : withCapturePause(session, deviceId, runSteps))
     } finally {
         deps.instruct(null)
         if (startCamera !== 'unknown' && currentCamera !== startCamera) {
