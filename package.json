@@ -44,7 +44,7 @@
     "test:maestro:crud": "maestro test -e APP_ID=com.wildlife.wildlifewatcher.expo tests/maestro/project-crud-workflow.yaml"
   },
   "dependencies": {
-    "@getquip/expo-nordic-dfu": "^2.0.3",
+    "@getquip/expo-nordic-dfu": "^3.0.2",
     "@nozbe/watermelondb": "^0.28.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-community/netinfo": "^11.3.1",
