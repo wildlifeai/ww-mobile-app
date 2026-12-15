@@ -165,8 +165,9 @@ day are in [traps.md](traps.md).
 - **Stored op values can be stale, so check what keeps them updated.** The clearest case is the
   light decision, op25. The firmware only runs its AE check when something consumes the result,
   meaning the flash mode is AE (op34 is 1) or auto camera switch is on (op26 is 1). **Since #304
-  both are off on a deployed camera unless the project chose the AE flash**, so op25 stale is
-  the normal case, not the edge one: the device happily reports BRIGHT inside a dark box and no
+  both are off on a deployed camera unless the project chose the AE flash** (a light-sensor IR
+  project on a camera with both images also gets op26 = 1, since 15 December 2026), so op25
+  stale is the normal case, not the edge one: the device happily reports BRIGHT inside a dark box and no
   amount of waiting changes it. Read the AE mean streamed during a capture *you* triggered
   rather than the stored decision, and never phrase a stored verdict as a measurement. The
   deployment log made exactly that mistake before #304. Before surfacing any op as "current",

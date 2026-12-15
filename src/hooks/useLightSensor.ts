@@ -104,20 +104,15 @@ export const useLightSensor = ({ device }: { device: ExtendedPeripheral | undefi
     // once, from a closure taken when the device arrived.
     const turnedAutoSwitchOffRef = useRef(false)
 
-    // Put op26 back to the app's default on the way out.
+    // Put op26 back on the way out, to the 1 it was found at.
     //
-    // Turning it off is this screen's own doing (see refresh), and it used to
-    // put back a literal 1, which was the default at the time. It is not any
-    // more (#304): a deployment now writes op26 = 0, so restoring 1 would
-    // re-arm the day/night slot switching on a device between this visit and
-    // the next deployment, which is the oscillation that issue is about. The
-    // value comes from FACTORY_DEFAULTS so it tracks the default rather than
-    // repeating it, and the write stays in place for the day it is flipped
-    // back.
-    //
-    // A device found at 1 on entry therefore leaves this screen at 0. That is
-    // the state a deployment would leave it in, and the Engineer Console can
-    // set it back for a bench session that wants it.
+    // Turning it off is this screen's own doing (see refresh), and only a
+    // device found at 1 is turned off, so 1 is what goes back. It used to put
+    // back FACTORY_DEFAULTS' 0 (#304), which was harmless while no deployment
+    // wrote 1. Since 15 December 2026 a deployment does, for a light-sensor IR
+    // project on a camera with both images (`dayNightSwitch.ts`), so a visit
+    // here mid-deployment would have left the camera on one image for the rest
+    // of it.
     useEffect(() => {
         if (!device) return
         const deviceId = device.id
@@ -125,7 +120,7 @@ export const useLightSensor = ({ device }: { device: ExtendedPeripheral | undefi
         return () => {
             if (!turnedAutoSwitchOffRef.current) return
             turnedAutoSwitchOffRef.current = false
-            const restore = FACTORY_DEFAULTS[OP_PARAMETER.SLOT_SWITCH]
+            const restore = 1
             session.execute(() => commandRegistry.setop({ index: OP_PARAMETER.SLOT_SWITCH, value: restore }))
                 .then(() => log(`[LightSensor] op26 restored to ${restore} on ${deviceId}`))
                 .catch((e) => logWarn('[LightSensor] could not restore op26; the next deployment reset will:', e))

@@ -48,6 +48,7 @@ import type { UseFirmwareStatusReturn } from '../../Devices/hooks/useFirmwareSta
 import { calculateDistance } from '../../../utils/gpsUtils'
 import { CAMERA_VARIANT_LABELS, CameraVariant, parseVariant } from '../../../utils/cameraVariant'
 import { checkFlashAgainstCamera } from '../../../utils/flashCameraMatch'
+import { planDayNight, projectWantsDayNight, DAY_NIGHT_CHECK_INTERVAL_MINUTES } from '../../../utils/dayNightSwitch'
 import { mdSensitivityLevel } from '../../../utils/mdSensitivity'
 import { withoutArchived } from '../../../utils/projectArchive'
 
@@ -831,6 +832,23 @@ export const useStartDeployment = ({
             // The only reset this deployment gets (connecting is read-only, #268):
             // a device that cannot be reset must not be deployed with whatever a
             // previous deployment or an Engineer Console session left on it.
+            // Day/night camera switching, decided before the reset so the
+            // reset leaves op24 and op26 to step 7. Only a project whose flash
+            // is the light sensor with the IR LED asks for it, and only then is
+            // `AI slots` worth a command here; 7c reuses the reply.
+            let slotsReply: { running: string; slotA: string; slotB: string } | null = null
+            if (projectWantsDayNight(project)) {
+                try {
+                    slotsReply = (await bleSession?.execute(commandRegistry.slots)) ?? null
+                } catch (slotsError) {
+                    logWarn('[Deployment] Could not read the camera images for day/night switching:', slotsError)
+                }
+            }
+            const dayNight = planDayNight(project, slotsReply, currentOps)
+            if (dayNight.kind === 'off' && dayNight.reason === 'camera') {
+                progress.addLog(`\u26a0\ufe0f ${dayNight.message}`)
+            }
+
             // What step 7 writes, built once: the reset leaves those ops to it
             const deviceConfig: pipeline.PipelineDeviceConfig = {
                 deploymentId: newDeployment.id,
@@ -854,6 +872,8 @@ export const useStartDeployment = ({
                 // or when the camera's record has no DevEUI (#619)
                 lorawanRequired: lorawanOn,
                 lorawanPingMinutes: resolveLorawanPingMinutes(project),
+                // op26 and op24, when the plan above turned switching on
+                dayNightSwitching: dayNight.kind === 'on',
             }
 
             let opsAfterReset: string[] = currentOps
@@ -945,12 +965,14 @@ export const useStartDeployment = ({
                 // on its own: whatever is active here is what the deployment
                 // keeps. Non-fatal, and 'unknown' is reported as unknown rather
                 // than guessed (#321).
-                let camera: CameraVariant = 'unknown'
-                try {
-                    const slots = await bleSession?.execute(commandRegistry.slots)
-                    if (slots) camera = parseVariant(slots.running)
-                } catch (slotsError) {
-                    logWarn('[Deployment] Could not read the active camera:', slotsError)
+                let camera: CameraVariant = slotsReply ? parseVariant(slotsReply.running) : 'unknown'
+                if (!slotsReply) {
+                    try {
+                        const slots = await bleSession?.execute(commandRegistry.slots)
+                        if (slots) camera = parseVariant(slots.running)
+                    } catch (slotsError) {
+                        logWarn('[Deployment] Could not read the active camera:', slotsError)
+                    }
                 }
 
                 // Would a check here produce a reading, or move nothing at all?
@@ -1014,9 +1036,15 @@ export const useStartDeployment = ({
 
                     const intervalKnown = checkInterval !== null
                     if (autoSwitch === 1) {
-                        progress.addLog(dark
-                            ? 'Auto day/night switching is ON, so the camera moves to night mode (black & white) at the next sleep.'
-                            : 'Auto day/night switching is ON, so the camera moves to day mode (colour) at the next sleep.')
+                        // The deployment's own `AI light` is passive and never
+                        // switches, so the move waits for the camera's next
+                        // check of its own: after a photo, or the op24 timer.
+                        const wanted: CameraVariant = dark ? 'HM0360' : 'RP3'
+                        const modeName = dark ? 'night mode (black & white, IR flash)' : 'day mode (colour, no flash)'
+                        const within = intervalKnown && checkInterval! > 0 ? checkInterval! : DAY_NIGHT_CHECK_INTERVAL_MINUTES
+                        progress.addLog(camera === wanted
+                            ? `Auto day/night switching is ON. The camera is already in ${modeName}.`
+                            : `Auto day/night switching is ON, so the camera moves to ${modeName} at its next light check, after a photo or within ${within} min.`)
                         progress.addLog(intervalKnown && checkInterval! > 0
                             ? `Light is re-checked after every photo and every ${checkInterval} min while asleep.`
                             : 'Light is re-checked after every photo.')
@@ -1035,9 +1063,10 @@ export const useStartDeployment = ({
                 // and nothing compared them. An IR flash in front of the colour
                 // camera is invisible to it (IR-cut filter), so the LED drains
                 // the battery and the night frames are black. Reported, never
-                // corrected: #304 deliberately stopped the app switching slots
-                // by itself, and the operator is the one who knows the site.
-                const flashVsCamera = checkFlashAgainstCamera(project, camera)
+                // corrected by the app itself. With day/night switching on, the
+                // colour camera by day under a light-sensor IR flash is the plan
+                // working, not a mismatch: the camera moves to black & white at dusk.
+                const flashVsCamera = checkFlashAgainstCamera(project, camera, autoSwitch === 1)
                 if (flashVsCamera.kind === 'mismatch') {
                     const mark = flashVsCamera.severity === 'broken' ? '\u26a0\ufe0f' : '\u2139\ufe0f'
                     progress.addLog(`${mark} ${flashVsCamera.message}`)

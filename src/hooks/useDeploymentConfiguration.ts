@@ -14,6 +14,7 @@ import { keepAwake } from '../ble/session/keepAwake'
 import { flashHold } from '../ble/session/flashHold'
 import { flashLedHold } from '../ble/session/flashLedHold'
 import { forgetCapturePause } from '../ble/session/capturePause'
+import { dayNightUpdates, DAY_NIGHT_CHECK_INTERVAL_MINUTES } from '../utils/dayNightSwitch'
 
 
 export interface DeploymentConfig {
@@ -62,6 +63,12 @@ export interface DeploymentConfig {
     lorawanRequired?: boolean
     /** The project's check-in period, `resolveLorawanPingMinutes` (#551). Omitted is the default, 240. */
     lorawanPingMinutes?: number
+    /**
+     * Day/night camera switching, as `planDayNight` decided it: true writes
+     * op26 = 1 and op24 for the periodic light check. False or omitted leaves
+     * the reset's op26 = 0 and op24 = 0, so the camera keeps its image.
+     */
+    dayNightSwitching?: boolean
 }
 
 /**
@@ -179,6 +186,7 @@ export const configuredOps = (config: DeploymentConfig, currentOps: string[]): S
         ...(config.lorawanRequired !== undefined
             ? lorawanUpdates(config.lorawanRequired, config.lorawanPingMinutes ?? DEFAULT_LORAWAN_PING_MINUTES, currentOps)
             : []),
+        ...dayNightUpdates(config.dayNightSwitching === true, currentOps),
     ]
     return new Set(updates.map(u => u.index))
 }
@@ -427,12 +435,20 @@ export const useDeploymentConfiguration = () => {
                 await configureLorawan(session, config.lorawanRequired, config.lorawanPingMinutes ?? DEFAULT_LORAWAN_PING_MINUTES, currentOps)
             }
 
+            // 7. Day/night camera switching (op26) and its periodic light
+            // check (op24), when the caller's plan turned it on. Last, so the
+            // camera cannot switch image while the earlier writes go out.
+            if (config.dayNightSwitching) {
+                log(`[DeployConfig] Day/night switching on, light checked every ${DAY_NIGHT_CHECK_INTERVAL_MINUTES} min (op26 1, op24 ${DAY_NIGHT_CHECK_INTERVAL_MINUTES})`)
+                await applyUpdates(session, dayNightUpdates(true, currentOps), currentOps)
+            }
+
             log('[DeployConfig] Deployment configuration complete (Atomic)')
         } catch (error) {
             logError('[DeployConfig] Configuration transaction failed:', error)
             throw new Error(`Failed to configure deployment: ${error}`)
         }
-    }, [setDeploymentId, configureCaptureMethod, configureFlash, configureBurst, configureDetectionThreshold, configureLorawan])
+    }, [setDeploymentId, configureCaptureMethod, configureFlash, configureBurst, configureDetectionThreshold, configureLorawan, applyUpdates])
 
     return {
         configure,
