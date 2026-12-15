@@ -414,9 +414,12 @@ it") has the local commands for the gates.
   (`@getquip/expo-nordic-dfu`, `react-native-document-picker`, `react-native-vector-icons`,
   `@nozbe/simdjson`) and excludes `@nozbe/watermelondb` (untested on the New Architecture, the
   app's database all the same).
-- `expo install` ignores `react-native-keyboard-controller` and `react-native-worklets`,
-  installed newer than the SDK 54 list expects; the builds pass with them and a downgrade is a
-  separate decision.
+- `expo install` ignores `react-native-keyboard-controller` and `react-native-worklets`. They
+  were installed newer than the SDK 54 list expected; since SDK 55 (#637) both are at the
+  versions its list names, so the exclusion could go.
+- `@getquip/expo-nordic-dfu` 3.0.2, its latest, declares `expo ^54` as a peer. The `overrides`
+  entry in `package.json` lets it install under SDK 55 (#637); drop it once a release names
+  SDK 55, and bench a Bluetooth firmware update after either change.
 
 Everything else the version check reports is a real drift: fix it with `npx expo install --fix`
 in the pull request, as the first run of the workflow did for eight `expo-*` patch versions.

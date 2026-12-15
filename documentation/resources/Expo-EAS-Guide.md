@@ -4,7 +4,7 @@
 
 ## Overview
 
-Wildlife Watcher uses **Expo SDK 54** with a hybrid approach: Expo tooling for builds and configuration, plus native modules (BLE, Maps, DFU) that require a development client.
+Wildlife Watcher uses **Expo SDK 55** with a hybrid approach: Expo tooling for builds and configuration, plus native modules (BLE, Maps, DFU) that require a development client.
 
 **Key files**: `app.config.ts` (app configuration), `eas.json` (build profiles), `metro.config.js` (bundler)
 
