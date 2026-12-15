@@ -145,6 +145,7 @@ warns.
 | op8, the sleep timer | Exactly 3 s for the whole check: long enough that each `AI vcm` is followed by its photo before the lens position is lost, short enough that the check's waits for a sleep do not time out. A unit left at 60 s would still take the old time for its first sleep, which `AI dpd` in the first step cuts short | Through `keepAwake`, which also restores it on the next visit if the link drops |
 | op34, the flash mode | Off for the camera steps, always on for the two flash photos | Through `flashHold`, the same way |
 | op11, the motion rate | 500 ms for the motion step | Through `mdIntervalHold`, the same way |
+| op7 and op11, time-lapse and motion detection | 0 from the reset. When the reset could not write them, 0 for the check all the same, so the camera's own photos cannot take the moment of the check's (#684) | Back to what the reset left, through `capturePause` at the end of the check, or on the scanner's next connection if the link drops |
 | op18, test bits | Bit 3 (no files) for the motion step | Cleared after it |
 | op13 and op9, the flash LED and brightness | White at 100% for the white flash photo, IR at 100% for the IR one | Written back after each |
 | op12, the flash length | 500 ms, which `AI flash` saves during the LED test | Written back after it |

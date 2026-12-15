@@ -16,6 +16,7 @@ import { DeviceService } from '../../../services/DeviceService'
 import { useBleSession } from '../../../hooks/useBleSession'
 import { commandRegistry } from '../../../ble/protocol/commandRegistry'
 import { checkSdCard } from '../../../ble/workflows/checkSdCard'
+import { withCapturePause } from '../../../ble/session/capturePause'
 import {
     testLorawan, lorawanRequiredWarning, lorawanRetryingWarning, LORAWAN_REQUIRED_WARNING, lorawanRegistrationWarning, LORAWAN_REGISTRATION_WARNING,
     requestLorawanCheckIn, describeLorawanCheckIn, LORAWAN_OFF_NO_DEVEUI,
@@ -918,8 +919,12 @@ export const useStartDeployment = ({
                     if (outcome === 'unsupported') {
                         // Firmware without `AI light`. There every capture runs
                         // the check, so a photo is the only way to refresh op25.
+                        // The deployment has just turned motion detection or
+                        // time-lapse on, so both go off for the photo and back
+                        // after it, or on the next connection if the link drops
+                        // first (#684).
                         try {
-                            await bleSession.execute(() => commandRegistry.capture(1, 500))
+                            await withCapturePause(bleSession, bleDevice.id, () => bleSession.execute(() => commandRegistry.capture(1, 500)))
                             measured = true
                         } catch (captureError) {
                             logWarn('[Deployment] Light-check capture failed, using last known decision:', captureError)

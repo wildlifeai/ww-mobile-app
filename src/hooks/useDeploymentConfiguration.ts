@@ -13,6 +13,7 @@ import { formatGPSString } from '../utils/gpsUtils'
 import { keepAwake } from '../ble/session/keepAwake'
 import { flashHold } from '../ble/session/flashHold'
 import { flashLedHold } from '../ble/session/flashLedHold'
+import { forgetCapturePause } from '../ble/session/capturePause'
 
 
 export interface DeploymentConfig {
@@ -342,6 +343,11 @@ export const useDeploymentConfiguration = () => {
             // project's LED can be the very one the test held.
             await flashHold.forget(device.id)
             await flashLedHold.forget(device.id)
+
+            // So are op7 and op11, motion detection and time-lapse: a restore
+            // an interrupted photo left owed applies where the camera reads
+            // 0, and a project without one of them writes 0 here (#684).
+            await forgetCapturePause(device.id)
 
             // 1. Set deployment ID (with auto-fallback and GPS enforce)
             await setDeploymentId(session, config.deploymentId, config.location, config.recordGpsInImages, currentOps)

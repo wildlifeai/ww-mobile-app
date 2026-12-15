@@ -7,6 +7,7 @@ import { ExtendedPeripheral } from '../redux/slices/devicesSlice'
 import { createBleSession } from '../ble/session/createBleSession'
 import { commandRegistry, CAPTURE_FAILED_LINE } from '../ble/protocol/commandRegistry'
 import { keepAwake } from '../ble/session/keepAwake'
+import { withCapturePause } from '../ble/session/capturePause'
 import { requestFastInterval, releaseFastInterval } from '../ble/protocol/connectionPriority'
 import { log, logError, logWarn } from '../utils/logger'
 
@@ -218,7 +219,9 @@ export const useCapturePreview = ({
     // Leaving the screen stops the chain at the next step: no capture and no
     // txfile go out for a screen nobody is looking at. A transfer already
     // streaming runs to its end (the transport holds everything else until
-    // it does) and the file stays in the cache.
+    // it does) and the file stays in the cache. Motion detection and
+    // time-lapse, turned off around the phases (`capturePause`), go back on
+    // whichever way the chain ends.
     const startCapture = useCallback(async (captureCount: number = 1, captureInterval: number = 500) => {
         if (!device) {
             const error = new Error('No device connected')
@@ -236,18 +239,10 @@ export const useCapturePreview = ({
 
         log(`[useCapturePreview] startCapture called (count=${captureCount}, interval=${captureInterval})`)
 
-        try {
-            setIsCapturing(true)
-            setCaptureStage('Initialising…')
-            setCapturedImageUri(null)
-            setCaptureProgress(0)
-            downloadRequested.current = false
-            clearDownloadTimeout()
+        const session = createBleSession(device);
 
-            if (onCaptureStart) onCaptureStart()
-
-            const session = createBleSession(device);
-
+        // The three phases, run inside `withCapturePause` below.
+        const takePhoto = async () => {
             // ── Phase 1: SETUP ──────────────────────────────────────────
             // Read current OPs and ensure camera is enabled (OP 10) and
             // TEST_MODE_BITS (OP 18) is 0 (no skip-file-creation from prior MD test).
@@ -275,7 +270,8 @@ export const useCapturePreview = ({
 
             // Let the device complete Save State and enter DPD before capture.
             // Not skipped under a hold: the wake that follows is what applies
-            // any parameter written since the last one.
+            // any parameter written since the last one, and this sleep is the
+            // one that leaves the motion detector off (#684).
             log('[useCapturePreview] Phase 1 complete — waiting for device to sleep')
             setCaptureStage('Waiting for device…')
             await session.waitForSleep(5000)
@@ -315,7 +311,24 @@ export const useCapturePreview = ({
             setCaptureStage('Transferring image over Bluetooth…')
             log(`[useCapturePreview] Phase 3: Transfer — requesting txfile ${capturedFilename}`)
             await session.execute(() => commandRegistry.txfile(capturedFilename))
+        }
 
+        try {
+            setIsCapturing(true)
+            setCaptureStage('Initialising…')
+            setCapturedImageUri(null)
+            setCaptureProgress(0)
+            downloadRequested.current = false
+            clearDownloadTimeout()
+
+            if (onCaptureStart) onCaptureStart()
+
+            // Motion detection and time-lapse off for the photo, so the
+            // camera's own burst cannot take the capture's place, and back on
+            // once txfile is answered, the photo failed or the screen left
+            // included (#684). The write back waits behind the transfer: the
+            // transport holds every command while a picture streams in.
+            await withCapturePause(session, device.id, takePhoto)
         } catch (error) {
             const err = error as Error
             logError('[useCapturePreview] Capture failed:', err)

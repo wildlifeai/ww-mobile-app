@@ -312,6 +312,33 @@ describe('runFocusTest', () => {
         expect(device.ops[8]).toBe('1000')
     })
 
+    it('turns motion detection and time-lapse off before the sleep that starts the sweep, and back on after it (#684)', async () => {
+        const device = fakeDevice()
+        device.ops[7] = '900'
+        device.ops[11] = '500'
+        const { report } = await run(device)
+
+        expect(report.verdict?.status).toBe('moved')
+        // Off before op8's hold, so the sleep that applies the hold arms neither
+        const off = Math.max(device.sent.indexOf('AI setop 7 0'), device.sent.indexOf('AI setop 11 0'))
+        expect(device.sent.indexOf('AI setop 7 0')).toBeGreaterThan(-1)
+        expect(off).toBeLessThan(device.sent.indexOf('AI setop 8 3000'))
+        // Back after the last photo's transfer
+        const lastTransfer = device.sent.map(c => c.startsWith('AI txfile ')).lastIndexOf(true)
+        expect(device.sent.indexOf('AI setop 11 500')).toBeGreaterThan(lastTransfer)
+        expect([device.ops[7], device.ops[11]]).toEqual(['900', '500'])
+    })
+
+    it('puts motion detection back after a failure too (#684)', async () => {
+        const device = fakeDevice({ transferFailsOn: 2 })
+        device.ops[11] = '500'
+        const { report } = await run(device)
+
+        expect(report.stopped).toBe('Transfer stalled')
+        expect(device.sent).toContain('AI setop 11 0')
+        expect(device.ops[11]).toBe('500')
+    })
+
     it('says what it could not put back', async () => {
         const device = fakeDevice({ start: 'HM0360', transferFailsOn: 1, switchBackFails: true })
         const { report } = await run(device)

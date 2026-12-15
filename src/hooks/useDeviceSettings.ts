@@ -5,6 +5,7 @@ import { createBleSession } from '../ble/session/createBleSession'
 import { commandRegistry } from '../ble/protocol/commandRegistry'
 import { log, logError, logWarn } from '../utils/logger'
 import { executeResetToDefaults } from '../ble/workflows/resetToDefaults'
+import { forgetCapturePause } from '../ble/session/capturePause'
 
 
 /**
@@ -508,6 +509,10 @@ export const useDeviceSettings = (options?: { onSettingsUpdated?: () => void, on
             // 2. Clear Intervals (Op 11 = 0, Op 7 = 0) - ALWAYS do this
             log(`${logPrefix} 2. Clearing Motion & Timelapse intervals...`)
 
+            // This 0 is for good: a restore an interrupted photo left owed
+            // must not turn a stopped camera's motion detection back on (#684)
+            await forgetCapturePause(device.id)
+
             const notCleared: number[] = []
             for (const index of [OP_PARAMETER.MD_INTERVAL, OP_PARAMETER.TIMELAPSE_INTERVAL]) {
                 if (!isMounted.current || !device.connected) return
@@ -576,6 +581,9 @@ export const useDeviceSettings = (options?: { onSettingsUpdated?: () => void, on
             setIsUpdating(true)
             const session = createBleSession(device)
 
+            // The reset's 0 in op7 and op11 is a setting, which a restore an
+            // interrupted photo left owed could not tell from its own (#684)
+            await forgetCapturePause(device.id)
             await executeResetToDefaults(session, {
                 onProgress,
                 isCancelled: () => !isMounted.current || !device.connected

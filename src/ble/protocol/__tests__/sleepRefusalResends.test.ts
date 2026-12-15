@@ -174,9 +174,11 @@ describe('a command refused on the way to sleep, and then something else', () =>
   });
 });
 
-// A temporary workaround until the AI firmware is fixed (Seeed issue 321): a capture that lands
-// in the camera's own burst is acknowledged, then dropped with this unprompted
-// line (bench, WILD-DKOB, 6 December 2026, 6 times in 6), and the burst ends in Sleep
+// Seeed issue 321, closed as not planned: a capture that lands in the camera's own
+// burst is acknowledged, then dropped with this unprompted line (bench, WILD-DKOB,
+// 6 December 2026, 6 times in 6), and the burst ends in Sleep. The app's flows also
+// turn motion detection and time-lapse off around their photos (capturePause, #684),
+// so the resend after that Sleep is taken
 describe('a capture dropped during the camera\'s own burst (CAPTURE_DROPPED_LINE)', () => {
   const DROPPED = "IMAGE task unhandled event 'Image Event Start Capture' in 'NN Processing'";
   const dropped = (about: string): Answer => [[20, about], [40, DROPPED], [3000, 'Sleep']];

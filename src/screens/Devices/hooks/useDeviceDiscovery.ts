@@ -24,6 +24,7 @@ import { useScanLoop } from '../../../hooks/useScanLoop'
 import { waitForInitialSync } from '../../../services/SyncBarrier'
 import { isKnownOffline } from '../../../services/connectivityWatch'
 import { cameraGpsNote, checkCameraGpsOnConnect } from '../../../ble/workflows/cameraGps'
+import { capturePauseNote, restoreCapturePauseOnConnect } from '../../../ble/session/capturePause'
 
 
 
@@ -244,6 +245,15 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                 }
 
                 if (connectedDevice.connected) {
+                    // Before anything else: motion detection and time-lapse
+                    // back on where a photo the link dropped in the middle of
+                    // left them off. Sends nothing when nothing is owed (#684)
+                    const pauseNote = capturePauseNote(await restoreCapturePauseOnConnect(
+                        createBleSession(connectedDevice),
+                        connectedDevice.id,
+                        { onStep: addLog },
+                    ))
+
                     log(`Checking DB for device ${device.id}...`)
                     await addLog('Retrieving device profile...')
                     let dbDevice = await DeviceService.getDeviceByBluetoothId(device.id)
@@ -333,7 +343,7 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                                         return
                                     }
 
-                                    // The one write on connection: the camera's GPS back to the deployment's (#601)
+                                    // The other write on connection: the camera's GPS back to the deployment's (#601)
                                     const gpsNote = initResult.success ? cameraGpsNote(await checkCameraGpsOnConnect(
                                         createBleSession(connectedDevice),
                                         activeDeployment,
@@ -346,6 +356,7 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                                         return
                                     }
 
+                                    const connectNotes = [pauseNote, gpsNote].filter((note): note is string => note !== null)
                                     const initPayload: InitPayload = {
                                         batteryLevel: null,
                                         sdCardStatus: null,
@@ -356,7 +367,7 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                                             setUtc: initResult.errors?.setUtc,
                                             deviceHealth: initResult.errors?.deviceHealth || []
                                         },
-                                        connectNotes: gpsNote ? [gpsNote] : undefined,
+                                        connectNotes: connectNotes.length > 0 ? connectNotes : undefined,
                                     }
 
                                     autoConnect.transition(device.id, 'ACCEPTED')

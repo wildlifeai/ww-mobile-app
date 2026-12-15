@@ -105,11 +105,14 @@ day are in [traps.md](traps.md).
   navigated to it. Never add a write to `useBle.connectDevice`, the console screen or the
   heartbeat path. A deferred sleep-timer restore was briefly wired into the connect path on
   3 September 2026 and removed the same day for this reason. It now waits for the next hold.
-  The one exception, decided on 6 December 2026 (#601): connecting from the scanner to a camera
-  whose deployment is open in a project that records GPS reads `AI getgps`, and sends `AI setgps`
-  with the deployment's point when the two are more than 1 m apart (`ble/workflows/cameraGps.ts`).
-  It runs after the scanner's own checks and before End Deployment opens, so nothing else is
-  writing, and never from the console, Device Check or an update.
+  Two exceptions, both from the scanner only, never from the console, Device Check or an update.
+  Decided on 6 December 2026 (#601): connecting to a camera whose deployment is open in a project
+  that records GPS reads `AI getgps`, and sends `AI setgps` with the deployment's point when the
+  two are more than 1 m apart (`ble/workflows/cameraGps.ts`). It runs after the scanner's own
+  checks and before End Deployment opens, so nothing else is writing. And since #684: op7 and
+  op11 that a photo turned off and a dropped link left owed are written back first, before the
+  scanner's checks, and only while the camera still reads 0 (`restoreCapturePauseOnConnect` in
+  `ble/session/capturePause.ts`, the capture pause below). With nothing owed it sends nothing.
 - **The device sleeps aggressively.** Deep Power Down after about 1000 ms of inactivity, and
   the BLE link drops after 60 s with nothing sent either way. The heartbeat pings after 30 s of
   air silence, `HEARTBEAT_IDLE_MS`: at 58 s a JS timer running late lost the link six times in
@@ -281,14 +284,30 @@ day are in [traps.md](traps.md).
   (`AI reset`, a camera switch) and captures next sends `AI dpd` after the boot's `Wake` and
   waits for its `Sleep`, as the Device Check does (#653): the refusal's resend waits for the
   camera's own sleep, 8 to 10 s on the bench (WILD-RKDD, 5 December 2026).
-  A temporary workaround until the AI firmware is fixed ([Seeed issue 321](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/321)): an `AI capture` that lands in the
-  camera's own motion or timelapse burst is answered `About to capture ...` and then dropped,
-  with only the unprompted `IMAGE task unhandled event 'Image Event Start Capture' in '<state>'`
-  (WILD-DKOB, 6 December 2026). `capture` and `captureBurst` end on it as a sleep refusal
-  (`CAPTURE_DROPPED_LINE`), so they go again after the burst's Sleep, and the photo comes once a
-  Sleep is not followed at once by another motion wake. Dropped three resends running (motion
-  that never stops), or with no Sleep, they end on `CAPTURE_DROPPED_MSG`, 15 s after the first
-  send on the bench. Remove it once a fixed AI build is in production.
+  An `AI capture` that lands in the camera's own motion or timelapse burst is answered
+  `About to capture ...` and then dropped, with only the unprompted
+  `IMAGE task unhandled event 'Image Event Start Capture' in '<state>'` (WILD-DKOB, 6 December
+  2026). The firmware keeps this: [Seeed issue 321](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/321)
+  was closed as not planned on 7 December 2026. `capture` and `captureBurst` end on it as a
+  sleep refusal (`CAPTURE_DROPPED_LINE`), so they go again after the burst's Sleep. Dropped
+  three resends running, or with no Sleep, they end on `CAPTURE_DROPPED_MSG`, 15 s after the
+  first send on the bench. With continuous motion every Sleep is followed by another motion
+  wake within 100 ms, so the resend alone never gets through: the capture pause below is what
+  lets it.
+- **The app's photos run with motion detection and time-lapse off (#684).** A flow that sends
+  `AI capture` runs it inside `withCapturePause` (`ble/session/capturePause.ts`): read op7 and
+  op11, write 0 to whichever is not 0 (the record on disk first, per camera), run the flow, and
+  write the saved values back, failures included. op11 is programmed on the way into a sleep
+  (above), so the next Sleep is the one that leaves the detector off, no motion wake follows
+  it, and the resend after it is taken. No waits. `useCapturePreview` (Camera View, Capture
+  Picture, the Light Sensor screen), the Device Check, the focus test and the light check's
+  photo fallback in Start Monitoring use it. The motion test does not, since it needs op11 on,
+  and the Device Check's motion step raises op11 inside the check's pause through
+  `mdIntervalHold`, whose release puts the pause's 0 back. A flow that writes op7 or op11 for
+  good calls `forgetCapturePause` first, as for `mdIntervalHold`: a deployment, Stop
+  Monitoring's quiesce, Reset to Defaults and the Device Check's reset.
+  A write back the link dropped is paid on the scanner's next connection (above), or by the
+  next pause on that camera.
 - **A request refused on the way to sleep is sent again after each Sleep, three times at most,
   and nowhere but in `deviceSleep.ts` (Victor, 4 December 2026).** The AI processor refuses
   some requests between starting to prepare for sleep and sending `Sleep`, queues none of
