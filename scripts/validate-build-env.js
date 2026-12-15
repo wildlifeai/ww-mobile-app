@@ -11,14 +11,14 @@ if (fs.existsSync(gradleWrapperPath)) {
     const match = gradleConfig.match(/distributionUrl=.*gradle-([0-9.]+)-bin\.zip/);
     if (match) {
         const gradleVersion = match[1];
-        // Enforce strict Gradle 8.14.3 for Expo SDK 54 compatibility
-        if (gradleVersion !== '8.14.3') {
+        // Enforce strict Gradle 9.0.0 for Expo SDK 55 compatibility (#637)
+        if (gradleVersion !== '9.0.0') {
             console.error(`❌ CRITICAL ERROR: Incompatible Gradle version: ${gradleVersion}`);
-            console.error(`   Required: 8.14.3 (Strictly required for Expo SDK 54 autolinking compatibility)`);
-            console.error(`   Fix: Update android/gradle/wrapper/gradle-wrapper.properties to use gradle-8.14.3-bin.zip`);
+            console.error(`   Required: 9.0.0 (Expo SDK 55's template; required for its autolinking)`);
+            console.error(`   Fix: Update android/gradle/wrapper/gradle-wrapper.properties to use gradle-9.0.0-bin.zip`);
             process.exit(1);
         } else {
-            console.log('✅ Gradle version 8.14.3 confirmed.');
+            console.log('✅ Gradle version 9.0.0 confirmed.');
         }
     } else {
         console.warn('⚠️ Could not parse Gradle version from wrapper properties.');
