@@ -124,7 +124,8 @@ describe("FirmwareUpdateScreen", () => {
 
 			expect(screen.getByText(/^No 🎨 Colour \(RP3\) build in the firmware catalogue, and both cameras update together\./)).toBeTruthy()
 			expect(screen.queryByText(/No firmware images available|sync the app/)).toBeNull()
-			expect(screen.getByText("Update both cameras")).toBeDisabled()
+			// The button, not its label: since @testing-library/react-native 14.1.1 a Text is disabled only by its own props
+			expect(screen.getByText("Update both cameras").parent).toBeDisabled()
 		})
 	})
 
