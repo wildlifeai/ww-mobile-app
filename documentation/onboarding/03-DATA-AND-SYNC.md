@@ -338,7 +338,7 @@ private async uploadOutbox() {
 The outbox is uploaded in a fixed foreign-key order, `projects`, then `devices`, then
 `deployments`, so a parent row always lands before the child that references it. A camera's
 device row is queued once, when the scanner or a Dev Deployment Test first registers it
-(`registerCamera`, then `DeviceService.createDevice`), and not at all when it takes the server's
+(`resolveCamera`, then `DeviceService.createDevice`), and not at all when it takes the server's
 row instead ([A camera the server already has](#a-camera-the-server-already-has)). The one
 device `UPDATE` fills a DevEUI the record lacks, read from the camera
 ([05-DEVICE-FLOWS.md](./05-DEVICE-FLOWS.md#a-camera-whose-record-has-no-deveui), #620).
@@ -399,13 +399,15 @@ the server first ([05-DEVICE-FLOWS.md](./05-DEVICE-FLOWS.md#a-camera-this-phone-
 but offline, slow or unable to read the camera, it registers a new one, and the push settles it.
 
 A call carrying one device whose `CREATE` fails `23505` naming `bluetooth_id` asks the server
-for the device with that Bluetooth id (`SupabaseSyncService.settleTakenBluetoothId`):
+for the device with that Bluetooth id, then for the one with the `CREATE`'s DevEUI or the address
+it names (`SupabaseSyncService.settleTakenBluetoothId`, #685):
 
 - **This account may read it.** In one write, the phone takes the server's row under its id,
   moves every local deployment on the local id to it, rewrites `device_id` in every
   deployments change not yet uploaded that names the local id (pending, failed, in flight,
   refused or orphaned, each keeping its status), marks the local `CREATE` `synced` with `replaced: ...` in `error_message`, and
-  removes the local device. The deployments go up with the server's id in the same push.
+  removes the local device (`rehomeDevice.ts`, which the scanner also uses on an iPhone). The
+  deployments go up with the server's id in the same push.
 - **The server shows no such camera.** Every live camera is readable since ww-backend #346, so
   its row was deleted there and still holds the Bluetooth id. The `CREATE` is `refused`
   ([Retry Logic](#retry-logic)), and its deployments fail `23503` on every sync while that

@@ -121,10 +121,14 @@ version for humans is
   Only an account that may change the deployment uploads its photos (`mayChangeDeployment`,
   #467): storage lets any member upload, but the path swap is a deployment UPDATE, and refused
   it left the photo in the bucket with nothing pointing at it and the local file gone.
-- **A camera has one id, the server's (#451).** `devices.bluetooth_id` is unique on the server
-  and the devices insert is `ON CONFLICT (id)` only, so a second local id for one camera fails
-  `23505`. Registering a camera the phone lacks asks the server first (`registerCamera` in
-  `cameraRegistration.ts`, then `DeviceService.adoptFromServer`). The scanner and the Dev
+- **A camera has one id, the server's (#451), and one key, its Bluetooth address (#685).**
+  `devices.bluetooth_id` is unique on the server and the devices insert is `ON CONFLICT (id)`
+  only, so a second local id for one camera fails `23505`. `bluetooth_id` is the camera's
+  address on every row, never an iPhone's own peripheral id: an iPhone works the address out
+  from the DevEUI (`utils/cameraAddress.ts`) and keeps its own id in `cameraPeripheralMap.ts`.
+  Never look a camera's row up by an iPhone's `peripheral.id`; use `findLocalCamera` or
+  `resolveCamera` (`cameraRegistration.ts`), which asks the phone, then the server
+  (`DeviceService.adoptFromServer`, by address or DevEUI). The scanner and the Dev
   Deployment Test both register through it; the Engineer Console's connect registers nothing,
   so a flow opened from the console must do it before it writes a deployment (#480). The push
   settles a `23505` on `bluetooth_id`

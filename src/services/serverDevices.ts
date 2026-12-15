@@ -20,7 +20,39 @@ export async function fetchDeviceRowByBluetoothId(bluetoothId: string): Promise<
         .select('*')
         .eq('bluetooth_id', bluetoothId)
     if (error) throw error
-    return ((data ?? []) as DeviceRow[]).find(row => !!row?.id) ?? null
+    return ((data ?? []) as DeviceRow[]).find(row => !!row?.id && (row.bluetooth_id ?? bluetoothId) === bluetoothId) ?? null
+}
+
+/**
+ * The server's live row for a camera, found by its Bluetooth address or its
+ * DevEUI (#685), or null when it has none. The address wins when the two name
+ * different rows, and the clash is logged by the caller. Either key may be
+ * missing: an iPhone that met a factory-credential camera has neither, and
+ * then nothing is asked. A failed read throws.
+ */
+export async function fetchLiveCameraRow(keys: { address?: string | null; deviceEui?: string | null }): Promise<{ row: DeviceRow | null; clash: DeviceRow | null }> {
+    const { address, deviceEui } = keys
+    const [byAddress, byEui] = await Promise.all([
+        address ? fetchDeviceRowByBluetoothId(address) : Promise.resolve(null),
+        deviceEui ? fetchDeviceRowByDeviceEui(deviceEui) : Promise.resolve(null),
+    ])
+    const row = byAddress ?? byEui
+    const clash = byAddress && byEui && byAddress.id !== byEui.id ? byEui : null
+    return { row, clash }
+}
+
+/**
+ * The server's live row holding this DevEUI, or null. A DevEUI is unique among
+ * live rows (ww-backend #410). A failed read throws.
+ */
+export async function fetchDeviceRowByDeviceEui(deviceEui: string): Promise<DeviceRow | null> {
+    const eui = deviceEui.toUpperCase()
+    const { data, error } = await getSupabaseClient()
+        .from('devices')
+        .select('*')
+        .eq('device_eui', eui)
+    if (error) throw error
+    return ((data ?? []) as DeviceRow[]).find(row => !!row?.id && row.device_eui?.toUpperCase() === eui && !row.deleted_at) ?? null
 }
 
 /**

@@ -47,7 +47,7 @@ beforeEach(() => {
 
 describe('DeviceService.adoptFromServer (#451)', () => {
 	it("writes the server's row to the phone under its id, and queues nothing", async () => {
-		const result = await DeviceService.adoptFromServer('D4:5E')
+		const result = await DeviceService.adoptFromServer({ address: 'D4:5E' })
 
 		expect(mockAsked).toEqual(['devices.bluetooth_id=D4:5E'])
 		expect(result).toEqual({ kind: 'found', device: expect.objectContaining({ id: 'device-server', bluetoothId: 'D4:5E' }) })
@@ -59,7 +59,7 @@ describe('DeviceService.adoptFromServer (#451)', () => {
 	it('updates the copy the phone already holds under that id', async () => {
 		seedRows('devices', [{ id: 'device-server', bluetoothId: 'D4:5E', name: 'Old name' }])
 
-		await DeviceService.adoptFromServer('D4:5E')
+		await DeviceService.adoptFromServer({ address: 'D4:5E' })
 
 		expect(rowsIn('devices')).toEqual([expect.objectContaining({ id: 'device-server', name: 'WILD-LENT' })])
 	})
@@ -67,28 +67,28 @@ describe('DeviceService.adoptFromServer (#451)', () => {
 	it('answers none when the server shows this account no such camera', async () => {
 		mockAnswer = async () => ({ data: [], error: null })
 
-		await expect(DeviceService.adoptFromServer('D4:5E')).resolves.toEqual({ kind: 'none' })
+		await expect(DeviceService.adoptFromServer({ address: 'D4:5E' })).resolves.toEqual({ kind: 'none' })
 		expect(rowsIn('devices')).toEqual([])
 	})
 
 	it('does not ask offline', async () => {
 		;(NetInfo.fetch as jest.Mock).mockResolvedValue({ isConnected: false })
 
-		await expect(DeviceService.adoptFromServer('D4:5E')).resolves.toEqual({ kind: 'unchecked' })
+		await expect(DeviceService.adoptFromServer({ address: 'D4:5E' })).resolves.toEqual({ kind: 'unchecked' })
 		expect(mockAsked).toEqual([])
 	})
 
 	it('answers unchecked when the read fails', async () => {
 		mockAnswer = async () => ({ data: null, error: { message: 'TypeError: Network request failed' } })
 
-		await expect(DeviceService.adoptFromServer('D4:5E')).resolves.toEqual({ kind: 'unchecked' })
+		await expect(DeviceService.adoptFromServer({ address: 'D4:5E' })).resolves.toEqual({ kind: 'unchecked' })
 		expect(rowsIn('devices')).toEqual([])
 	})
 
 	it('stops waiting after 5 s', async () => {
 		mockAnswer = () => new Promise(() => {})
 		let result: unknown
-		DeviceService.adoptFromServer('D4:5E').then((r) => { result = r })
+		DeviceService.adoptFromServer({ address: 'D4:5E' }).then((r) => { result = r })
 		await flush()
 
 		jest.advanceTimersByTime(4_999)

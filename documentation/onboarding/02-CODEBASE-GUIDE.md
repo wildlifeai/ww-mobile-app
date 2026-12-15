@@ -35,7 +35,7 @@ src/
 ├── database/               # WatermelonDB schema and models
 ├── types/                  # TypeScript type definitions
 ├── hooks/                  # Custom React hooks (BLE, sync, auth)
-├── utils/                  # Utility functions (incl. cameraVariant.ts, firmwareWords.ts, firmwareOrder.ts, softwareUpdate.ts, himaxFirmwareState.ts, aiImage.ts, flashCameraMatch.ts, networkErrors.ts, cameraHealth.ts, startLocation.ts and deploymentLocation.ts for placing a deployment (#601), cacheFiles.ts for Settings, Offline's sizes (#345))
+├── utils/                  # Utility functions (incl. cameraVariant.ts, firmwareWords.ts, firmwareOrder.ts, softwareUpdate.ts, himaxFirmwareState.ts, aiImage.ts, flashCameraMatch.ts, networkErrors.ts, cameraAddress.ts for a camera's address from its DevEUI (#685), cameraHealth.ts, startLocation.ts and deploymentLocation.ts for placing a deployment (#601), cacheFiles.ts for Settings, Offline's sizes (#345))
 ├── providers/              # React context providers
 ├── ble/                    # BLE protocol engine (protocol/, session/, command registry)
 ├── features/               # Feature-specific modules (maps, laid out in resources/Maps.md)
@@ -190,7 +190,9 @@ services/
 ├── DeviceService.ts           # Device record management
 ├── goneFromServer.ts          # The mark on a deployment the server no longer has but the phone keeps for unsent work (#411)
 ├── serverDevices.ts           # A camera's server row: read by Bluetooth id, written to the phone (#451)
-├── cameraRegistration.ts      # A row for a camera the phone lacks, for the scanner and the Dev Deployment Test (#480); a DevEUI for a record with none (#620)
+├── cameraRegistration.ts      # The camera's row on every connection, by address then DevEUI (#685), for the scanner and the Dev Deployment Test (#480); a DevEUI for a record with none (#620)
+├── cameraPeripheralMap.ts     # An iPhone's own id for a camera, to the camera's row, kept on the phone (#685)
+├── rehomeDevice.ts            # Moves a stale camera row's deployments and queued changes onto the kept row (#451, #685)
 ├── UserRoleService.ts         # User role management
 ├── roleAccess.ts              # What the roles let a user see, and do with a deployment
 ├── deploymentAccess.ts        # May this account start or end a deployment (#450), or correct its location (#601), from the phone's roles

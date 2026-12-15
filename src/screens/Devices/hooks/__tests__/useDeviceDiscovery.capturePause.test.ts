@@ -95,7 +95,7 @@ jest.mock('../../../../services/SyncBarrier', () => ({ waitForInitialSync: jest.
 jest.mock('../../../../utils/helpers', () => ({ sleep: jest.fn(async () => {}) }))
 jest.mock('../../../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(), logError: jest.fn() }))
 
-const BLE_ID = 'ble-1'
+const BLE_ID = 'AA:BB:CC:DD:EE:01'
 const PUT_BACK = 'Motion detection and time-lapse put back after an interrupted photo'
 
 /** A photo on this camera, at op11 500, whose link dropped before the write back */
