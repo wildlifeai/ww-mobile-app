@@ -668,7 +668,7 @@ The capture path used by Capture Picture, the deployment camera view and the Lig
 
 **Phase 1 — Setup:**
 1. `session.getOps()` to verify `CAMERA_ENABLED` (OP 10 = 1) and `TEST_MODE_BITS` (OP 18 = 0). Fixes either if needed. Served from the per-wake op cache, so on a repeat capture this sends nothing.
-2. `waitForSleep(5000)` — returns immediately when the device is already down, which it usually is once the cached read stops waking it.
+2. `waitForSleep(5000)`, only while a write is still owed a wake (`sleepState.appliedSinceWrite`, below). Otherwise the capture goes in the current wake. It returns immediately when the device is already down.
 
 > [!NOTE]
 > Those two changed together on 2 September 2026 and had to. Caching the read alone removed the
@@ -678,12 +678,18 @@ The capture path used by Capture Picture, the deployment camera view and the Lig
 > [sleepState.ts](../../src/ble/protocol/sleepState.ts).
 
 > [!NOTE]
-> The wait in Phase 1 always runs, because the wake that follows it is what applies any parameter
-> written since the last wake: the firmware selects the flash LED and brightness (op13, op9) in
-> `setupLEDFlash()` at wake, not on `setop`, and a camera switch resets at the next sleep. The wait
-> in Phase 2 exists only to keep `txfile` clear of the Save State that precedes sleep, and is
-> skipped while the screen holds the device awake (`keepAwake.holds`, op8 raised to 3 s for the
-> visit), since `txfile` follows `Captured` within a second. Measured 3 September 2026: 22 s tap to
+> The wait in Phase 1 runs when a write is still owed a wake, because the wake that follows it is
+> what applies the write: the firmware selects the flash LED and brightness (op13, op9) in
+> `setupLEDFlash()` at wake, not on `setop`, reads op8 once at boot, and a camera switch resets at
+> the next sleep. `runCommandPipeline` notes every command that is not on its `APPLIED_NOW` list
+> (reads, `capture`, `txfile`, `setutc`, `setgps`, `setdid`, `light`, `dpd`) as such a write, and
+> `sleepState` clears it on the first Wake after the Sleep that follows. A camera not yet seen to
+> sleep and wake on this connection counts as owing one. The wait in Phase 2 exists only to keep
+> `txfile` clear of the Save State that precedes sleep, and is skipped while the screen holds the
+> device awake (`keepAwake.holds`, op8 raised to 3 s for the visit) or op8 is already 2 s or more
+> (`AWAKE_ENOUGH_FOR_TXFILE_MS`, a deployed project's awake time), since `txfile` follows
+> `Captured` within a second. On the bench on 15 December 2026, Camera View with nothing written
+> took 14 s, 4 s of it the Phase 1 wait and the wake after it, and 2.4 s the Phase 2 wait. Measured 3 September 2026: 22 s tap to
 > picture with op8 at 3000 and both waits, 13 s with the hold, the transfer 10 to 11 s in both. A
 > 20 s hold was tried first and withdrawn the same day: it kept a camera switch from ever resetting
 > while the app polled for it. See [keepAwake.ts](../../src/ble/session/keepAwake.ts).

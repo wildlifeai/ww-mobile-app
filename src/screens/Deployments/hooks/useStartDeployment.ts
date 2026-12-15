@@ -17,6 +17,7 @@ import { useBleSession } from '../../../hooks/useBleSession'
 import { commandRegistry } from '../../../ble/protocol/commandRegistry'
 import { checkSdCard } from '../../../ble/workflows/checkSdCard'
 import { withCapturePause } from '../../../ble/session/capturePause'
+import { requestFastInterval, releaseFastInterval } from '../../../ble/protocol/connectionPriority'
 import {
     testLorawan, lorawanRequiredWarning, lorawanRetryingWarning, LORAWAN_REQUIRED_WARNING, lorawanRegistrationWarning, LORAWAN_REGISTRATION_WARNING,
     requestLorawanCheckIn, describeLorawanCheckIn, LORAWAN_OFF_NO_DEVEUI,
@@ -95,6 +96,14 @@ export const SOFTWARE_TOO_OLD_FOR_MODEL = "The camera's software is too old for 
  * site's name (#572).
  */
 const SITE_AUTOFILL_RADIUS_M = 200
+
+/**
+ * How old the start's first `getops` may be when the model sync uses it. It
+ * goes out while the server is asked about an open deployment, and the read
+ * wakes the AI processor for the 1000 ms the model sync must start in (see
+ * step 1-2). Older than this, the sync reads again rather than risk it.
+ */
+const EARLY_OPS_FRESH_MS = 500
 
 /**
  * Start pressed with no location fix. The project's GPS setting decides
@@ -641,15 +650,38 @@ export const useStartDeployment = ({
         }
         progress.reset('Starting deployment...')
 
+        // The 15 ms link for every command of the start. The camera slows the
+        // link to 195 ms 20 s after connecting, and an operator filling in the
+        // form taps Start well after that: on the bench on 15 December 2026 a
+        // start took 9.0 s at 195 ms and 4.9 s at 15 ms, the same commands at
+        // 0.35 s and 0.14 s each. Asked now so it is in place by the first
+        // command, given back when the start ends either way.
+        const linkId = bleDevice.id
+        await requestFastInterval(linkId)
+
         // 0b. A camera has one open deployment at a time, and the server refuses
         // a second (ww-backend #324). The scanner sent one open on this phone to
         // End Deployment; this asks the server about one the phone does not
         // hold (#448), before anything is written to the camera. Offline, or
         // when the server cannot be asked, it warns and carries on.
+        //
+        // The camera's first command, `getops`, is a read, so it goes out
+        // alongside the question rather than after it: the server took 0.6 to
+        // 2.7 s on the bench, all of it time the camera waited. Only when no
+        // location question comes between them, as 0c explains.
         progress.addLog('Checking the server for an open deployment on this camera...')
         progress.setFinishStep('Checking the server...')
-        const openDeployment = await DeploymentService.checkServerForOpenDeployment(deviceId || '', user.id)
+        const openDeploymentCheck = DeploymentService.checkServerForOpenDeployment(deviceId || '', user.id)
+        const locationNeedsAsking = !gpsLocation || needsPin(gpsLocation)
+        let earlyOps: Promise<{ ops: string[]; at: number }> | null = null
+        if (!locationNeedsAsking) {
+            earlyOps = bleSession.execute(commandRegistry.getops).then(ops => ({ ops, at: Date.now() }))
+            // Awaited in the try below; a start the server stops never reads it
+            earlyOps.catch(() => {})
+        }
+        const openDeployment = await openDeploymentCheck
         if (openDeployment.kind === 'open') {
+            releaseFastInterval(linkId)
             progress.setIsFinishing(false)
             setSubmitting(false)
             isStartDeploymentInProgress.current = false
@@ -703,8 +735,13 @@ export const useStartDeployment = ({
             progress.addLog('Retrieving current parameters...')
             progress.setFinishStep('Reading parameters...')
             progress.setFinishProgress(0.02)
-            const currentOps = await bleSession.execute(commandRegistry.getops)
+            const early = earlyOps ? await earlyOps : null
+            const currentOps = early?.ops ?? await bleSession.execute(commandRegistry.getops)
             log(`[Deployment] Pre-flight OPs: ${currentOps.join(' ')}`)
+            // The read that opens the model sync's window, as the note below
+            // says. One taken while the server was still answering may have
+            // let that window run out: the model sync then reads for itself.
+            const opsForModelSync = early && Date.now() - early.at > EARLY_OPS_FRESH_MS ? undefined : currentOps
 
             // 1-2. Shared pipeline steps
             // IMPORTANT: AI model sync must run BEFORE time sync.
@@ -715,7 +752,12 @@ export const useStartDeployment = ({
             // A `ver` reading already held spares the model transfer its own (#289)
             // True when it loaded or erased a model, which leaves the RP3 off
             // until the next sleep: the light check sleeps the camera first (#686)
-            const modelChanged = await pipeline.syncAiModel(bleDevice, bleSession, project.model_id, cb, true, currentOps, bleVersion)
+            const modelChanged = await pipeline.syncAiModel(bleDevice, bleSession, project.model_id, cb, true, opsForModelSync, bleVersion)
+            // The camera asks for its own interval around a file transfer, and
+            // Android applies whichever request came last: after a model copy
+            // the settings ran at 0.4 s a command instead of 0.15 s (bench,
+            // 15 December 2026). Ask again so the rest of the start is fast.
+            if (modelChanged) await requestFastInterval(linkId)
             await pipeline.syncTime(bleSession, cb)
 
             // 4. Gather snapshot data (unique to production deployment)
@@ -789,13 +831,39 @@ export const useStartDeployment = ({
             // The only reset this deployment gets (connecting is read-only, #268):
             // a device that cannot be reset must not be deployed with whatever a
             // previous deployment or an Engineer Console session left on it.
+            // What step 7 writes, built once: the reset leaves those ops to it
+            const deviceConfig: pipeline.PipelineDeviceConfig = {
+                deploymentId: newDeployment.id,
+                captureMethodId: project.capture_method_id,
+                timelapseInterval: project.timelapse_interval_seconds || 300,
+                recordGpsInImages: project.record_gps_in_images || false,
+                gpsLocation: startLocation,
+                flash: project,
+                // The same value the screen shows the operator (#316)
+                mdSensitivity: mdSensitivityLevel(sensitivityLabel),
+                // Pictures per trigger (op5) and their interval (op6), from
+                // the project since #317. op5 is in RESET_PRESERVED_OPS and
+                // op6 is reset to 500, so both are written here, and op8 is
+                // raised past the interval when there is more than one.
+                burst: project,
+                // The detection threshold (op16), from the project since
+                // #342. The reset sets op16 to 60, the firmware's default.
+                detectionThreshold: project,
+                // LoRaWAN on or off (op32) as the project asks: its check-in
+                // period when it is required (#551), 0 (never join) when not,
+                // or when the camera's record has no DevEUI (#619)
+                lorawanRequired: lorawanOn,
+                lorawanPingMinutes: resolveLorawanPingMinutes(project),
+            }
+
             let opsAfterReset: string[] = currentOps
             try {
                 // The reset returns the op table as it now stands. Configuring
                 // against the pre-reset snapshot instead would skip every write
                 // whose old value happened to match, leaving the device on the
                 // factory default the reset had just written (#282).
-                opsAfterReset = (await pipeline.resetOps(bleSession, cb, currentOps)) ?? currentOps
+                // Each op step 7 writes is left to it: one write, not two
+                opsAfterReset = (await pipeline.resetOps(bleSession, cb, currentOps, pipeline.deploymentConfiguredOps(deviceConfig, currentOps))) ?? currentOps
             } catch (resetError) {
                 logError('[Deployment] OP reset failed, aborting deployment:', resetError)
                 progress.addLog('OP reset failed, aborting deployment')
@@ -804,29 +872,7 @@ export const useStartDeployment = ({
 
             // 7. Configure device OPs for this specific deployment (shared pipeline)
             try {
-                await pipeline.configureDevice(bleDevice, startConfigure, {
-                    deploymentId: newDeployment.id,
-                    captureMethodId: project.capture_method_id,
-                    timelapseInterval: project.timelapse_interval_seconds || 300,
-                    recordGpsInImages: project.record_gps_in_images || false,
-                    gpsLocation: startLocation,
-                    flash: project,
-                    // The same value the screen shows the operator (#316)
-                    mdSensitivity: mdSensitivityLevel(sensitivityLabel),
-                    // Pictures per trigger (op5) and their interval (op6), from
-                    // the project since #317. op5 is in RESET_PRESERVED_OPS and
-                    // op6 is reset to 500, so both are written here, and op8 is
-                    // raised past the interval when there is more than one.
-                    burst: project,
-                    // The detection threshold (op16), from the project since
-                    // #342. The reset sets op16 to 60, the firmware's default.
-                    detectionThreshold: project,
-                    // LoRaWAN on or off (op32) as the project asks: its check-in
-                    // period when it is required (#551), 0 (never join) when not,
-                    // or when the camera's record has no DevEUI (#619)
-                    lorawanRequired: lorawanOn,
-                    lorawanPingMinutes: resolveLorawanPingMinutes(project),
-                }, cb, opsAfterReset)
+                await pipeline.configureDevice(bleDevice, startConfigure, deviceConfig, cb, opsAfterReset)
             } catch (configError) {
                 logError('[Deployment] Configuration failed:', configError)
                 progress.addLog('Configuration failed, aborting deployment')
@@ -1047,16 +1093,17 @@ export const useStartDeployment = ({
             progress.setIsSuccess(true)
             progress.addLog('Deployment started successfully')
             progress.addLog('Transitioning to live monitor...')
+            releaseFastInterval(linkId)
 
-            // Auto-transition to monitoring after a brief delay
-            setTimeout(() => {
-                progress.setIsFinishing(false)
-                monitoring.setIsMonitoring(true)
-                isStartDeploymentInProgress.current = false
-            }, 1500)
+            // Straight to monitoring: the live monitor says the camera is
+            // running, and a fixed 1.5 s pause here was the last of the wait
+            progress.setIsFinishing(false)
+            monitoring.setIsMonitoring(true)
+            isStartDeploymentInProgress.current = false
 
         } catch (error) {
             logError('Deployment failed:', error)
+            releaseFastInterval(linkId)
             progress.setIsFinishing(false)
             // Nothing else clears it: without this a stopped start left the button
             // spinning and the project picker locked until the screen was left

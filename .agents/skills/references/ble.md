@@ -182,8 +182,10 @@ day are in [traps.md](traps.md).
   are read in `setupLEDFlash()` when the device wakes, the camera settings when the image task
   starts, a camera switch resets at the next sleep, and op8 itself sets the timer of the *next*
   awake window. So a flow that changes a setting must let the device sleep before the capture
-  that should use it, which is why the pre-capture `waitForSleep` is not an optimisation to
-  remove, and it must send nothing while waiting, because every command restarts the timer. A
+  that should use it, which is why the pre-capture `waitForSleep` runs whenever
+  `sleepState.appliedSinceWrite(deviceId)` is false. The pipeline notes every command off its
+  `APPLIED_NOW` list as a write, so a new command counts as one until shown otherwise; add a
+  command there only when the firmware acts on it at once. The wait must send nothing, because every command restarts the timer. A
   20 s hold with `slots` polling, tried on 3 September 2026, meant a camera switch never reset.
   The HM0360's motion rate, op11, is programmed on the way into that sleep. The motion test got
   its sleep for free from `md`'s 5 s timeout until #272 started skipping `md`, so it now waits
@@ -244,6 +246,15 @@ day are in [traps.md](traps.md).
   word `Sleep`. The app never sees the numbers, so there is nothing to parse and the cache
   above is the only app-side answer. Getting them forwarded is a firmware ask, and it would
   delete the cache.
+- **A deployment op belongs in a builder, not inline in `configure`.** The reset skips every op
+  `configuredOps` (`hooks/useDeploymentConfiguration.ts`) names, so the configure step writes it
+  once. `configuredOps` is built from the same functions configure writes from
+  (`captureMethodUpdates`, `flashUpdates`, `burstUpdates`, `thresholdUpdates`,
+  `lorawanUpdates`); a write added inline would be reset to factory and never written back.
+  `useDeploymentConfiguration.writeOnce.test.ts` checks the end table is the same with and
+  without the skip. The start also asks for the 15 ms link at the tap and again after a model
+  copy, and reads the camera's ops alongside the server check (bench, 15 December 2026: 9.0 s
+  down to 2.5 to 4.4 s).
 - **The deployment reset does not touch op5.** `RESET_PRESERVED_OPS` keeps `NUM_PICTURES`
   alongside the counters, so a device left at 2 pictures per trigger by an earlier BMP
   deployment stays at 2 through every reset. Both deployment flows write op5 themselves for
@@ -261,8 +272,8 @@ day are in [traps.md](traps.md).
 - **`useCapturePreview` is the capture path, do not hand-roll one.** It carries the op10 and
   op18 pre-flight that re-enables a camera left disabled by a stopped deployment, the Save
   State and DPD waits that stop `txfile` racing FatFS and corrupting the file handle (the
-  post-capture one is skipped while `keepAwake.holds(deviceId)`, the pre-capture one always
-  runs because that wake applies any changed setting), and the reassembly that turns binary
+  post-capture one is skipped while `keepAwake.holds(deviceId)` or op8 is 2 s or more, the
+  pre-capture one runs while a write is owed a wake, because that wake applies it), and the reassembly that turns binary
   packets into an image URI with byte-level progress. Use it whenever a screen needs an image. What
   Capture Picture does around it is in
   [Capture-Picture.md](../../../documentation/resources/Capture-Picture.md). The Device Check

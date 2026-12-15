@@ -8,9 +8,20 @@ import { createBleSession } from '../ble/session/createBleSession'
 import { commandRegistry, CAPTURE_FAILED_LINE } from '../ble/protocol/commandRegistry'
 import { keepAwake } from '../ble/session/keepAwake'
 import { withCapturePause } from '../ble/session/capturePause'
+import { sleepState } from '../ble/protocol/sleepState'
+import { OP_PARAMETER } from './useDeviceSettings'
 import { requestFastInterval, releaseFastInterval } from '../ble/protocol/connectionPriority'
 import { log, logError, logWarn } from '../utils/logger'
 
+
+/**
+ * The shortest sleep timer (op8) that lets `txfile` follow the capture in the
+ * same wake. The firmware starts its inactivity timer again after `Captured`,
+ * and `txfile` goes out within a fraction of a second of that reply. A held
+ * device sits at 3000 (keepAwake.ts); a deployed one at 2000, the project's
+ * awake time (#317). The factory 1000 still waits for the sleep.
+ */
+export const AWAKE_ENOUGH_FOR_TXFILE_MS = 2000
 
 interface UseCapturePreviewOptions {
     /** BLE device to capture from */
@@ -209,10 +220,12 @@ export const useCapturePreview = ({
     //
     // The wait before the capture also applies any parameter written since the
     // last wake (flash LED, brightness, camera settings are all read at wake),
-    // so it always runs; it returns at once when the device is already asleep.
+    // so it runs whenever such a write is still owed (sleepState); with
+    // nothing owed the capture goes in the current wake.
     // The wait after the capture exists only to keep txfile clear of the Save
     // State, and is skipped while a screen holds the device awake (keepAwake,
-    // op8 raised to 3 s), because txfile follows Captured well inside that.
+    // op8 raised to 3 s) or op8 is already at least 2 s, because txfile
+    // follows Captured well inside that.
     // Measured 3 September 2026: that wait and the wake it forced were 3 to 4 s
     // of a 22 s capture.
     //
@@ -248,11 +261,13 @@ export const useCapturePreview = ({
             // TEST_MODE_BITS (OP 18) is 0 (no skip-file-creation from prior MD test).
             setCaptureStage('Checking device state…')
             log('[useCapturePreview] Phase 1: Setup — checking device state')
+            let sleepTimerMs = 0
             try {
                 const ops = await session.getOps()
                 if (ops) {
                     const cameraEnabled = parseInt(ops[10] ?? '1', 10)
                     const testModeBits = parseInt(ops[18] ?? '0', 10)
+                    sleepTimerMs = parseInt(ops[OP_PARAMETER.INTERVAL_BEFORE_DPD] ?? '0', 10) || 0
 
                     if (cameraEnabled !== 1) {
                         log(`[useCapturePreview] Camera not enabled (OP 10 = ${cameraEnabled}), enabling…`)
@@ -268,13 +283,21 @@ export const useCapturePreview = ({
             }
             if (screenLeft('the capture')) return
 
-            // Let the device complete Save State and enter DPD before capture.
-            // Not skipped under a hold: the wake that follows is what applies
-            // any parameter written since the last one, and this sleep is the
-            // one that leaves the motion detector off (#684).
-            log('[useCapturePreview] Phase 1 complete — waiting for device to sleep')
-            setCaptureStage('Waiting for device…')
-            await session.waitForSleep(5000)
+            // Let the device complete Save State and enter DPD before capture,
+            // when something written since its last wake is still to be
+            // applied: the wake the capture causes is what applies it, and a
+            // pause written above (#684) is applied on the way into that sleep,
+            // which leaves the motion detector off. With
+            // nothing owed the capture goes in this wake. On the bench (15
+            // December 2026) the wait and the extra wake were 4 s of a 14 s
+            // Camera View with nothing written.
+            if (sleepState.appliedSinceWrite(device.id)) {
+                log('[useCapturePreview] Phase 1 complete, nothing waiting for a wake: capturing now')
+            } else {
+                log('[useCapturePreview] Phase 1 complete — waiting for device to sleep')
+                setCaptureStage('Waiting for device…')
+                await session.waitForSleep(5000)
+            }
             if (screenLeft('the capture')) return
 
             // ── Phase 2: CAPTURE ────────────────────────────────────────
@@ -296,6 +319,10 @@ export const useCapturePreview = ({
             // within a second, so it can go at once.
             if (keepAwake.holds(device.id)) {
                 log('[useCapturePreview] Device held awake; sending txfile without waiting for sleep')
+            } else if (sleepTimerMs >= AWAKE_ENOUGH_FOR_TXFILE_MS && sleepState.appliedSinceWrite(device.id)) {
+                // Awake long enough already: the 2.4 s wait and the wake
+                // txfile then paid (bench, 15 December 2026) go
+                log(`[useCapturePreview] Device stays awake ${sleepTimerMs} ms; sending txfile without waiting for sleep`)
             } else {
                 setCaptureStage('Waiting for device…')
                 log('[useCapturePreview] Waiting for device to sleep after capture (Save State + DPD)')

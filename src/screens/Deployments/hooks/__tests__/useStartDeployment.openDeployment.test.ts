@@ -75,6 +75,7 @@ jest.mock('../../../../ble/workflows/lorawanPing', () => ({
 }))
 jest.mock('../../../../ble/protocol/selfTestCache', () => ({ selfTestCache: { getFresh: jest.fn() } }))
 jest.mock('../../../../ble/workflows/deploymentPipeline', () => ({
+	deploymentConfiguredOps: jest.fn(() => new Set()),
 	resolveFirmwareIds: jest.fn(async () => ({})),
 	syncAiModel: jest.fn(), syncTime: jest.fn(), resetOps: jest.fn(async () => null),
 	configureDevice: jest.fn(), measureLight: jest.fn(),
@@ -150,7 +151,10 @@ describe('a project with no capture method (#561)', () => {
 })
 
 describe('Start Monitoring and an open deployment on the server (#448)', () => {
-	it('stops before any camera command when the server has one', async () => {
+	// The camera's first read goes out alongside the question, since the
+	// server took 0.6 to 2.7 s on the bench (15 December 2026). Nothing is
+	// written until the server has answered.
+	it('stops before anything is written to the camera when the server has one', async () => {
 		const message = 'This camera is still deployed in "Other", started by Tui Smith on 3/10/2026.'
 		checkServer.mockResolvedValue({ kind: 'open', message })
 		const { result } = await mount()
@@ -159,7 +163,7 @@ describe('Start Monitoring and an open deployment on the server (#448)', () => {
 
 		expect(checkServer).toHaveBeenCalledWith('device-1', 'user-1')
 		expect(Alert.alert).toHaveBeenCalledWith('Already Deployed', message)
-		expect(mockExecute).not.toHaveBeenCalled()
+		expect(mockExecute.mock.calls.map(([command]) => command)).toEqual(['getops'])
 		expect(pipeline.syncAiModel).not.toHaveBeenCalled()
 		expect(createDeployment).not.toHaveBeenCalled()
 		expect(result.current.isFinishing).toBe(false)

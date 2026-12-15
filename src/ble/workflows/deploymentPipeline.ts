@@ -26,6 +26,7 @@ import { describeProjectBurst, ProjectBurstColumns } from '../../utils/projectBu
 import { describeDetectionThreshold, ProjectDetectionThresholdColumns } from '../../utils/projectDetectionThreshold'
 import { describeModelFile, isTfliteModel } from '../../utils/tfliteModel'
 import { captureMethodOf } from '../../utils/projectCaptureMethod'
+import { configuredOps, DeploymentConfig } from '../../hooks/useDeploymentConfiguration'
 
 interface ProgressCallbacks {
     addLog: (msg: string) => void
@@ -72,7 +73,9 @@ export async function syncTime(
 export async function resetOps(
     session: BleSession,
     { addLog, setStep, setProgress }: ProgressCallbacks,
-    currentOps?: string[]
+    currentOps?: string[],
+    /** Ops `configureDevice` writes next: see `deploymentConfiguredOps` */
+    leaveToCaller?: ReadonlySet<number>
 ): Promise<string[] | null> {
     addLog('Resetting operational parameters...')
     setStep('Resetting device...')
@@ -85,6 +88,7 @@ export async function resetOps(
             // syncAiModel owns model state in the deployment pipeline - the
             // reset must not erase the model it just loaded (op14/15 + flash)
             preserveModel: true,
+            leaveToCaller,
             onProgress: (step) => {
                 log(`[ResetOps] ${step}`)
             }
@@ -598,49 +602,33 @@ export async function resolveFirmwareIds(
     return ids
 }
 
-/**
- * Step 4: Configure device operational parameters via the deployment configuration hook.
- *
- * `currentOps` must be the op table as it stands now, which after step 5's
- * reset means `resetOps`' return value, not the snapshot taken before it.
- */
-export async function configureDevice(
-    device: ExtendedPeripheral,
-    startConfigure: (device: ExtendedPeripheral, config: any, providedOps?: string[]) => Promise<void>,
-    config: {
-        deploymentId: string
-        captureMethodId: number
-        timelapseInterval: number
-        recordGpsInImages: boolean
-        gpsLocation?: { latitude: number; longitude: number; altitude?: number | null } | null
-        flash?: ProjectFlashColumns | null
-        /** op17 from the project's sensitivity, see `mdSensitivityLevel`. */
-        mdSensitivity?: 1 | 2 | 3
-        /** op5, op6 and the op8 that outlasts op6, from the project (#317). Omitted leaves op5 and op6 alone. */
-        burst?: ProjectBurstColumns | null
-        /** Doubles op5 so each JPEG keeps its raw BMP. */
-        recordRawBmp?: boolean
-        /** op16 from the project's detection threshold (#342). Omitted leaves the reset's 60. */
-        detectionThreshold?: ProjectDetectionThresholdColumns | null
-        /** op32 from the project's LoRaWAN setting. Omitted leaves the reset's default, on. */
-        lorawanRequired?: boolean
-        /** The project's check-in period for op32 (#551) */
-        lorawanPingMinutes?: number
-    },
-    { addLog, setStep, setProgress }: ProgressCallbacks,
-    currentOps?: string[]
-): Promise<void> {
-    addLog('Configuring device settings...')
-    setStep('Configuring device...')
-    setProgress(0.5)
+/** What the deployment asks of the camera, in the project's terms */
+export interface PipelineDeviceConfig {
+    deploymentId: string
+    captureMethodId: number
+    timelapseInterval: number
+    recordGpsInImages: boolean
+    gpsLocation?: { latitude: number; longitude: number; altitude?: number | null } | null
+    flash?: ProjectFlashColumns | null
+    /** op17 from the project's sensitivity, see `mdSensitivityLevel`. */
+    mdSensitivity?: 1 | 2 | 3
+    /** op5, op6 and the op8 that outlasts op6, from the project (#317). Omitted leaves op5 and op6 alone. */
+    burst?: ProjectBurstColumns | null
+    /** Doubles op5 so each JPEG keeps its raw BMP. */
+    recordRawBmp?: boolean
+    /** op16 from the project's detection threshold (#342). Omitted leaves the reset's 60. */
+    detectionThreshold?: ProjectDetectionThresholdColumns | null
+    /** op32 from the project's LoRaWAN setting. Omitted leaves the reset's default, on. */
+    lorawanRequired?: boolean
+    /** The project's check-in period for op32 (#551) */
+    lorawanPingMinutes?: number
+}
 
-    const method = captureMethodOf(config.captureMethodId)
-
-    log('[Deployment] Configuring device via standardized hook...')
-
-    await startConfigure(device, {
+/** The same config in the terms `useDeploymentConfiguration` writes from */
+function toDeploymentConfig(config: PipelineDeviceConfig): DeploymentConfig {
+    return {
         deploymentId: config.deploymentId,
-        captureMethod: method,
+        captureMethod: captureMethodOf(config.captureMethodId),
         motionInterval: 1000,
         timelapseInterval: config.timelapseInterval || 300,
         recordGpsInImages: config.recordGpsInImages || false,
@@ -656,7 +644,38 @@ export async function configureDevice(
         detectionThreshold: config.detectionThreshold ?? undefined,
         lorawanRequired: config.lorawanRequired,
         lorawanPingMinutes: config.lorawanPingMinutes,
-    }, currentOps)
+    }
+}
+
+/**
+ * The ops `configureDevice` will write for this config, for `resetOps` to
+ * leave alone. `currentOps` is the table before the reset: only its length is
+ * read, which decides the flash mode and op32, and a reset does not change it.
+ */
+export function deploymentConfiguredOps(config: PipelineDeviceConfig, currentOps: string[]): Set<number> {
+    return configuredOps(toDeploymentConfig(config), currentOps)
+}
+
+/**
+ * Step 4: Configure device operational parameters via the deployment configuration hook.
+ *
+ * `currentOps` must be the op table as it stands now, which after step 5's
+ * reset means `resetOps`' return value, not the snapshot taken before it.
+ */
+export async function configureDevice(
+    device: ExtendedPeripheral,
+    startConfigure: (device: ExtendedPeripheral, config: DeploymentConfig, providedOps?: string[]) => Promise<void>,
+    config: PipelineDeviceConfig,
+    { addLog, setStep, setProgress }: ProgressCallbacks,
+    currentOps?: string[]
+): Promise<void> {
+    addLog('Configuring device settings...')
+    setStep('Configuring device...')
+    setProgress(0.5)
+
+    log('[Deployment] Configuring device via standardized hook...')
+
+    await startConfigure(device, toDeploymentConfig(config), currentOps)
 
     if (config.flash !== undefined) addLog(`Capture flash: ${describeProjectFlash(config.flash)}`)
     // The awake figure is the op8 written: a burst keeps the camera up past
