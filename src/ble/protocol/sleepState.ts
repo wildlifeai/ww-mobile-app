@@ -22,16 +22,29 @@ import { DeviceSignal } from './deviceSignals';
  */
 class SleepState {
     private asleep: Map<string, boolean> = new Map();
+    /**
+     * Devices sent a write the firmware has not applied yet. It reads most
+     * parameters once, at wake (op8 in the FatFS task at boot, the flash LED
+     * in `setupLEDFlash()`), so a write applies at the first wake after the
+     * sleep that follows it. `written` until that Sleep is seen, `slept` until
+     * the Wake after it. No entry means applied: but a device starts as
+     * `written`, see `appliedSinceWrite`.
+     */
+    private writes: Map<string, 'written' | 'slept' | 'applied'> = new Map();
 
     constructor() {
         bleEventBus.on('deviceSignal', (event: BleEvent & { type: 'DEVICE_SIGNAL' }) => {
             if (event.signal === DeviceSignal.SLEEP) {
                 this.asleep.set(event.deviceId, true);
+                if (this.writes.get(event.deviceId) !== 'applied') this.writes.set(event.deviceId, 'slept');
             } else if (event.signal === DeviceSignal.WAKE) {
                 this.asleep.set(event.deviceId, false);
+                if (this.writes.get(event.deviceId) === 'slept') this.writes.set(event.deviceId, 'applied');
             } else if (event.signal === DeviceSignal.DISCONNECT) {
                 // The next connection starts with no idea what state it is in.
                 this.asleep.delete(event.deviceId);
+                // Writes are not forgotten: what was sent and never applied
+                // still waits for a sleep and a wake on the next connection.
             }
         });
     }
@@ -41,9 +54,30 @@ class SleepState {
         return this.asleep.get(deviceId) === true;
     }
 
+    /**
+     * Record a command that changes what the device does at its next wake.
+     * Called by the command pipeline as the command goes out, so a write whose
+     * reply is lost still counts.
+     */
+    public noteWrite(deviceId: string) {
+        this.writes.set(deviceId, 'written');
+    }
+
+    /**
+     * True when a Sleep and then a Wake have been seen since the last write,
+     * so the device is running with everything the app sent it. Conservative
+     * the other way from `isAsleep`: a device nothing has been seen of yet may
+     * hold writes from before this connection, so it counts as unapplied until
+     * it has slept and woken once in front of the app.
+     */
+    public appliedSinceWrite(deviceId: string): boolean {
+        return this.writes.get(deviceId) === 'applied';
+    }
+
     /** Forget everything. Used by tests and on a transport reset. */
     public clear() {
         this.asleep.clear();
+        this.writes.clear();
     }
 }
 

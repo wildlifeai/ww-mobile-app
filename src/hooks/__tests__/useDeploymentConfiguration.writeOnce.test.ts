@@ -1,0 +1,143 @@
+import { renderHook } from '@testing-library/react-native'
+
+import { configuredOps, DeploymentConfig, useDeploymentConfiguration } from '../useDeploymentConfiguration'
+import { FACTORY_DEFAULTS, OP_PARAMETER } from '../useDeviceSettings'
+import { executeResetToDefaults } from '../../ble/workflows/resetToDefaults'
+import { createBleSession } from '../../ble/session/createBleSession'
+
+jest.mock('../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(), logError: jest.fn() }))
+jest.mock('../../ble/session/createBleSession', () => ({ createBleSession: jest.fn() }))
+
+/**
+ * Start Monitoring resets the camera and then configures it. The reset used to
+ * write the factory value of every op the configuration then wrote again: on
+ * the bench on 15 December 2026, op6, op8, op16, op17 and op32 on every start,
+ * 1.7 s on a slow link. The reset now leaves `configuredOps` to the
+ * configuration. These tests hold the camera to the same end state as before,
+ * with each op written once.
+ */
+
+/** A camera that applies every `AI setop` it is sent to its own table */
+const makeCamera = (ops: string[]) => {
+    const table = [...ops]
+    const lines: string[] = []
+    return {
+        table,
+        lines,
+        execute: jest.fn(async (build: any) => {
+            const command = typeof build === 'function' ? build() : build
+            const line: string = command?.build?.() ?? ''
+            lines.push(line)
+            const setop = /^AI setop (\d+) (-?\d+)$/.exec(line)
+            if (setop) table[Number(setop[1])] = setop[2]
+            return true
+        }),
+    }
+}
+
+/** What the last deployment left on the camera: no op at its factory value */
+const leftByLastDeployment = (): string[] =>
+    Array.from({ length: 37 }, (_, index) => {
+        const factory = FACTORY_DEFAULTS[index]
+        return factory === undefined ? '0' : (factory + 7).toString()
+    })
+
+const PROJECTS: [string, DeploymentConfig][] = [
+    ['motion with a burst, threshold and LoRaWAN', {
+        deploymentId: 'd',
+        captureMethod: 'activity',
+        mdSensitivity: 2,
+        flash: { flash_type: 'none' } as any,
+        burst: { photos_per_trigger: 3, photo_interval_milliseconds: 1000 },
+        detectionThreshold: { detection_threshold: 57 } as any,
+        lorawanRequired: false,
+    }],
+    ['timelapse with a single picture', {
+        deploymentId: 'd',
+        captureMethod: 'timelapse',
+        timelapseInterval: 600,
+        burst: { photos_per_trigger: 1, photo_interval_milliseconds: 500 },
+        lorawanRequired: true,
+        lorawanPingMinutes: 60,
+    }],
+    ['an unknown capture method', {
+        deploymentId: 'd',
+        captureMethod: 'unknown',
+    }],
+]
+
+/** Reset then configure, as Start Monitoring does, with or without leaving the configured ops */
+const resetThenConfigure = async (config: DeploymentConfig, writeOnce: boolean) => {
+    const camera = makeCamera(leftByLastDeployment())
+    ;(createBleSession as jest.Mock).mockReturnValue(camera)
+    const before = [...camera.table]
+
+    const afterReset = await executeResetToDefaults(camera as any, {
+        currentOps: before,
+        skipIdentityReset: true,
+        preserveModel: true,
+        leaveToCaller: writeOnce ? configuredOps(config, before) : undefined,
+    })
+    const { result } = await renderHook(() => useDeploymentConfiguration())
+    await result.current.configure({ id: 'dev' } as any, config, afterReset!)
+    return camera
+}
+
+const setops = (lines: string[]) => lines.filter(line => line.startsWith('AI setop '))
+const opsWritten = (lines: string[]) => setops(lines).map(line => Number(line.split(' ')[2]))
+
+describe('Start Monitoring writes each op once', () => {
+    it.each(PROJECTS)('leaves the camera as two writes did: %s', async (_, config) => {
+        const twice = await resetThenConfigure(config, false)
+        const once = await resetThenConfigure(config, true)
+
+        expect(once.table).toEqual(twice.table)
+        expect(setops(once.lines).length).toBeLessThanOrEqual(setops(twice.lines).length)
+    })
+
+    it('spares the five writes the bench saw on every start', async () => {
+        const config = PROJECTS[0][1]
+        const twice = await resetThenConfigure(config, false)
+        const once = await resetThenConfigure(config, true)
+
+        expect(setops(twice.lines).length - setops(once.lines).length).toBeGreaterThanOrEqual(5)
+    })
+
+    it.each(PROJECTS)('writes no op twice: %s', async (_, config) => {
+        const once = await resetThenConfigure(config, true)
+        const written = opsWritten(once.lines)
+
+        // op8 is the exception the configuration makes itself: the capture
+        // method writes it, then a burst raises it past the interval
+        const repeated = written.filter((index, i) => written.indexOf(index) !== i)
+        expect(repeated.filter(index => index !== OP_PARAMETER.INTERVAL_BEFORE_DPD)).toEqual([])
+    })
+
+    it('still writes the factory value of an op the configuration does not write', async () => {
+        const config = PROJECTS[0][1]
+        const once = await resetThenConfigure(config, true)
+
+        expect(configuredOps(config, leftByLastDeployment()).has(OP_PARAMETER.MD_FLASH_LED)).toBe(false)
+        expect(once.table[OP_PARAMETER.MD_FLASH_LED]).toBe(FACTORY_DEFAULTS[OP_PARAMETER.MD_FLASH_LED].toString())
+    })
+})
+
+describe('configuredOps', () => {
+    it('names every op configure writes against an all-wrong table', async () => {
+        for (const [, config] of PROJECTS) {
+            const camera = makeCamera(leftByLastDeployment().map(() => '9999'))
+            ;(createBleSession as jest.Mock).mockReturnValue(camera)
+            const { result } = await renderHook(() => useDeploymentConfiguration())
+            await result.current.configure({ id: 'dev' } as any, config, [...camera.table])
+
+            expect(new Set(opsWritten(camera.lines))).toEqual(configuredOps(config, camera.table))
+        }
+    })
+
+    it('leaves out op32 on firmware where it is not the LoRaWAN ping', () => {
+        const shortTable = Array.from({ length: OP_PARAMETER.FLASH_MODE }, () => '0')
+
+        expect(configuredOps({ deploymentId: 'd', captureMethod: 'activity', lorawanRequired: true }, shortTable)
+            .has(OP_PARAMETER.LORAWAN_PING_MINUTES)).toBe(false)
+    })
+})

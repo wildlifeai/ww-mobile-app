@@ -291,7 +291,7 @@ ble/
 │   ├── textStreamScope.ts      # Text stream scoping for responses
 │   ├── selfTestCache.ts        # Latest `Error bits` per connection, from the wake broadcast
 │   ├── opCache.ts              # Op table cached per device for one wake window; dropped on Wake
-│   ├── sleepState.ts           # Whether each device is in Deep Power Down, from its Sleep and Wake signals
+│   ├── sleepState.ts           # Whether each device is in Deep Power Down, and whether a write still waits for its next wake
 │   ├── bleVersionCache.ts      # BLE firmware per connection, from the last `ver`; picks the "AI processor not responding" resend
 │   ├── connectionPriority.ts   # Android: the fast connection interval while a photo downloads
 │   ├── lightCheck.ts           # Parser for the `AE light check` telemetry line

@@ -82,6 +82,7 @@ jest.mock('../../../../ble/workflows/lorawanPing', () => ({
 }))
 jest.mock('../../../../ble/protocol/selfTestCache', () => ({ selfTestCache: { getFresh: jest.fn() } }))
 jest.mock('../../../../ble/workflows/deploymentPipeline', () => ({
+	deploymentConfiguredOps: jest.fn(() => new Set()),
 	resolveFirmwareIds: jest.fn(async () => ({})),
 	syncAiModel: jest.fn(), syncTime: jest.fn(), resetOps: jest.fn(async () => null),
 	configureDevice: jest.fn(), measureLight: jest.fn(),

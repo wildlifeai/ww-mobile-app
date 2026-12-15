@@ -49,4 +49,42 @@ describe('sleepState', () => {
         signal(DeviceSignal.SLEEP, DEVICE)
         expect(sleepState.isAsleep(DEVICE)).toBe(true)
     })
+
+    describe('writes waiting for a wake', () => {
+        it('counts a device nothing has been seen of as owing writes', () => {
+            expect(sleepState.appliedSinceWrite(DEVICE)).toBe(false)
+        })
+
+        it('clears once the device has slept and woken in front of the app', () => {
+            signal(DeviceSignal.SLEEP, DEVICE)
+            signal(DeviceSignal.WAKE, DEVICE)
+            expect(sleepState.appliedSinceWrite(DEVICE)).toBe(true)
+        })
+
+        it('owes a write until the wake after the sleep that follows it', () => {
+            signal(DeviceSignal.SLEEP, DEVICE)
+            signal(DeviceSignal.WAKE, DEVICE)
+            sleepState.noteWrite(DEVICE)
+            // The wake the write itself caused does not apply it
+            signal(DeviceSignal.WAKE, DEVICE)
+            expect(sleepState.appliedSinceWrite(DEVICE)).toBe(false)
+            signal(DeviceSignal.SLEEP, DEVICE)
+            expect(sleepState.appliedSinceWrite(DEVICE)).toBe(false)
+            signal(DeviceSignal.WAKE, DEVICE)
+            expect(sleepState.appliedSinceWrite(DEVICE)).toBe(true)
+        })
+
+        it('keeps a write owed across a disconnect', () => {
+            sleepState.noteWrite(DEVICE)
+            signal(DeviceSignal.DISCONNECT, DEVICE)
+            expect(sleepState.appliedSinceWrite(DEVICE)).toBe(false)
+        })
+
+        it('tracks devices independently', () => {
+            signal(DeviceSignal.SLEEP, DEVICE)
+            signal(DeviceSignal.WAKE, DEVICE)
+            sleepState.noteWrite(OTHER)
+            expect(sleepState.appliedSinceWrite(DEVICE)).toBe(true)
+        })
+    })
 })
