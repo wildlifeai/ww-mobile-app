@@ -33,29 +33,51 @@ flowchart TD
 
 ### A camera this phone has not met
 
-The scanner looks the camera up by its Bluetooth id, on the phone first
-(`DeviceService.getDeviceByBluetoothId`). When the phone has no device for it,
-`registerCamera` (`cameraRegistration.ts`) gives it one:
+A camera is its Bluetooth address (#685). Android reports the address as the peripheral id.
+An iPhone does not: Core Bluetooth gives each iPhone its own id for the same camera, and a row
+found by that id split each camera across several rows. So on every connection an iPhone reads
+the DevEUI with `get deveui` and works the address out from it (`utils/cameraAddress.ts`): a
+credentialed camera's DevEUI is its address, least significant byte first, with `FEFF` after the
+third byte. The firmware's default DevEUI, all zeros, no answer or a DevEUI set by hand give no
+address. The advertised name is never the identity: an uncredentialed camera advertises plain
+`WILD-`, and getting credentials can change the name.
 
-1. **No one signed in:** "Not signed in", and the scanner disconnects.
-2. **It asks the server** (`DeviceService.adoptFromServer`, #451), unless NetInfo says the
-   phone is offline, and waits up to 5 s. A row this account may read is written to the phone
-   under the server's id, with nothing queued, and the flow carries on with it. Every signed-in
-   account but the demo one reads every live camera (ww-backend #346), so nothing found means an
-   unregistered camera, or one whose row was deleted.
-3. **Otherwise it registers the camera** (`DeviceService.createDevice`), which queues its
-   `CREATE`. In no organisation: a camera belongs to none (ww-backend #327), so a field user
-   invited to one project registers the camera in their hand (#501). First it reads the camera's
-   DevEUI with `get deveui` and puts it in the `CREATE` as `device_eui` (#536). A refusal, no
-   answer within 3 s, all zeros or the firmware's built-in default (`00:80:E1:01:01:01:01:01`,
-   shared by every camera not given its own) registers the camera without one; a camera taken
-   from the server in step 2 is asked only when its row has none (next section).
+The scanner, signed in, hands every connection to `resolveCamera` (`cameraRegistration.ts`):
+
+1. **No one signed in:** only a row the phone already has is used. With none, "Not signed in",
+   and the scanner disconnects.
+2. **On the phone, by address**, then by DevEUI (a row an iPhone made under its own id before
+   #685, until ww-backend gives it the address). On an iPhone, a row it made under its own id
+   that still holds an open deployment, and that the server still shows, is kept for that
+   deployment, so it can be ended.
+3. **It asks the server** by address or DevEUI (`DeviceService.adoptFromServer`, #451), unless
+   NetInfo says the phone is offline, and waits up to 5 s. A row this account may read is
+   written to the phone under the server's id, with nothing queued, and the flow carries on
+   with it. Every signed-in account but the demo one reads every live camera (ww-backend #346),
+   so nothing found means an unregistered camera, or one whose row was deleted.
+4. **Otherwise it registers the camera under its address** (`DeviceService.createDevice`),
+   which queues its `CREATE`. In no organisation: a camera belongs to none (ww-backend #327), so
+   a field user invited to one project registers the camera in their hand (#501). The `CREATE`
+   carries the DevEUI as `device_eui` (#536). A refusal, no answer within 3 s, all zeros or the
+   firmware's built-in default (`00:80:E1:01:01:01:01:01`, shared by every camera not given its
+   own) registers the camera without one; a camera taken from the server in step 3 is asked only
+   when its row has none (next section).
+5. **An iPhone that gets no address** uses the row it resolved for this peripheral before (its
+   map in `cameraPeripheralMap.ts`, kept on the phone and never sent), or a row it made under its
+   own id before #685. With neither it registers nothing: "Cannot register this camera", asking
+   for an Android phone or for the camera to get its LoRaWAN credentials, and the scanner
+   disconnects (Victor, 15 December 2026).
+
+Then an iPhone remembers the row for this peripheral, and moves any row it made under its own id
+for this camera, which the server shows no more because ww-backend #474 merged it, onto the row
+found (`rehomeDevice.ts`): its deployments and their queued changes follow, and the stale row
+is deleted from the phone. That is how an iPhone locked out by the merge repairs itself.
 
 ### A camera whose record has no DevEUI
 
 A camera registered before 0.0.72 has no DevEUI on its record, so the server cannot link its
 LoRaWAN messages and Start Monitoring deploys it with LoRaWAN off (#619). When the scanner
-connects to one, on the phone or taken from the server in step 2, it reads the DevEUI with the
+connects to one, on the phone or taken from the server in step 3, it reads the DevEUI with the
 same `get deveui` and the same rules (`fillDeviceEui` in `cameraRegistration.ts`, #620), saves it
 on the record and queues a device `UPDATE`, which waits on the phone until a sync gets through;
 the server fills a camera's empty DevEUI once (ww-backend #420). A record that has one is never
@@ -63,7 +85,7 @@ changed and the camera is asked nothing. A failed read or save is logged and the
 carries on.
 
 The Engineer Console connects without any of this, so a camera met only through it has no
-device on the phone. The Dev Deployment Test runs the same steps 2 and 3 when Start is pressed on
+device on the phone. The Dev Deployment Test runs the same `resolveCamera` when Start is pressed on
 such a camera, and starts nothing if they give it no device (#480). Until then its deployment
 was saved with no camera: never uploaded, and never found again by the scanner or the test's
 Stop.

@@ -35,6 +35,7 @@ import { locationRefusal, personName } from '../../services/deploymentAccess'
 import { changedByText, currentFix, fixMessage, isFarFromStored, MOVED_CAMERA_METRES } from '../../utils/deploymentLocation'
 import { lastKnownPosition, MapPoint, pinnedLocation, StartLocation } from '../../utils/startLocation'
 import { logError } from '../../utils/logger'
+import { connectedPeripheralFor } from '../../services/cameraPeripheralMap'
 import type { RootStackParamList } from '../../navigation/types'
 
 interface Loaded {
@@ -122,7 +123,9 @@ export const DeploymentLocationScreen = () => {
         try {
             const point = pinnedLocation(fix ?? null, pin, moved)
             const corrected = await DeploymentService.correctLocation(loaded.deployment.id, user.id, point)
-            const peripheral = loaded.bluetoothId ? devices[loaded.bluetoothId] : undefined
+            // On an iPhone the peripheral id is its own, not the row's
+            // address, so the connected camera is found through its map (#685)
+            const peripheral = await connectedPeripheralFor(devices, loaded.deployment.deviceId, loaded.bluetoothId)
             const session = peripheral?.connected ? createBleSession(peripheral) : null
             const sent = await sendCorrectedGps(session, corrected, loaded.recordGpsInImages)
             if (sent.outcome === 'failed') {

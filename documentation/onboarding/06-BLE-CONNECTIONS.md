@@ -43,7 +43,9 @@ ever run.
   and the GPS check on a camera with an open deployment
   ([05](./05-DEVICE-FLOWS.md#the-cameras-gps-on-connection), #601).
 - iOS: `peripheral.id` is a phone-local CoreBluetooth UUID (never a MAC —
-  Android's id IS the MAC). Pending iOS connects never time out on their
+  Android's id IS the MAC). So it is never a camera's identity: an iPhone
+  works the address out from the DevEUI, and keeps its own id on the phone
+  ([05](./05-DEVICE-FLOWS.md#a-camera-this-phone-has-not-met), #685). Pending iOS connects never time out on their
   own; every connect must carry an app-side timeout AND a cancel
   (`BleManager.disconnect`) — `connectDevice` does this (13 s).
 - iOS silently drops write-without-response packets when its queue is full

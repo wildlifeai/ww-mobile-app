@@ -24,8 +24,7 @@ import {
 import ReferenceDataService from '../../../services/ReferenceDataService'
 import Device from '../../../database/models/Device'
 import Deployment from '../../../database/models/Deployment'
-import { DeviceService } from '../../../services/DeviceService'
-import { registerCamera, CANNOT_REGISTER_TITLE } from '../../../services/cameraRegistration'
+import { resolveCamera, findLocalCamera, CANNOT_REGISTER_TITLE, NO_ADDRESS_MESSAGE } from '../../../services/cameraRegistration'
 import { useBleSession } from '../../../hooks/useBleSession'
 import { commandRegistry } from '../../../ble/protocol/commandRegistry'
 import { useBleActions } from '../../../providers/BleEngineProvider'
@@ -259,7 +258,8 @@ export const useDevDeployment = ({
     // --- Load device from DB ---
     useEffect(() => {
         if (!deviceId) return
-        DeviceService.getDeviceByBluetoothId(deviceId).then(d => {
+        // On an iPhone the row holds the camera's address, not this id (#685)
+        findLocalCamera(deviceId).then(d => {
             if (d) setDevice(d)
         }).catch(e => logWarn('[DevDeploy] Device lookup failed:', e))
     }, [deviceId])
@@ -604,15 +604,17 @@ export const useDevDeployment = ({
         let cameraRow = device
         if (!cameraRow) {
             setSubmitting(true)
-            const registration = await registerCamera({
-                bluetoothId: bleDevice.id,
+            const registration = await resolveCamera({
+                peripheralId: bleDevice.id,
                 name: bleDevice.name || 'Unknown Device',
                 userId: user.id,
                 session: bleSession,
             })
             setSubmitting(false)
             if (registration.kind !== 'registered') {
-                Alert.alert(CANNOT_REGISTER_TITLE, 'This phone could not save a record of this camera, so nothing was started. Connect to it from the scanner, then try again.')
+                Alert.alert(CANNOT_REGISTER_TITLE, registration.kind === 'no_address'
+                    ? NO_ADDRESS_MESSAGE
+                    : 'This phone could not save a record of this camera, so nothing was started. Connect to it from the scanner, then try again.')
                 return
             }
             cameraRow = registration.device
