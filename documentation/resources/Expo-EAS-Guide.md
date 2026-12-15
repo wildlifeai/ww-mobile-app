@@ -57,7 +57,8 @@ Configured in `eas.json`:
 
 | Profile | Output | `EXPO_PUBLIC_SUPABASE_ENV` | Purpose |
 |---------|--------|---------------------------|---------|
-| `e2e` | APK (internal) | `cloud-dev` | CI builds, locally on the runner, for the Maestro flows; release-type so the bundle is in the APK |
+| `e2e` | APK (internal) | `cloud-dev` | CI builds, locally on the runner, for the Maestro flows; release-type so the bundle is in the APK; signed with a throwaway key, never the release one |
+| `e2e-staging` | as `staging` | `cloud-staging` | CI builds for a pull request into `main`; `staging` with the same throwaway key |
 | `development` | APK/IPA (internal) | *(unset — falls back to the local `.env`)* | Dev client for testing |
 | `staging` | APK/IPA (internal) | `cloud-staging` | Pre-production validation |
 | `preview` | APK/IPA (internal) | `cloud-dev` | Internal team testing |

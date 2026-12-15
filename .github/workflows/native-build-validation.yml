@@ -121,7 +121,7 @@ jobs:
           # until October 2026 was a development client: with no Metro server on
           # the runner every flow stopped at Expo's launcher (run 36836146016).
           if [[ "${{ github.base_ref }}" == "main" ]]; then
-            echo "profile=staging" >> $GITHUB_OUTPUT
+            echo "profile=e2e-staging" >> $GITHUB_OUTPUT
             echo "supabase_url=${{ secrets.EXPO_PUBLIC_SUPABASE_URL_STAG }}" >> $GITHUB_OUTPUT
             echo "supabase_anon_key=${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY_STAG }}" >> $GITHUB_OUTPUT
           else
@@ -149,6 +149,14 @@ jobs:
         with:
           path: ./app-debug.apk
           key: android-apk-${{ steps.config.outputs.profile }}-${{ steps.fingerprint.outputs.hash }}-${{ hashFiles('package-lock.json', 'app.config.ts', 'eas.json', 'patches/**') }}-${{ hashFiles('src/**', '!src/**/__tests__/**', '!src/**/*.test.*', 'assets/**', 'index.js', 'babel.config.js', 'metro.config.js', 'tsconfig.json') }}
+
+      # Both CI profiles sign with a key made for this run, never the release
+      # keystore: with remote credentials eas-cli downloads the release key into
+      # its job and, when the build fails, prints that job into this public log
+      # (run 49647289430, December 2026). Testing Guide, "What CI runs, and why".
+      - name: Make a throwaway signing key
+        if: needs.changes.outputs.native == 'true' && steps.cache-apk.outputs.cache-hit != 'true'
+        run: scripts/ci-throwaway-keystore.sh
 
       - name: Build Android APK (EAS Local)
         if: needs.changes.outputs.native == 'true' && steps.cache-apk.outputs.cache-hit != 'true'
