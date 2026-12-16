@@ -45,11 +45,15 @@ updates:
       - dependency-name: '@react-native-community/*'
       - dependency-name: 'react-native-reanimated'
       # Babel majors wait for Expo: babel-preset-expo (54 to 58) and @react-native/babel-preset
-      # still pull Babel 7 plugins that peer on @babel/core ^7, and babel-jest 29 calls the sync
+      # still pull Babel 7 plugins that peer on @babel/core ^7, and babel-jest calls the sync
       # loadPartialConfig that Babel 8 removed (#516). Drop this with the Expo SDK that moves.
       - dependency-name: '@babel/*'
         update-types: ['version-update:semver-major']
       # test-renderer's minor line follows React's (1.1 for React 19.1, 1.3 for 19.3), and React
       # moves only with the Expo SDK, so test-renderer moves with it (#543).
+      # async-storage is pinned by the Expo SDK (2.2.0 on SDK 55), so a major waits for the SDK that
+      # moves it; Expo Doctor fails on anything else (PR 678).
+      - dependency-name: '@react-native-async-storage/*'
+        update-types: ['version-update:semver-major']
       - dependency-name: test-renderer
         update-types: ['version-update:semver-major', 'version-update:semver-minor']
