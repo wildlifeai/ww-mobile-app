@@ -426,6 +426,10 @@ it") has the local commands for the gates.
 - `expo install` ignores `react-native-keyboard-controller` and `react-native-worklets`. They
   were installed newer than the SDK 54 list expected; since SDK 55 (#637) both are at the
   versions its list names, so the exclusion could go.
+- `expo install` also ignores `jest` and `@types/jest`. SDK 55's list names Jest 29 for
+  `jest-expo`, which this app does not use: the tests run on the `react-native` preset, on Jest 30.
+  `tsconfig.json` names `node` next to `jest` in `types`, because Jest 30's typings no longer pull
+  in the Node globals (`__dirname`, `Buffer`) that the tests use.
 - `@getquip/expo-nordic-dfu` 3.0.2, its latest, declares `expo ^54` as a peer. The `overrides`
   entry in `package.json` lets it install under SDK 55 (#637); drop it once a release names
   SDK 55, and bench a Bluetooth firmware update after either change.

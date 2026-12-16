@@ -164,7 +164,9 @@
     "install": {
       "exclude": [
         "react-native-keyboard-controller",
-        "react-native-worklets"
+        "react-native-worklets",
+        "jest",
+        "@types/jest"
       ]
     }
   }
