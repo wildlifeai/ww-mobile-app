@@ -349,10 +349,12 @@ native code, so a JS reload on an existing dev client is not enough.
    takes one package name and one SHA-1, so create one per package and signing key. The
    clients made on 4 December 2026 are listed in ww-backend's
    [GOOGLE_SIGN_IN.md](https://github.com/wildlifeai/ww-backend/blob/dev/documentation/resources/GOOGLE_SIGN_IN.md).
-   - `com.wildlife.wildlifewatcher` with the app signing key's SHA-1. The EAS keystore and
-     Play App Signing use the same key, so one client covers Play installs and EAS `preview`,
-     `staging` and `production` builds (`eas credentials -p android`, or Play Console, App
-     integrity, App signing).
+   - `com.wildlife.wildlifewatcher`, twice: once with the app signing key's SHA-1 (the
+     *Classical key* in Play Console, App integrity, App signing), which signs Play installs,
+     and once with the upload key's SHA-1 (`eas credentials -p android`), which signs EAS
+     `preview` and `staging` builds directly. Until December 2026 the two were one key, so one
+     client covered both; the key leaked through CI logs and was replaced by a Google-managed
+     signing key and a separate upload key.
    - `com.wildlife.wildlifewatcher.expo`, the debug package, with the SHA-1 of
      `android/app/debug.keystore` for local builds (`keytool -list -v -keystore
      android/app/debug.keystore -alias androiddebugkey -storepass android`). EAS `development`
