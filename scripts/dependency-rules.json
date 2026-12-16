@@ -1,17 +1,17 @@
 {
-  "description": "Dependency validation rules for Wildlife Watcher Expo SDK 54",
-  "lastUpdated": "2026-10-25T00:00:00+13:00",
+  "description": "Dependency validation rules for Wildlife Watcher Expo SDK 55",
+  "lastUpdated": "2026-12-16T00:00:00+13:00",
   "rules": {
     "expo": {
-      "required": "~54.0.0",
+      "required": "~55.0.0",
       "severity": "warning",
-      "reason": "Expo SDK 54 Migration",
-      "allowedRange": ">=54.0.0 <54.1.0"
+      "reason": "Expo SDK 55 (#637)",
+      "allowedRange": ">=55.0.0 <55.1.0"
     },
     "react-native": {
-      "required": "0.81.5",
+      "required": "0.83.10",
       "severity": "error",
-      "reason": "Expo SDK 54 compatibility requirement - must match exactly"
+      "reason": "Expo SDK 55 compatibility requirement - must match exactly"
     },
     "react-native-ble-manager": {
       "required": "11.3.2",
@@ -28,12 +28,12 @@
   },
   "blockedPackages": {},
   "overrideRequirements": {
-    "react": "19.1.0"
+    "react": "19.2.0"
   },
   "sdkCompatibility": {
-    "54": {
-      "expo-dev-client": "~6.0.20",
-      "react-native": "0.81.5"
+    "55": {
+      "expo-dev-client": "~55.0.41",
+      "react-native": "0.83.10"
     }
   },
   "validationSettings": {

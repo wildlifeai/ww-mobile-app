@@ -47,19 +47,19 @@ Expo SDK must match React Native version
 All Expo packages must match SDK version
 ```
 
-**Current state:** Expo SDK 54 / React Native 0.81.5
+**Current state:** Expo SDK 55 / React Native 0.83.10
 
 ### The Validation System's Purpose
 
 This system exists to **protect the dependency chain** by:
 
 1. **Version Locking**: Prevents accidental upgrades that break compatibility
-   - `react-native: 0.81.5` — must match Expo SDK 54
+   - `react-native: 0.83.10` — must match Expo SDK 55
    - `react-native-ble-manager: 11.3.2` — hardware interface
    - `react-native-bluetooth-state-manager: 1.3.5` — BLE state
 
 2. **Expo SDK Enforcement**: Keeps all Expo packages aligned
-   - `expo: ~54.0.0` — SDK version
+   - `expo: ~55.0.0` — SDK version
    - `expo-dev-client: ~6.0.20` — must match SDK (checked through `sdkCompatibility`)
 
 3. **Package Migration Guards**: Prevents reverting to bare RN packages
@@ -203,7 +203,7 @@ Severity levels:
 
 Choose severity (1-3): 2
 
-Reason for this rule (optional): Expo SDK 54 compatibility
+Reason for this rule (optional): Expo SDK 55 compatibility
 
 Is this package optional? (y/N): N
 
@@ -219,7 +219,7 @@ Is this package optional? (y/N): N
 
 ```json
 {
-  "description": "Dependency validation rules for Wildlife Watcher Expo SDK 54",
+  "description": "Dependency validation rules for Wildlife Watcher Expo SDK 55",
   "lastUpdated": "2025-12-24T00:30:00Z",
 
   "rules": {
@@ -278,7 +278,7 @@ Is this package optional? (y/N): N
 #### `error` - Blocks Installation (Critical Chain)
 - **Use when**: Package version is critical for Expo SDK / React Native compatibility
 - **Examples**:
-  - `react-native: 0.81.5` - **Must match Expo SDK 54**
+  - `react-native: 0.83.10` - **Must match Expo SDK 55**
 - **Behavior**: Validation fails (exit code 1) if version doesn't match
 - **Why**: Breaking these versions means **builds fail or hardware stops working**
 
@@ -305,11 +305,11 @@ When you intentionally use a different version than recommended:
 ```json
 {
   "expo": {
-    "required": "~54.0.0",
-    "installed": "54.0.32",
+    "required": "~55.0.0",
+    "installed": "55.0.32",
     "severity": "warning",
-    "reason": "54.0.32 is a compatible patch version within the ~54.0.0 range",
-    "allowedRange": ">=54.0.0 <54.1.0"
+    "reason": "55.0.32 is a compatible patch version within the ~55.0.0 range",
+    "allowedRange": ">=55.0.0 <55.1.0"
   }
 }
 ```
@@ -351,13 +351,13 @@ This pattern:
 ```
 🔍 Wildlife Watcher Dependency Validation v2
 
-📋 Using rules from: Dependency validation rules for Wildlife Watcher Expo SDK 54
+📋 Using rules from: Dependency validation rules for Wildlife Watcher Expo SDK 55
 
 📦 Validating package versions...
 
-✅ react-native@0.81.5 satisfies 0.81.5
-ℹ️  expo@54.0.32 - known deviation from ~54.0.0
-   Reason: 54.0.32 is a compatible patch version within the ~54.0.0 range
+✅ react-native@0.83.10 satisfies 0.83.10
+ℹ️  expo@55.0.32 - known deviation from ~55.0.0
+   Reason: 55.0.32 is a compatible patch version within the ~55.0.0 range
 
 🔒 Validating package overrides...
 
@@ -519,14 +519,14 @@ Add to `eas.json`:
 
 **Symptom**:
 ```
-❌ react-native@0.80.0 doesn't satisfy 0.81.5
-   Fix: Run 'npm install react-native@0.81.5'
+❌ react-native@0.80.0 doesn't satisfy 0.83.10
+   Fix: Run 'npm install react-native@0.83.10'
 ```
 
 **Solution**:
 ```bash
 # Follow the suggested fix
-npm install react-native@0.81.5
+npm install react-native@0.83.10
 
 # Or if it's an intentional deviation, document it
 npm run deps
@@ -615,9 +615,9 @@ npm install --save-dev package-name@^2.16.0
 ```json
 {
   "react-native": {
-    "required": "0.81.5",
+    "required": "0.83.10",
     "severity": "error",
-    "reason": "Expo SDK 54 compatibility requirement - must match exactly"
+    "reason": "Expo SDK 55 compatibility requirement - must match exactly"
   },
   "react-native-ble-manager": {
     "required": "11.3.2",
@@ -635,7 +635,7 @@ npm install --save-dev package-name@^2.16.0
 ### 2. Use Severity Based on the Dependency Chain
 
 **Error** — Part of the critical SDK compatibility chain:
-- `react-native: 0.81.5` — **Must match Expo SDK 54**
+- `react-native: 0.83.10` — **Must match Expo SDK 55**
 - Core Expo SDK packages that must match the SDK version
 
 **Warning** — BLE/DFU libraries and supporting packages:
@@ -656,11 +656,11 @@ npm install --save-dev package-name@^2.16.0
 ```json
 {
   "expo": {
-    "required": "~54.0.0",
-    "installed": "54.0.32",
+    "required": "~55.0.0",
+    "installed": "55.0.32",
     "severity": "warning",
-    "reason": "Compatible patch version within the ~54.0.0 range",
-    "allowedRange": ">=54.0.0 <54.1.0"
+    "reason": "Compatible patch version within the ~55.0.0 range",
+    "allowedRange": ">=55.0.0 <55.1.0"
   }
 }
 ```
@@ -758,7 +758,7 @@ npm run validate:deps
 ```json
 {
   "overrideRequirements": {
-    "react-native": "0.81.5",
+    "react-native": "0.83.10",
     "react-native-reanimated": "~4.1.1"
   }
 }
@@ -769,7 +769,7 @@ npm run validate:deps
 ```json
 {
   "overrides": {
-    "react-native": "0.81.5",
+    "react-native": "0.83.10",
     "react-native-reanimated": "~4.1.1"
   }
 }
@@ -786,9 +786,9 @@ The **Package Version Dependency Validation System** protects the Expo SDK compa
 ```
 BLE/DFU Libraries (react-native-ble-manager@11.3.2)
     ↓
-React Native 0.81.5
+React Native 0.83.10
     ↓
-Expo SDK 54
+Expo SDK 55
     ↓
 All other dependencies
 ```

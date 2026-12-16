@@ -14,7 +14,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     slug: 'ww-expo-poc',
     owner: 'wildlifeai',
     version: pkg.version,
-    newArchEnabled: true,
     scheme: 'wildlifewatcher',
     orientation: 'portrait',
     icon: './assets/icon.png', // Standard default
@@ -114,15 +113,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
                 "android": {
                     "compileSdkVersion": 36,
                     "targetSdkVersion": 36,
-                    "newArchEnabled": true,
                     "enableProguardInReleaseBuilds": true,
                     "enableShrinkResourcesInReleaseBuilds": true
                 },
                 "ios": {
                     "deploymentTarget": "17.0",
-                    "useFrameworks": "static",
-                    "newArchEnabled": true,
-                    "bridgeless": false
+                    "useFrameworks": "static"
                 }
             }
         ],
