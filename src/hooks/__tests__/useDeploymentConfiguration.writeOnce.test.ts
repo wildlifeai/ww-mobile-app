@@ -60,6 +60,15 @@ const PROJECTS: [string, DeploymentConfig][] = [
         lorawanRequired: true,
         lorawanPingMinutes: 60,
     }],
+    ['motion with the light-sensor IR flash and day/night switching', {
+        deploymentId: 'd',
+        captureMethod: 'activity',
+        flash: { flash_mode: 'light_sensor', flash_led: 'ir' } as any,
+        burst: { photos_per_trigger: 3, photo_interval_milliseconds: 1000 },
+        lorawanRequired: true,
+        lorawanPingMinutes: 240,
+        dayNightSwitching: true,
+    }],
     ['an unknown capture method', {
         deploymentId: 'd',
         captureMethod: 'unknown',
@@ -139,5 +148,28 @@ describe('configuredOps', () => {
 
         expect(configuredOps({ deploymentId: 'd', captureMethod: 'activity', lorawanRequired: true }, shortTable)
             .has(OP_PARAMETER.LORAWAN_PING_MINUTES)).toBe(false)
+    })
+})
+
+describe('day/night switching', () => {
+    it('leaves op26 on and the light checked every 30 min', async () => {
+        const camera = await resetThenConfigure(PROJECTS[2][1], true)
+
+        expect(camera.table[OP_PARAMETER.SLOT_SWITCH]).toBe('1')
+        expect(camera.table[OP_PARAMETER.AE_CHECK_INTERVAL]).toBe('30')
+    })
+
+    it('leaves the reset\'s op26 = 0 and op24 = 0 when the plan said off', async () => {
+        const camera = await resetThenConfigure({ ...PROJECTS[2][1], dayNightSwitching: false }, true)
+
+        expect(camera.table[OP_PARAMETER.SLOT_SWITCH]).toBe('0')
+        expect(camera.table[OP_PARAMETER.AE_CHECK_INTERVAL]).toBe('0')
+    })
+
+    it('writes op26 after everything else, so the camera cannot switch mid-configuration', async () => {
+        const camera = await resetThenConfigure(PROJECTS[2][1], true)
+        const written = opsWritten(camera.lines)
+
+        expect(written[written.length - 1]).toBe(OP_PARAMETER.SLOT_SWITCH)
     })
 })

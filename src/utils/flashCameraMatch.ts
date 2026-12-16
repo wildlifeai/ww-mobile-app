@@ -17,9 +17,11 @@
  *   night startles wildlife, and the colour camera that white light was for
  *   sat unused in the other slot.
  *
- * This module only reports. It never switches the slot: #304 deliberately
- * stopped the app moving the camera on its own, and a switch costs a reboot at
- * the next sleep. The operator decides.
+ * This module only reports. It never switches the slot itself. Since 15
+ * December 2026 a deployment turns the device's own day/night switching on
+ * for a light-sensor IR project on a camera with both images
+ * (`dayNightSwitch.ts`); the caller says so, and the colour camera is then
+ * fine by day.
  *
  * Raised by Charles Palmer, 9 September 2026 (#321).
  */
@@ -45,12 +47,19 @@ export type FlashCameraVerdict =
 export const checkFlashAgainstCamera = (
     project: ProjectFlashColumns | null | undefined,
     camera: CameraVariant,
+    /** op26 = 1 on the device: it changes camera with the light by itself */
+    dayNightSwitching = false,
 ): FlashCameraVerdict => {
     const { mode, led } = resolveProjectFlash(project)
 
     // No flash means nothing to match. The camera choice is still the
     // operator's, but it is not this check's business.
     if (mode === 'off') return { kind: 'ok' }
+
+    // With day/night switching on, a light-sensor IR flash fires only in the
+    // dark, and in the dark the device runs the black & white image. Either
+    // camera can be active at the start, and both are right (15 December 2026).
+    if (dayNightSwitching && mode === 'light_sensor' && led === 'ir') return { kind: 'ok' }
 
     if (camera === 'unknown') return { kind: 'unknown' }
 

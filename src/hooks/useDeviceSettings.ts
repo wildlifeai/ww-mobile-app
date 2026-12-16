@@ -202,6 +202,11 @@ export const FACTORY_DEFAULTS: Record<number, number> = {
     // the colour slot overnight, and the IR flash only helps the mono one. Pick
     // the camera for the site on the device screen until the day/night choice
     // becomes a project setting the way the flash did (#282).
+    //
+    // Since 15 December 2026 it is one, carried by the flash columns: a
+    // light-sensor IR project on a camera holding both images gets op26 = 1
+    // and op24 = 30 written after this reset (`dayNightSwitch.ts`). This
+    // default stays 0 for every other camera.
     [OP_PARAMETER.SLOT_SWITCH]: 0,
     [OP_PARAMETER.WB_RED_GAIN]: 286,
     [OP_PARAMETER.WB_BLUE_GAIN]: 326,

@@ -178,7 +178,7 @@ BLE initialization happens **upstream** in the Scanner connection flow, and the 
 > phone's own record; an open deployment the phone does not hold is asked of the server when
 > the user taps Start Monitoring (#448, below).
 
-**The factory reset happens once, in the Start Monitoring pipeline** (`pipeline.resetOps`, step 5 below), after the user has decided to deploy. It is the guarantee that nothing leaks from a previous deployment or an Engineer Console session (test-mode bits, extended inactivity timeout, flash overrides, intervals). A refused write there aborts the deployment; it is not a warning. The reset writes `FACTORY_DEFAULTS`, which since #304 holds `SLOT_SWITCH` (OP 26) = 0 and `AE_CHECK_INTERVAL` (OP 24) = 0, so **a deployment stays on the camera it started on** and schedules no periodic light wake. It was the other way round until then, and every camera the app had touched switched images on the light verdict. Choosing the camera for a site is manual until that becomes a project setting. See [Light-Sensor.md](../resources/Light-Sensor.md).
+**The factory reset happens once, in the Start Monitoring pipeline** (`pipeline.resetOps`, step 5 below), after the user has decided to deploy. It is the guarantee that nothing leaks from a previous deployment or an Engineer Console session (test-mode bits, extended inactivity timeout, flash overrides, intervals). A refused write there aborts the deployment; it is not a warning. The reset writes `FACTORY_DEFAULTS`, which since #304 holds `SLOT_SWITCH` (OP 26) = 0 and `AE_CHECK_INTERVAL` (OP 24) = 0, so **a deployment stays on the camera it started on** and schedules no periodic light wake. It was the other way round until then, and every camera the app had touched switched images on the light verdict. Since 15 December 2026 the one exception is a project whose flash is the light sensor with the IR LED, on a camera whose `AI slots` shows both images: the configuration writes OP 26 = 1 and OP 24 = 30 after the reset, so the camera runs black & white with the IR flash at night and colour by day (`dayNightSwitch.ts`). See [Light-Sensor.md](../resources/Light-Sensor.md).
 
 On this screen:
 - `isInitializing` is hardcoded to `false` (initialization is already complete)
@@ -273,8 +273,8 @@ When the user taps "Start Monitoring", `handleStartDeployment` in `useStartDeplo
 > Since #321 the step also reads `AI slots` and compares the project's flash LED against the
 > camera in the active slot. An IR flash in front of the RP3 colour camera is invisible to it,
 > because of the IR-cut filter, so the LED drains the battery and the night frames are black.
-> It **warns and never switches the slot**: #304 deliberately stopped the app moving the camera
-> on its own, and a switch costs a reboot at the next sleep. The operator decides.
+> It **warns and never switches the slot** itself. With day/night switching on, a light-sensor
+> IR flash is right on either camera, and nothing is said.
 >
 > Every line the progress dialog shows also goes to the logger, prefixed `[DeploymentLog]`. The dialog auto-transitions to the live monitor when the deployment finishes, so this is the only copy that survives a field report or a bench capture. A clean finish shows only the tick and the title; a finish with more to say, such as a camera that did not answer while a deployment ends, keeps the step and the log (#575).
 

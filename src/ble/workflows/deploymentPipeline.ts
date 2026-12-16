@@ -622,6 +622,8 @@ export interface PipelineDeviceConfig {
     lorawanRequired?: boolean
     /** The project's check-in period for op32 (#551) */
     lorawanPingMinutes?: number
+    /** op26 = 1 and op24, when `planDayNight` turned day/night switching on. Omitted leaves the reset's 0. */
+    dayNightSwitching?: boolean
 }
 
 /** The same config in the terms `useDeploymentConfiguration` writes from */
@@ -644,6 +646,7 @@ function toDeploymentConfig(config: PipelineDeviceConfig): DeploymentConfig {
         detectionThreshold: config.detectionThreshold ?? undefined,
         lorawanRequired: config.lorawanRequired,
         lorawanPingMinutes: config.lorawanPingMinutes,
+        dayNightSwitching: config.dayNightSwitching,
     }
 }
 
@@ -682,6 +685,7 @@ export async function configureDevice(
     // its interval, a single picture keeps the usual 1000 ms (#317)
     if (config.burst !== undefined) addLog(describeProjectBurst(config.burst, config.recordRawBmp))
     if (config.detectionThreshold !== undefined) addLog(describeDetectionThreshold(config.detectionThreshold))
+    if (config.dayNightSwitching) addLog('Day/night switching: on. Black & white with IR flash at night, colour by day.')
     addLog('Device configuration successful')
     log('[Deployment] Device configuration successful')
 }
