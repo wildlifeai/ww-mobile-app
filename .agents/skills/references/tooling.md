@@ -50,6 +50,11 @@ shell boundary, and none of them reproduced in a Linux container.
   fails if it holds no `<testcase>`. Apply the same guard to any runner you add: count what
   ran, not whether the command exited. A Maestro flow names its package as `appId: ${APP_ID}`,
   never a fixed one: CI installs the release package, a local debug build the `.expo` one.
+- **A CI build never gets the release keystore.** With remote credentials, `eas build --local`
+  pulls the keystore and its password into its job, and a failed build prints that job into the
+  public Actions log (December 2026, six runs). The `e2e` and `e2e-staging` profiles use
+  `credentialsSource: local` and a per-run key from `scripts/ci-throwaway-keystore.sh`; keep any
+  new CI profile the same; `tests/unit/ciSigning.test.ts` fails if one does not.
 - **A development client proves nothing in CI.** It carries no JavaScript, so without a Metro
   server every flow stops at Expo's "Development servers" launcher, and a smoke that only
   launches reads green (run 36836146016, 1 October 2026). CI builds the release-type `e2e`
