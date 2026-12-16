@@ -48,6 +48,7 @@ Two house rules an agent must follow here:
 > This project has **STRICT** version requirements to avoid compilation errors (specifically `Unresolved reference 'extensions'`).
 >
 > - **Gradle**: Must be **9.0.0** (Configured in `android/gradle/wrapper/gradle-wrapper.properties`).
+> - Gradle 9 removed `jcenter()`. `react-native-ble-manager` 11.7.0 still called it, so `patches/react-native-ble-manager+11.7.0.patch` swaps it for `mavenCentral()`; drop the patch when the library is upgraded.
 > - **Kotlin**: Version is managed by Expo autolinking (currently **2.1.20**), do NOT manually override in `build.gradle` unless necessary.
 > - **React Native**: **0.83.10**
 > - **React**: **19.2.0**
