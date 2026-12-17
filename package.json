@@ -115,7 +115,7 @@
     "@types/react-native-vector-icons": "^6.4.18",
     "babel-jest": "^30.5.2",
     "eslint": "^8.19.0",
-    "eslint-config-prettier": "^8.10.2",
+    "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-react": "^7.37.5",
     "husky": "^9.1.7",
     "jest": "^30.5.2",
