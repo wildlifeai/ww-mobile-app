@@ -7,6 +7,9 @@ CREATE TABLE ai_model_organisation (
   PRIMARY KEY (organisation_id, model_id)
 );
 
+-- Deleting a model removes its rows here (#350); the primary key starts with organisation_id.
+CREATE INDEX idx_ai_model_organisation_model_id ON ai_model_organisation (model_id);
+
 COMMENT ON TABLE ai_model_organisation IS 'Junction table for AI model-to-organisation assignments (supports future multi-org model sharing)';
 COMMENT ON COLUMN ai_model_organisation.organisation_id IS 'Organisation with access to this model';
 COMMENT ON COLUMN ai_model_organisation.model_id IS 'AI model available to this organisation';

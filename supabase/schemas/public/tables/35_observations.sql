@@ -43,7 +43,7 @@ CREATE TABLE observations (
   source_model_id uuid REFERENCES ai_models (id) ON DELETE SET NULL,
   source_model_version text,
   -- Provenance (traceable lineage)
-  source_type text CHECK (source_type IS NULL OR (source_type IN ('ai', 'human', 'imported', 'consensus'))),
+  source_type text CHECK (source_type IS NULL OR (source_type IN ('ai', 'human', 'imported', 'consensus', 'inaturalist'))),
   taxon_id uuid REFERENCES taxa (id) ON DELETE SET NULL,
   vernacular_name text,
   -- Embedding provenance (Wildlife Brain): links a label back to the run and
@@ -51,20 +51,20 @@ CREATE TABLE observations (
   cluster_id int, -- HDBSCAN label this observation was confirmed from (NULL for non-cluster labels)
   embedding_run_id uuid REFERENCES embedding_runs (id) ON DELETE SET NULL,
   -- Per-observation rendition: this detection's bbox cropped from the frame
-  -- (Supabase Storage, media-renditions bucket). Complements the single hero
+  -- (the website's S3 bucket, behind CloudFront). Complements the single hero
   -- crop on media_assets.animal_crop_url so multi-animal frames get one crop per
   -- box. NULL for whole-image/blank observations or until the crop pipeline runs.
   crop_url text,
   -- For source_type='ai': which AI layer produced the row. 'edge' = the camera's
   -- on-device model (ingested from EXIF UserComment); 'cloud' = the website
-  -- pipeline (SpeciesNet/BioCLIP). NULL for human/imported/consensus rows.
+  -- pipeline (SpeciesNet/BioCLIP). NULL for every other source_type.
   ai_origin text CHECK (ai_origin IS NULL OR (ai_origin IN ('edge', 'cloud'))),
   CONSTRAINT fk_observations_media
     FOREIGN KEY (media_id, deployment_id)
-    REFERENCES media (id, deployment_id) ON DELETE SET NULL,
+    REFERENCES media (id, deployment_id) ON DELETE SET NULL (media_id),
   CONSTRAINT fk_observations_event
     FOREIGN KEY (observation_event_id, deployment_id)
-    REFERENCES observation_events (id, deployment_id) ON DELETE SET NULL,
+    REFERENCES observation_events (id, deployment_id) ON DELETE SET NULL (observation_event_id),
   CONSTRAINT chk_bbox_complete CHECK (
     (bbox_x IS NULL AND bbox_y IS NULL AND bbox_w IS NULL AND bbox_h IS NULL)
     OR (bbox_x IS NOT NULL AND bbox_y IS NOT NULL AND bbox_w IS NOT NULL AND bbox_h IS NOT NULL)
@@ -85,6 +85,16 @@ CREATE INDEX idx_observations_media_id ON observations (media_id);
 CREATE INDEX idx_observations_event_id ON observations (observation_event_id);
 CREATE INDEX idx_observations_taxon_id ON observations (taxon_id);
 CREATE INDEX idx_observations_deleted_at ON observations (deleted_at);
+-- Foreign keys whose parent is deleted (#350): the delete finds the rows to clear or remove
+-- through these. Partial where the column is mostly empty, which the lookup's = still uses.
+CREATE INDEX idx_observations_annotator_id ON observations (annotator_id) WHERE annotator_id IS NOT NULL;
+CREATE INDEX idx_observations_reviewer_id ON observations (reviewer_id) WHERE reviewer_id IS NOT NULL;
+CREATE INDEX idx_observations_source_model_id ON observations (source_model_id) WHERE source_model_id IS NOT NULL;
+CREATE INDEX idx_observations_embedding_run_id ON observations (embedding_run_id) WHERE embedding_run_id IS NOT NULL;
+-- One live iNaturalist community identification per photo, so the website's sync updates it
+-- and never adds a second (#435).
+CREATE UNIQUE INDEX uq_observations_inaturalist_media ON observations (media_id)
+WHERE source_type = 'inaturalist' AND deleted_at IS NULL;
 
 COMMENT ON TABLE observations IS 'Unified table for image-level detections (observation_level=media) and ecologically grouped events (observation_level=event). Collapses previous detections and observations tables to conform to CamtrapDP.';
 COMMENT ON COLUMN observations.deployment_id IS 'Deployment of interest (CamtrapDP deploymentID).';
@@ -94,9 +104,9 @@ COMMENT ON COLUMN observations.observation_level IS 'Discriminating level: media
 COMMENT ON COLUMN observations.observation_type IS 'Category classification: animal, human, vehicle, blank, or unknown.';
 COMMENT ON COLUMN observations.taxon_id IS 'Link to taxonomical reference table.';
 COMMENT ON COLUMN observations.scientific_name IS 'Denormalised scientific name (e.g. Apteryx mantelli) for direct CamtrapDP compatibility.';
-COMMENT ON COLUMN observations.crop_url IS 'Per-observation bounding-box crop in Supabase Storage (media-renditions bucket). One crop per detection, complementing media_assets.animal_crop_url (the single hero crop). NULL for whole-image/blank observations.';
+COMMENT ON COLUMN observations.crop_url IS 'Per-observation bounding-box crop in the website''s S3 bucket, served through CloudFront. One crop per detection, complementing media_assets.animal_crop_url (the single hero crop). NULL for whole-image/blank observations.';
 COMMENT ON COLUMN observations.vernacular_name IS 'Denormalised common name (e.g. North Island Brown Kiwi).';
-COMMENT ON COLUMN observations.source_type IS 'Indicates whether the label came from AI, human review, imported packages, or consensus voting.';
+COMMENT ON COLUMN observations.source_type IS 'Where the label came from: ai, human, imported (a CamtrapDP import), consensus (the evidence-fusion row), or inaturalist (the research-grade community identification of the photo''s published iNaturalist observation, written by ww-website, one live row per photo, never a human verdict and left out of every count, #435).';
 COMMENT ON COLUMN observations.ai_origin IS 'AI layer that produced an ai-sourced row: edge (camera on-device model, via EXIF) or cloud (website SpeciesNet/BioCLIP pipeline). NULL for non-AI rows.';
 COMMENT ON COLUMN observations.source_model_id IS 'AI model reference if generated automatically.';
 COMMENT ON COLUMN observations.annotator_id IS 'Authenticating user ID who labeled this record.';

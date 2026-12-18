@@ -12,7 +12,7 @@
 import { appSchema, tableSchema } from '@nozbe/watermelondb'
 
 export default appSchema({
-    version: 413,
+    version: 414,
     tables: [
         tableSchema({
             name: 'account_deletion_requests',
@@ -374,6 +374,7 @@ export default appSchema({
             columns: [
                 { name: 'bluetooth_id', type: 'string', isIndexed: true },
                 { name: 'device_eui', type: 'string', isOptional: true },
+                { name: 'merged_into', type: 'string', isOptional: true, isIndexed: true },
                 { name: 'name', type: 'string' },
                 // System & Sync Fields
                 { name: 'created_at', type: 'number' },

@@ -47,7 +47,8 @@ BEGIN
     WHERE m.uploaded_by = me AND m.deleted_at IS NULL
   ) usage
   CROSS JOIN (
-    SELECT COALESCE(pg_catalog.sum(EXTRACT(EPOCH FROM (ar.completed_at - ar.started_at))), 0)::bigint AS seconds
+    -- GPU seconds the cluster measured (#417), as admin_user_usage counts them.
+    SELECT COALESCE(pg_catalog.round(pg_catalog.sum(ar.gpu_seconds)), 0)::bigint AS seconds
     FROM public.annotation_runs ar
     WHERE ar.created_by = me AND ar.run_type = 'ai_inference' AND ar.completed_at IS NOT NULL
   ) compute
