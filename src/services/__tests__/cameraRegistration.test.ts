@@ -56,7 +56,10 @@ const mockServerDevice = { id: SERVER, bluetooth_id: 'D4:5E:01:02:03:04', name: 
 const mockPushes: any[] = []
 // The phone has no signal: every push_changes call fails before the server
 let mockNetworkDown = false
+// A test's own server, in place of the one below
+let mockPushHandler: ((changes: any) => any) | null = null
 const mockPush = (changes: any) => {
+	if (mockPushHandler) return mockPushHandler(changes)
 	if (mockNetworkDown) return { data: null, status: 0, error: { message: 'TypeError: Network request failed' } }
 	if (changes.devices.created.length > 0) {
 		return { data: null, status: 409, error: {
@@ -115,6 +118,7 @@ beforeEach(async () => {
 	await database.write(() => database.unsafeResetDatabase())
 	mockPushes.length = 0
 	mockNetworkDown = false
+	mockPushHandler = null
 	mockDevicesOnServer = [mockServerDevice]
 	jest.spyOn(ProjectService, 'getProjectById').mockResolvedValue(null)
 	jest.spyOn(SupabaseSyncService, 'requestSync').mockImplementation(() => {})
@@ -149,6 +153,81 @@ it('swaps a local device for the server one in one write, and pushes its deploym
 	expect(JSON.parse(deploymentCreate.payload).device_id).toBe(SERVER)
 	expect(deploymentCreate.status).toBe('synced')
 	expect(mockPushes.flatMap((changes) => changes.deployments.created.map((row: any) => row.device_id))).toEqual([SERVER])
+})
+
+describe('a deployment refused because the server lost its camera (#294, #702)', () => {
+	const refusedForCamera = { data: null, status: 409, error: {
+		code: '23503', message: 'insert or update on table "deployments" violates foreign key constraint "deployments_device_id_fkey"' } }
+	const saved = { data: { processed: 1, conflicts: [] }, error: null, status: 200 }
+	// The camera ids the server holds, none until a CREATE lands
+	let onServer: Set<string>
+	let deviceAnswer: (() => any) | null
+	const sentTables = () => mockPushes.map((changes) =>
+		['devices', 'deployments'].filter((table) => changes[table].created.length > 0).join('+'))
+
+	// A camera this phone registered long ago, and a deployment started on it
+	const deployOnLostCamera = async () => {
+		const device = await database.write(() => database.get<Device>('devices').create((d) => {
+			d.bluetoothId = 'D4:5E:01:02:03:04'
+			d.name = 'WILD-LENT'
+		}))
+		const deployment = await DeploymentService.createDeployment({
+			name: 'Ridge', projectId: PROJECT, deviceId: device.id, setupBy: ME, locationName: 'Ridge track',
+		})
+		return { device, deployment }
+	}
+
+	beforeEach(() => {
+		mockDevicesOnServer = []
+		onServer = new Set()
+		deviceAnswer = null
+		mockPushHandler = (changes) => {
+			if (changes.devices.created.length > 0) {
+				if (deviceAnswer) return deviceAnswer()
+				changes.devices.created.forEach((row: any) => onServer.add(row.id))
+				return saved
+			}
+			if (changes.deployments.created.some((row: any) => !onServer.has(row.device_id))) return refusedForCamera
+			return saved
+		}
+	})
+
+	it('sends the camera record and the deployment again in the same sync', async () => {
+		const { device, deployment } = await deployOnLostCamera()
+
+		await expect((SupabaseSyncService as any).uploadOutbox(ME)).resolves.toBeUndefined()
+
+		expect(sentTables()).toEqual(['deployments', 'devices', 'deployments'])
+		const [deviceCreate] = await outbox('devices')
+		expect(deviceCreate.recordId).toBe(device.id)
+		expect(deviceCreate.status).toBe('synced')
+		const [deploymentCreate] = await outbox('deployments')
+		expect(deploymentCreate.recordId).toBe(deployment.id)
+		expect(deploymentCreate.status).toBe('synced')
+	})
+
+	it('leaves the deployment for the next sync when the camera record is refused too', async () => {
+		await deployOnLostCamera()
+		deviceAnswer = () => ({ data: null, status: 403, error: { code: '42501', message: 'new row violates row-level security policy' } })
+
+		await expect((SupabaseSyncService as any).uploadOutbox(ME)).rejects.toThrow('deployments: 1 refused by the server (23503')
+
+		expect(sentTables()).toEqual(['deployments', 'devices'])
+		expect((await outbox('deployments'))[0].status).toBe('failed')
+		expect((await outbox('devices'))[0].status).toBe('refused')
+	})
+
+	it('tries the deployment once more only, when the server still refuses it', async () => {
+		await deployOnLostCamera()
+		mockPushHandler = (changes) => (changes.devices.created.length > 0 ? saved : refusedForCamera)
+
+		await expect((SupabaseSyncService as any).uploadOutbox(ME)).rejects.toThrow('deployments: 1 refused by the server (23503')
+
+		expect(sentTables()).toEqual(['deployments', 'devices', 'deployments'])
+		expect((await outbox('deployments'))[0].status).toBe('failed')
+		// No second copy of the camera's CREATE
+		expect(await outbox('devices')).toHaveLength(1)
+	})
 })
 
 describe('resolveCamera on Android, shared by the scanner and the Dev Deployment Test (#480, #685)', () => {

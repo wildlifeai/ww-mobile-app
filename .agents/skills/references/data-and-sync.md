@@ -138,7 +138,8 @@ version for humans is
   Do not queue a device `CREATE` with a deployment again: the one `createDeployment` queued
   from 5 September 2026 was refused `42501` for any camera of another organisation, and showed
   in Settings as a refused "New camera" once per deployment. A device whose `CREATE` is truly
-  missing is healed by the `23503` path a sync later (#294).
+  missing is healed by the `23503` path in the same push (#294, #702): its `CREATE` is
+  queued, sent at once, and the deployments retried once, with no heal on that retry.
 - **A refused table must not stop the others (#287).** `uploadOutbox` pushes each table in
   that order but never breaks the chain: a refused multi-record call is retried record by
   record, and only a deployment whose parent the server does not have waits. Every
