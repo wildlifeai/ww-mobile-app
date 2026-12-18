@@ -47,6 +47,8 @@ describe('useDeploymentConfiguration configureFlash', () => {
 
         expect(session.lines).toContain(`AI setop ${OP_PARAMETER.FLASH_LED} 2`)
         expect(session.lines).toContain(`AI setop ${OP_PARAMETER.FLASH_MODE} 1`)
+        // and the light check timer, so a quiet camera notices dusk (18 December 2026)
+        expect(session.lines).toContain(`AI setop ${OP_PARAMETER.AE_CHECK_INTERVAL} 30`)
     })
 
     it('writes the time-of-day window as UTC minutes', async () => {
@@ -70,6 +72,7 @@ describe('useDeploymentConfiguration configureFlash', () => {
         const ops = opsAfterReset()
         ops[OP_PARAMETER.FLASH_LED] = '2'
         ops[OP_PARAMETER.FLASH_MODE] = '1'
+        ops[OP_PARAMETER.AE_CHECK_INTERVAL] = '30'
 
         await (await configureFlash())(session, { flash_mode: 'light_sensor', flash_led: 'ir' }, ops)
 

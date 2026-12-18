@@ -53,11 +53,17 @@ that clause is not reproduced. In practice a railed frame scores dark on the mea
 |---|---|---|
 | 13 | `FLASH_LED` | 0 off, 1 visible, 2 IR. Non-zero makes the light check run on captures. **The LED has to suit the active camera**, see below |
 | 23 | `AE_DARK_THRESHOLD` | Mean-rule threshold. Ships at 65. **Ignored by the gain-based algorithm** |
-| 24 | `AE_CHECK_INTERVAL` | Minutes between periodic checks while asleep. 0 disables. A deployment writes 0, or 30 when it turns day/night switching on |
+| 24 | `AE_CHECK_INTERVAL` | Minutes between periodic checks while asleep. 0 disables. A deployment writes 30 for a light-sensor flash project and 0 for every other mode (18 December 2026) |
 | 25 | `AE_FLASH_STATE` | The last decision. **Runtime state, not a setting** |
 | 26 | `SLOT_SWITCH` | 1 = switch camera image automatically on the decision. **0 by default since #304, 1 for a light-sensor IR project on a camera with both images** |
 
 > [!IMPORTANT]
+> **Since 18 December 2026 a light-sensor project also gets the periodic check, every 30
+> minutes.** The firmware arms the night IR for motion frames only after a DARK check, and
+> checks only after a photo or on this timer. With the timer off, a quiet camera at dusk keeps
+> its BRIGHT verdict, its motion sensor stays unlit, nothing triggers and no check ever follows.
+> The interval is `LIGHT_CHECK_INTERVAL_MINUTES` in `projectFlash.ts`, written by `flashUpdates`.
+>
 > **A deployed camera runs no light check unless its project asks for one.** Since #304 the
 > app's `FACTORY_DEFAULTS` hold op26 = 0 and op24 = 0, and every deployment diff-writes them,
 > so `lightSensor_isRequired()` is false unless the project's flash mode is 1 (AE). Automatic

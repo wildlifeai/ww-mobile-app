@@ -6,7 +6,7 @@ import { commandRegistry } from '../ble/protocol/commandRegistry'
 import { OP_PARAMETER } from './useDeviceSettings'
 import { DEFAULT_LORAWAN_PING_MINUTES } from '../utils/projectLorawanPing'
 import { log, logError, logWarn } from '../utils/logger'
-import { describeProjectFlash, ProjectFlashColumns, resolveProjectFlashOps } from '../utils/projectFlash'
+import { describeProjectFlash, FLASH_MODE_OP_VALUE, LIGHT_CHECK_INTERVAL_MINUTES, ProjectFlashColumns, resolveProjectFlashOps } from '../utils/projectFlash'
 import { DEPLOYMENT_INTERVAL_BEFORE_DPD_MS, ProjectBurstColumns, resolveProjectBurstOps } from '../utils/projectBurst'
 import { describeDetectionThreshold, ProjectDetectionThresholdColumns, resolveModelThresholdOp } from '../utils/projectDetectionThreshold'
 import { formatGPSString } from '../utils/gpsUtils'
@@ -14,7 +14,7 @@ import { keepAwake } from '../ble/session/keepAwake'
 import { flashHold } from '../ble/session/flashHold'
 import { flashLedHold } from '../ble/session/flashLedHold'
 import { forgetCapturePause } from '../ble/session/capturePause'
-import { dayNightUpdates, DAY_NIGHT_CHECK_INTERVAL_MINUTES } from '../utils/dayNightSwitch'
+import { dayNightUpdates } from '../utils/dayNightSwitch'
 
 
 export interface DeploymentConfig {
@@ -128,20 +128,30 @@ export const captureMethodUpdates = (config: DeploymentConfig): OpUpdate[] | nul
 }
 
 /**
- * The project's capture flash as op writes: op13 FLASH_LED, then op34 to op36.
- * Firmware older than ae_review has no op34 to op36, where the setop would
- * bounce off its bounds check: op13 alone still chooses the LED there, and the
- * light verdict in op25 plays the part of the mode.
+ * The project's capture flash as op writes: op13 FLASH_LED, then op34 to op36,
+ * then op24 for the light sensor mode. Firmware older than ae_review has no
+ * op34 to op36, where the setop would bounce off its bounds check: op13 alone
+ * still chooses the LED there, and the light verdict in op25 plays the part of
+ * the mode.
+ *
+ * The light sensor mode also turns on the periodic light check (op24,
+ * `LIGHT_CHECK_INTERVAL_MINUTES`), which the reset leaves at 0. Without it a
+ * quiet camera at dusk never takes the reading that arms its night IR (18
+ * December 2026). Every other mode keeps the reset's 0.
  */
 export const flashUpdates = (flash: ProjectFlashColumns, currentOps: string[]): OpUpdate[] => {
     const { mode, led, windowStart, windowMinutes } = resolveProjectFlashOps(flash)
+    if (currentOps.length <= OP_PARAMETER.FLASH_TOD_DURATION) return [{ index: OP_PARAMETER.FLASH_LED, value: led }]
     const updates: OpUpdate[] = [
         { index: OP_PARAMETER.FLASH_LED, value: led },
         { index: OP_PARAMETER.FLASH_MODE, value: mode },
         { index: OP_PARAMETER.FLASH_TOD_START, value: windowStart },
         { index: OP_PARAMETER.FLASH_TOD_DURATION, value: windowMinutes },
     ]
-    return currentOps.length > OP_PARAMETER.FLASH_TOD_DURATION ? updates : updates.slice(0, 1)
+    if (mode === FLASH_MODE_OP_VALUE.light_sensor) {
+        updates.push({ index: OP_PARAMETER.AE_CHECK_INTERVAL, value: LIGHT_CHECK_INTERVAL_MINUTES })
+    }
+    return updates
 }
 
 /** The project's burst as op writes: op5, op6 and op8, in that order (see `configureBurst`) */
@@ -441,7 +451,7 @@ export const useDeploymentConfiguration = () => {
             // check (op24), when the caller's plan turned it on. Last, so the
             // camera cannot switch image while the earlier writes go out.
             if (config.dayNightSwitching) {
-                log(`[DeployConfig] Day/night switching on, light checked every ${DAY_NIGHT_CHECK_INTERVAL_MINUTES} min (op26 1, op24 ${DAY_NIGHT_CHECK_INTERVAL_MINUTES})`)
+                log('[DeployConfig] Day/night switching on (op26 1); the light-sensor flash above set the light check timer')
                 await applyUpdates(session, dayNightUpdates(true, currentOps), currentOps)
             }
 

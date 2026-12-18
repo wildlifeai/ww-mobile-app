@@ -57,11 +57,9 @@ describe('planDayNight', () => {
 })
 
 describe('dayNightUpdates', () => {
-    it('writes op24 then op26 when on', () => {
-        expect(dayNightUpdates(true, fullTable)).toEqual([
-            { index: OP_PARAMETER.AE_CHECK_INTERVAL, value: DAY_NIGHT_CHECK_INTERVAL_MINUTES },
-            { index: OP_PARAMETER.SLOT_SWITCH, value: 1 },
-        ])
+    it('writes op26 alone when on: the light-sensor flash writes op24', () => {
+        expect(dayNightUpdates(true, fullTable)).toEqual([{ index: OP_PARAMETER.SLOT_SWITCH, value: 1 }])
+        expect(DAY_NIGHT_CHECK_INTERVAL_MINUTES).toBe(30)
     })
 
     it('writes nothing when off, or on firmware without op26', () => {

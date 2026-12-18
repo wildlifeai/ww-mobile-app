@@ -17,6 +17,17 @@
  * gates the STROBE-driven IR for motion frames, blind at night (#282).
  */
 
+/**
+ * Minutes between the camera's periodic light checks (op24) for a project
+ * whose flash is the light sensor. The firmware checks the light only after a
+ * photo and on this timer, and it arms the IR for motion frames only once a
+ * check has said DARK. With no timer, a quiet site at dusk keeps the last
+ * BRIGHT verdict, motion detection stays unlit, nothing triggers and no check
+ * follows: the camera never notices the night. Victor chose 30 minutes on 18
+ * December 2026: about 48 short wakes a day.
+ */
+export const LIGHT_CHECK_INTERVAL_MINUTES = 30
+
 /** `projects.flash_mode`, the check constraint's four values. */
 export type ProjectFlashMode = 'off' | 'light_sensor' | 'always_on' | 'time_of_day'
 

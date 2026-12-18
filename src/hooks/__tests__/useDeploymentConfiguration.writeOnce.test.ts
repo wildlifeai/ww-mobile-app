@@ -1,6 +1,6 @@
 import { renderHook } from '@testing-library/react-native'
 
-import { configuredOps, DeploymentConfig, useDeploymentConfiguration } from '../useDeploymentConfiguration'
+import { configuredOps, DeploymentConfig, flashUpdates, useDeploymentConfiguration } from '../useDeploymentConfiguration'
 import { FACTORY_DEFAULTS, OP_PARAMETER } from '../useDeviceSettings'
 import { executeResetToDefaults } from '../../ble/workflows/resetToDefaults'
 import { createBleSession } from '../../ble/session/createBleSession'
@@ -159,11 +159,11 @@ describe('day/night switching', () => {
         expect(camera.table[OP_PARAMETER.AE_CHECK_INTERVAL]).toBe('30')
     })
 
-    it('leaves the reset\'s op26 = 0 and op24 = 0 when the plan said off', async () => {
+    it('leaves the reset\'s op26 = 0 when the plan said off, with the light-sensor timer still on', async () => {
         const camera = await resetThenConfigure({ ...PROJECTS[2][1], dayNightSwitching: false }, true)
 
         expect(camera.table[OP_PARAMETER.SLOT_SWITCH]).toBe('0')
-        expect(camera.table[OP_PARAMETER.AE_CHECK_INTERVAL]).toBe('0')
+        expect(camera.table[OP_PARAMETER.AE_CHECK_INTERVAL]).toBe('30')
     })
 
     it('writes op26 after everything else, so the camera cannot switch mid-configuration', async () => {
@@ -171,5 +171,35 @@ describe('day/night switching', () => {
         const written = opsWritten(camera.lines)
 
         expect(written[written.length - 1]).toBe(OP_PARAMETER.SLOT_SWITCH)
+    })
+})
+
+describe('the light check timer (op24)', () => {
+    const fullTable = leftByLastDeployment()
+
+    // 18 December 2026: the firmware checks the light only after a photo and
+    // on this timer, and arms the night IR for motion only after a DARK check.
+    // Without the timer a quiet camera at dusk never notices the night.
+    it('is 30 min for a light-sensor flash, without day/night switching too', async () => {
+        const config: DeploymentConfig = {
+            deploymentId: 'd',
+            captureMethod: 'activity',
+            flash: { flash_mode: 'light_sensor', flash_led: 'white' } as any,
+        }
+        const camera = await resetThenConfigure(config, true)
+
+        expect(camera.table[OP_PARAMETER.AE_CHECK_INTERVAL]).toBe('30')
+        expect(camera.table[OP_PARAMETER.SLOT_SWITCH]).toBe('0')
+    })
+
+    it.each(['off', 'always_on', 'time_of_day'])('stays at the reset\'s 0 for flash mode %s', (mode) => {
+        const updates = flashUpdates({ flash_mode: mode, flash_led: 'ir' } as any, fullTable)
+        expect(updates.map(u => u.index)).not.toContain(OP_PARAMETER.AE_CHECK_INTERVAL)
+    })
+
+    it('is not written on firmware without the flash mode', () => {
+        const shortTable = Array.from({ length: OP_PARAMETER.FLASH_MODE }, () => '0')
+        expect(flashUpdates({ flash_mode: 'light_sensor', flash_led: 'ir' } as any, shortTable))
+            .toEqual([{ index: OP_PARAMETER.FLASH_LED, value: 2 }])
     })
 })

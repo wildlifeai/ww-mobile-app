@@ -187,6 +187,12 @@ export const FACTORY_DEFAULTS: Record<number, number> = {
     // interval only bites when the project deploys op34 in AE mode, where the
     // per-capture check already covers it. 15 minutes of extra wakes bought
     // nothing but battery.
+    //
+    // That last part was wrong (18 December 2026): the per-capture check
+    // needs a capture, and at dusk a quiet camera with an unlit motion sensor
+    // takes none, so it never learns it is dark. A light-sensor project now
+    // writes 30 here after the reset (`flashUpdates`). The reset's 0 stays
+    // for every other mode.
     [OP_PARAMETER.AE_CHECK_INTERVAL]: 0,
     [OP_PARAMETER.AE_FLASH_STATE]: 0,
     // 0 = the deployment stays on the camera it started in (#304).
