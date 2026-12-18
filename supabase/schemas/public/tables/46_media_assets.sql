@@ -3,12 +3,13 @@ CREATE TABLE media_assets (
   created_at timestamptz DEFAULT (now()),
   updated_at timestamptz DEFAULT (now()),
 
-  -- Storage-agnostic provider + key (resolved by the website Media Registry).
+  -- Not set (#418): media.file_path says where the original is, and the *_url columns
+  -- below are the renditions. The CHECK keeps the values of the setup before AWS.
   storage_provider text
     CHECK (storage_provider IS NULL OR storage_provider IN ('google_drive', 'azure_blob', 'supabase_storage')),
-  storage_key text, -- Google Drive file ID or storage path
+  storage_key text,
 
-  -- Derived renditions served from the public Supabase Storage bucket (media-renditions).
+  -- Renditions the website makes, in its S3 bucket behind CloudFront (#428).
   thumbnail_url text,    -- ~300px JPEG (grid)
   preview_url text,      -- ~800px JPEG (detail panel)
   animal_crop_url text,  -- best-detection bbox crop, DINOv3 input
@@ -32,11 +33,12 @@ CREATE TABLE media_assets (
 );
 
 COMMENT ON TABLE media_assets IS 'Website/AI-derived storage metadata and CDN renditions for a media row, one row per media, kept apart from media itself.';
-COMMENT ON COLUMN media_assets.storage_provider IS 'Where the rendition lives: supabase_storage (default), google_drive, or azure_blob.';
-COMMENT ON COLUMN media_assets.storage_key IS 'Provider-specific key: Google Drive file ID or storage object path.';
-COMMENT ON COLUMN media_assets.thumbnail_url IS '~300px JPEG served from the public Supabase Storage CDN; primary source for the image grid.';
-COMMENT ON COLUMN media_assets.preview_url IS '~800px JPEG served from the public Supabase Storage CDN; used in the detail panel.';
-COMMENT ON COLUMN media_assets.animal_crop_url IS 'Best-detection bounding-box crop in Supabase Storage; consumed as DINOv3 input.';
+COMMENT ON COLUMN media_assets.storage_provider IS 'Not set: media.file_path says where the original is, and thumbnail_url, preview_url and animal_crop_url are the renditions (#418). google_drive and azure_blob are from the setup before the website moved to AWS on 2026-11-29.';
+COMMENT ON COLUMN media_assets.file_size_bytes IS 'Size of the original in bytes, as the website stored it (the uploaded file, not a rendition). The usage functions count it as storage held (#417).';
+COMMENT ON COLUMN media_assets.storage_key IS 'Not set; set together with storage_provider (chk_storage_complete).';
+COMMENT ON COLUMN media_assets.thumbnail_url IS '~300px JPEG in the website''s S3 bucket, served through CloudFront; primary source for the image grid.';
+COMMENT ON COLUMN media_assets.preview_url IS '~800px JPEG in the website''s S3 bucket, served through CloudFront; used in the detail panel.';
+COMMENT ON COLUMN media_assets.animal_crop_url IS 'Best-detection bounding-box crop in the website''s S3 bucket, served through CloudFront; consumed as DINOv3 input.';
 
 ALTER TABLE media_assets ENABLE ROW LEVEL SECURITY;
 

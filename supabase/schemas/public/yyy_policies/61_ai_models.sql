@@ -9,9 +9,12 @@ ALTER TABLE ai_model_organisation ENABLE ROW LEVEL SECURITY;
 -- AI MODELS POLICIES
 -- ==================================================================
 
--- ww_admin: Full access to all models
+-- ww_admin: Full access to all models. The three role policies are TO authenticated: anon
+-- may not read user_roles, and once anon_read_ai_models stopped being USING (true) a
+-- TO public policy's subquery made every anon read raise 42501 (#463).
 CREATE POLICY "ww_admin_all_ai_models"
   ON ai_models FOR ALL
+  TO authenticated
   USING (
     EXISTS (
       SELECT 1 FROM user_roles
@@ -26,6 +29,7 @@ CREATE POLICY "ww_admin_all_ai_models"
 -- organisation_manager: Can upload and manage models for their organisation
 CREATE POLICY "org_manager_manage_ai_models"
   ON ai_models FOR ALL
+  TO authenticated
   USING (
     EXISTS (
       SELECT 1 FROM user_roles
@@ -44,6 +48,7 @@ CREATE POLICY "org_manager_manage_ai_models"
 -- Covers both direct org membership and project-level access
 CREATE POLICY "org_member_view_ai_models"
   ON ai_models FOR SELECT
+  TO authenticated
   USING (
     EXISTS (
       SELECT 1 FROM user_roles AS ur
@@ -117,11 +122,10 @@ COMMENT ON TABLE ai_models IS
   'AI model management: organisation_manager can upload, project_admin can select for projects';
 
 
--- Anonymous users: can view all AI models (declared public in
--- 99_anon_access_grants.sql - model downloads and manifest generation).
--- Same pattern as anon_read_firmware; restores the USING (true) read
--- policy that 99_ references but which was lost in later policy rework
--- (anon reads 42501'd against the user_roles subqueries until 2026-07).
+-- Anonymous users: the General organisation's models only (granted in
+-- 99_anon_access_grants.sql, for signed-out model downloads and manifests). An
+-- organisation's own model is private to its members and ww_admin (decided 6 Dec 2026,
+-- #463), as the ai-models bucket's anonymous read already was.
 CREATE POLICY "anon_read_ai_models"
   ON ai_models FOR SELECT TO anon
-  USING (true);
+  USING (organisation_id = 'b0000000-0000-0000-0000-000000000001');

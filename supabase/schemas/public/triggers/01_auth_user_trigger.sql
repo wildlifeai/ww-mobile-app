@@ -134,3 +134,69 @@ CREATE TRIGGER on_auth_user_email_updated
   AFTER UPDATE OF email ON auth.users
   FOR EACH ROW
   EXECUTE FUNCTION public.sync_user_email();
+
+-- The demo account holds no organisation role (#332), but handle_new_user sees only the row
+-- as inserted, and the Auth admin API inserts a user first and sets its app metadata after
+-- (#434). So when is_demo turns true, end the account's live organisation roles, as
+-- remove_project_member ends a role. Its project roles stay.
+CREATE OR REPLACE FUNCTION public.end_demo_organisation_roles()
+RETURNS TRIGGER AS $$
+BEGIN
+  UPDATE public.user_roles
+  SET deleted_at = pg_catalog.now()
+  WHERE
+    user_id = NEW.id
+    AND scope_type = 'organisation'
+    AND deleted_at IS NULL;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = '';
+
+DROP TRIGGER IF EXISTS on_auth_user_demo_flagged ON auth.users;
+CREATE TRIGGER on_auth_user_demo_flagged
+  AFTER UPDATE OF raw_app_meta_data ON auth.users
+  FOR EACH ROW
+  WHEN (
+    new.raw_app_meta_data ->> 'is_demo' = 'true'
+    AND old.raw_app_meta_data ->> 'is_demo' IS DISTINCT FROM 'true'
+  )
+  EXECUTE FUNCTION public.end_demo_organisation_roles();
+
+-- The demo account's sign-in details and profile are fixed (#460). Anyone can take its
+-- session from the website's "Try the demo", and Supabase Auth's PUT /auth/v1/user would let
+-- that session set a new password (the demo then fails for everyone), email, phone or
+-- user_metadata (shown to every later visitor). Auth runs a user's update and the admin
+-- API's as the same role, so the role cannot tell them apart: a change goes through only in
+-- a transaction that sets ww.allow_demo_auth_change to 'on', as the dev seed and the
+-- rotation step in USER-CREDENTIALS-REFERENCE.md do. Sign-in writes none of these columns.
+-- Auth sends an email change's messages before it saves, so a refused change can still mail
+-- a link; the link does not work.
+CREATE OR REPLACE FUNCTION public.refuse_demo_auth_change()
+RETURNS TRIGGER AS $$
+BEGIN
+  IF pg_catalog.current_setting('ww.allow_demo_auth_change', true) = 'on' THEN
+    RETURN NEW;
+  END IF;
+
+  IF
+    NEW.encrypted_password IS DISTINCT FROM OLD.encrypted_password
+    OR NEW.email IS DISTINCT FROM OLD.email
+    OR NEW.email_change IS DISTINCT FROM OLD.email_change
+    OR NEW.phone IS DISTINCT FROM OLD.phone
+    OR NEW.phone_change IS DISTINCT FROM OLD.phone_change
+    OR NEW.raw_user_meta_data IS DISTINCT FROM OLD.raw_user_meta_data
+  THEN
+    RAISE EXCEPTION 'The demo account''s password, email, phone and profile cannot be changed'
+    USING ERRCODE = '42501';
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SET search_path = '';
+
+DROP TRIGGER IF EXISTS on_auth_user_demo_locked ON auth.users;
+CREATE TRIGGER on_auth_user_demo_locked
+  BEFORE UPDATE ON auth.users
+  FOR EACH ROW
+  WHEN (old.raw_app_meta_data ->> 'is_demo' = 'true')
+  EXECUTE FUNCTION public.refuse_demo_auth_change();

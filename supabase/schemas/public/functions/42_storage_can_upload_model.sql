@@ -56,10 +56,8 @@ BEGIN
     RETURN TRUE;
   END IF;
 
-  -- C. User-specific uploads: path starts with auth.uid()
-  IF v_path_part = v_user_id::text THEN
-    RETURN TRUE;
-  END IF;
+  -- No rule for a path under the caller's own uid (#462): any signed-in user, the public
+  -- demo session included, could store files of any size there, and no client uses one.
 
   -- Default Deny
   RETURN FALSE;

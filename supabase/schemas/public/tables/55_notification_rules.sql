@@ -10,7 +10,8 @@ CREATE TABLE notification_rules (
   event_type text NOT NULL CHECK (event_type IN (
     'species_detection',
     'camera_silent',
-    'upload_complete'
+    'upload_complete',
+    'camera_fault'
   )),
 
   -- For species_detection: NULL = any species; otherwise a case-insensitive substring

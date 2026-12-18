@@ -14,8 +14,8 @@ CREATE TABLE upload_quotas (
 
 COMMENT ON TABLE upload_quotas IS 'Per-user advisory usage limits (photos, storage, AI compute). NULL = unlimited. Soft-warn only — never blocks usage.';
 COMMENT ON COLUMN upload_quotas.max_photos IS 'Soft cap on photos uploaded by this user (NULL = unlimited).';
-COMMENT ON COLUMN upload_quotas.max_storage_bytes IS 'Soft cap on rendition storage for this user, in bytes (NULL = unlimited).';
-COMMENT ON COLUMN upload_quotas.max_compute_seconds IS 'Soft cap on AI inference compute time (sum of annotation_runs durations), in seconds (NULL = unlimited).';
+COMMENT ON COLUMN upload_quotas.max_storage_bytes IS 'Soft cap on the originals this user stores (sum of media_assets.file_size_bytes), in bytes (NULL = unlimited).';
+COMMENT ON COLUMN upload_quotas.max_compute_seconds IS 'Soft cap on GPU time for this user''s AI runs (sum of annotation_runs.gpu_seconds), in seconds (NULL = unlimited).';
 
 ALTER TABLE upload_quotas ENABLE ROW LEVEL SECURITY;
 

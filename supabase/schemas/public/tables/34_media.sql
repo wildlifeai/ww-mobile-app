@@ -40,10 +40,24 @@ CREATE INDEX idx_media_file_hash ON media (file_hash);
 CREATE INDEX idx_media_deleted_at ON media (deleted_at);
 -- Per-user upload aggregation (admin_user_usage / my_upload_usage).
 CREATE INDEX idx_media_uploaded_by ON media (uploaded_by) WHERE deleted_at IS null;
+-- A deployment's live photos, which the website's GPU lease counts for each job through
+-- PostgREST (#439): an index-only scan, where idx_media_deployment_local_hour reads every
+-- row to check deleted_at. The count timed out in production on 4 Dec 2026 (ww-website#670).
+CREATE INDEX idx_media_live_deployment ON media (deployment_id) WHERE deleted_at IS null;
+-- The website's review grid (#489): one deployment's live photos newest first, a page at a time
+-- (ORDER BY timestamp DESC NULLS LAST, id LIMIT 100). Without it each page read and sorted every
+-- photo of the deployment, and timed out in production on 17 Dec 2026.
+CREATE INDEX idx_media_live_deployment_newest ON media (deployment_id, timestamp DESC NULLS LAST, id) WHERE deleted_at IS null;
+-- The website's pipeline reads all of a deployment's photos in pages by id (#489):
+-- deployment_id = ? AND id > ? ORDER BY id LIMIT 1000, so a page reads its own rows only.
+CREATE INDEX idx_media_deployment_id ON media (deployment_id, id);
+-- The website's upload asks which of a batch's paths a deployment already holds (#489):
+-- deployment_id = ? AND file_path IN (...). idx_media_file_hash serves the same ask by hash.
+CREATE INDEX idx_media_deployment_file_path ON media (deployment_id, file_path);
 
 COMMENT ON TABLE media IS 'Image and video records captured by camera trap deployments. Equivalent to the CamtrapDP media table.';
 COMMENT ON COLUMN media.deployment_id IS 'Deployment that produced this media file.';
-COMMENT ON COLUMN media.file_path IS 'Storage path or Google Drive path for the media file.';
+COMMENT ON COLUMN media.file_path IS 'Where the original photo is, read only by ww-website: s3://<bucket>/originals/<project_id>/<deployment_id>/<file_hash>.<ext>, the website''s S3 bucket. Before the move to AWS on 2026-11-29 it was a Google Drive path (gdrive://); those originals were copied to S3 on 2026-12-04 (ww-website#465).';
 COMMENT ON COLUMN media.file_name IS 'Original filename from the camera or SD card.';
 COMMENT ON COLUMN media.file_mediatype IS 'MIME type of the file (CamtrapDP fileMediatype).';
 COMMENT ON COLUMN media.timestamp IS 'Capture timestamp extracted from EXIF (CamtrapDP timestamp).';
