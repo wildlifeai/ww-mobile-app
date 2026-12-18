@@ -190,7 +190,20 @@ signing key upgrade a year. CI never fetches either key (see the tooling skill).
    an Android app is registered there. After an app signing key upgrade, add Google's new app
    signing SHA-1 too, since Play installs carry that one.
 5. Check: a `production` build submitted to the internal track is accepted, and a `preview` build
-   signs in with Google and shows the map. Then remove the old SHA-1s and the old keystore from EAS.
+   signs in with Google and shows the map. Then remove the old keystore from EAS. Remove an old
+   SHA-1 only if it was an upload key alone (see below).
+
+### The legacy app signing key stays registered
+
+After an app signing key upgrade, Play signs new installs and updates on Android 13 and later with
+the new key, but keeps updating phones on **Android 12 and older with the previous key**. That key
+is listed under *Previous app signing keys* in Play Console. So the previous key's SHA-1
+(`7C:44:45:EB:…`, the old `wildlifeProd`) stays on the Maps key and on its Android OAuth client,
+with that client's ID kept in Supabase, for as long as the app supports Android 12. Removing them
+breaks the map and Google sign-in on those phones. Revisit when `minSdkVersion` reaches 33.
+
+EAS itself needs none of the old keys: since 18 December 2026 its only Android keystore is
+`wildlifeUpload` (SHA-1 `CD:47:78:B7:…`), and Google holds both app signing keys.
 
 ### Debug Keystore (Local Development)
 
