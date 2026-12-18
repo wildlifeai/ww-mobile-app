@@ -68,22 +68,17 @@ eas secret:create --scope project --name GOOGLE_MAPS_API_KEY_IOS --value "your_k
 
 ### Expo Config
 
-`app.config.ts` reads the environment variables and passes them to native SDKs. A custom Expo config plugin (`plugins/withGoogleMapsKey.js`) handles iOS `Info.plist` injection.
+`app.config.ts` reads the environment variables and passes them to the native SDKs:
 
-```javascript
-// Plugins configured in app.config.ts
-plugins: [
-  'react-native-maps',
-  [
-    'expo-location',
-    {
-      locationAlwaysAndWhenInUsePermission: 'Wildlife Watcher needs access to your location...',
-      locationWhenInUsePermission: 'Wildlife Watcher needs access to your location...',
-      isAndroidBackgroundLocationEnabled: false
-    }
-  ]
-]
-```
+- **iOS:** react-native-maps' own config plugin, `["react-native-maps", { iosGoogleMapsApiKey }]`.
+  It adds the `react-native-maps/Google` pod to the Podfile and the key to `Info.plist`.
+  Since react-native-maps 1.27 (the Expo SDK 55 upgrade) the old `react-native-google-maps` pod
+  is gone, so `ios.config.googleMapsApiKey` must stay unset: Expo's built-in maps plugin still
+  adds that pod for it, and pod install fails with "No podspec found for
+  `react-native-google-maps`". `plugins/withGoogleMapsKey.js` adds the `GMSServices` call in the
+  AppDelegate, and `plugins/withReactNativeMapsModularHeaders.js` fixes its headers for static
+  frameworks.
+- **Android:** `android.config.googleMaps.apiKey`.
 
 ### Google Cloud Console
 
