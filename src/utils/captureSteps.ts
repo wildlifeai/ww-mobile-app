@@ -86,12 +86,17 @@ export const begin = (): CaptureStepsState =>
 /**
  * The app has written (or confirmed) the flash settings; the capture is next.
  * `note` overrides the detail. `flashOn` says the flash will fire on this
- * picture, which is why no light check follows (#563).
+ * picture, which is why no light check follows (#563). `waitsForSleep` says
+ * whether a setting written is still owed a wake, so the capture waits for the
+ * camera to sleep first; without one it goes at once.
  */
-export const settingsApplied = (state: CaptureStepsState, changed: boolean, note?: string, flashOn = false): CaptureStepsState => {
+export const settingsApplied = (state: CaptureStepsState, changed: boolean, note?: string, flashOn = false, waitsForSleep = true): CaptureStepsState => {
     const detail = note ?? (changed ? 'Written to the camera' : 'Already as chosen')
     const s = update({ ...state, flashOn }, 'settings', { status: 'done', detail })
-    return update(s, 'capture', { status: 'active', detail: 'Waiting for the camera to sleep, then waking it' })
+    return update(s, 'capture', {
+        status: 'active',
+        detail: waitsForSleep ? 'Waiting for the camera to sleep, so the settings apply when it wakes' : 'Sending the capture',
+    })
 }
 
 /** The device woke. Only meaningful while the capture step is waiting for it. */

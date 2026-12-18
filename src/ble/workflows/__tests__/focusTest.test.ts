@@ -98,6 +98,7 @@ const fakeDevice = (opts: FakeOptions = {}) => {
             return reply({ activeSlot, running: label, slotA: activeSlot === 0 ? label : LABEL[slots.A], slotB: activeSlot === 1 ? label : LABEL[slots.B], autoSwitch: false })
         }
         if (cmd === 'AI getop -1') return reply(ops.slice())
+        if (cmd === 'AI dpd') return reply(true)
         if (cmd.startsWith('AI setop ')) { ops[+words[2]] = words[3]; return reply(true) }
         if (cmd.startsWith('AI vcm ')) {
             if (running !== 'RP3') throw new Error('vcm failed: Unrecognised command')
@@ -197,13 +198,16 @@ describe('runFocusTest', () => {
         expect(report.verdict).not.toHaveProperty('sharpest')
     })
 
-    it('waits for a sleep before the sweep on the colour image, so the 3 s timer applies at the next wake', async () => {
+    it('sends the camera to sleep before the sweep on the colour image, so the 3 s timer applies at the next wake', async () => {
         const device = fakeDevice()
         await run(device)
 
         expect(device.switchCamera).not.toHaveBeenCalled()
         expect(device.session.waitForSleep).toHaveBeenCalledTimes(1)
-        expect(device.sent.indexOf('AI setop 8 3000')).toBeLessThan(device.sent.indexOf(`AI vcm ${FOCUS_POSITIONS[0]}`))
+        // `AI dpd` brings the sleep forward, after the writes it applies
+        const dpd = device.sent.indexOf('AI dpd')
+        expect(device.sent.indexOf('AI setop 8 3000')).toBeLessThan(dpd)
+        expect(dpd).toBeLessThan(device.sent.indexOf(`AI vcm ${FOCUS_POSITIONS[0]}`))
         expect(device.ops[8]).toBe('1000')
         expect(keepAwake.holds(DEVICE)).toBe(false)
     })
@@ -215,6 +219,12 @@ describe('runFocusTest', () => {
         expect(report.verdict?.status).toBe('moved')
         expect(device.switchCamera.mock.calls).toEqual([['RP3'], ['HM0360']])
         expect(device.running()).toBe('HM0360')
+        // The colour image refuses photos until its first sleep, so the test
+        // sends it to that sleep before the first lens move (15 December 2026: 7 s waiting)
+        const dpd = device.sent.indexOf('AI dpd')
+        expect(dpd).toBeGreaterThan(-1)
+        expect(dpd).toBeLessThan(device.sent.indexOf(`AI vcm ${FOCUS_POSITIONS[0]}`))
+        expect(device.session.waitForSleep).toHaveBeenCalledTimes(1)
         // The hold is taken before the switch, so the colour image boots on it, and put back after.
         expect(device.sent.indexOf('AI setop 8 3000')).toBeGreaterThan(-1)
         expect(device.ops[8]).toBe('1000')

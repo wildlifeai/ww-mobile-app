@@ -18,6 +18,7 @@ import { writeToDevice } from '../transport';
 import { DeviceSignal } from './deviceSignals';
 import { opCache } from './opCache';
 import { sleepState } from './sleepState';
+import { refreshFastInterval } from './connectionPriority';
 import { bleVersionCache } from './bleVersionCache';
 import { SLEEP_REFUSAL_WAIT_MS, sleepRefusalResends } from './deviceSleep';
 
@@ -290,6 +291,7 @@ export async function runCommandPipeline<T>(
       try {
         sleepRefusals.sending();
         if (changesNextWake(context.build())) sleepState.noteWrite(peripheral.id);
+        refreshFastInterval(peripheral.id);
         const result = await runCommand(peripheral, commandConstructor, options?.signal);
         // One choke point for the op cache and the BLE version, so every
         // caller benefits and no writer can forget them: `getops` fills the op

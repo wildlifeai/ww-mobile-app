@@ -33,8 +33,53 @@ export const requestFastInterval = async (deviceId: string): Promise<void> => {
     }
 }
 
-/** Back to balanced. Fire and forget: it rejects if the device already disconnected. */
+/** Flows holding the fast link, by device: a count, as two may overlap */
+const holds = new Map<string, number>()
+
+/** Back to balanced, unless a flow holds the fast link. Fire and forget: it rejects if the device already disconnected. */
 export const releaseFastInterval = (deviceId: string): void => {
     if (Platform.OS !== 'android') return
+    if (fastIntervalHeld(deviceId)) return
     BleManager.requestConnectionPriority(deviceId, 0).catch(() => {})
 }
+
+export const fastIntervalHeld = (deviceId: string): boolean => (holds.get(deviceId) ?? 0) > 0
+
+/**
+ * Keep the fast link for a whole flow of many commands and photos, such as
+ * the Focus Test or the Device Check, and return the call that ends the hold.
+ *
+ * One request is not enough. When a photo download ends the camera asks for
+ * its standard 100 to 200 ms interval, and Android applies it: on the bench
+ * every command between two downloads then took about 0.55 s, and one
+ * download ran at 195 ms, 9.4 s for 52 KB against 6 to 7 s (WILD-RKDD, 15
+ * December 2026). So while a hold is on, every command the pipeline sends asks
+ * again first (`refreshFastInterval`), and `releaseFastInterval` leaves the
+ * link fast. The camera's request lands a few hundred ms after the download
+ * ends, after the next command at the earliest, so the command after that
+ * asks again over it.
+ */
+export const holdFastInterval = (deviceId: string): (() => void) => {
+    holds.set(deviceId, (holds.get(deviceId) ?? 0) + 1)
+    requestFastInterval(deviceId).catch(() => {})
+    let ended = false
+    return () => {
+        if (ended) return
+        ended = true
+        const left = (holds.get(deviceId) ?? 1) - 1
+        if (left > 0) holds.set(deviceId, left)
+        else {
+            holds.delete(deviceId)
+            releaseFastInterval(deviceId)
+        }
+    }
+}
+
+/** Ask for the fast link again if a flow holds it; quiet, and never waited on. */
+export const refreshFastInterval = (deviceId: string): void => {
+    if (Platform.OS !== 'android' || !fastIntervalHeld(deviceId)) return
+    BleManager.requestConnectionPriority(deviceId, 1).catch(() => {})
+}
+
+/** Tests only */
+export const clearFastIntervalHolds = (): void => holds.clear()

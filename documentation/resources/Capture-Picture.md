@@ -41,7 +41,9 @@ page is how it behaves now; how it got here is in the
 5. Packets arrive at the connection interval's rate and are reassembled and saved; the step list
    counts down. On Android the app asks for the fast interval before the capture and again on
    the camera's reply to `txfile`, and gives it back when the transfer ends; why twice is in
-   [`connectionPriority.ts`](../../src/ble/protocol/connectionPriority.ts).
+   [`connectionPriority.ts`](../../src/ble/protocol/connectionPriority.ts). The Focus Test and
+   the Device Check hold it for their whole run instead (`holdFastInterval`), because the camera
+   asks for its 195 ms interval after every download and every command after it slows down.
 
 Measured on the bench on 10 October 2026 with WILD-DJZQ, BLE 0.30.57, a Pixel 7 and photos of
 19 to 23 KB:

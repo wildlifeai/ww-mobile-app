@@ -299,7 +299,7 @@ Start Monitoring's **Update software**, see [05-DEVICE-FLOWS.md](./05-DEVICE-FLO
 | Flow | What It Does |
 |------|-------------|
 | `DEVICE_CHECK` | The ship check for a finished unit, about five minutes. It resets the settings to factory defaults and leaves the unit on them. First a restart and its self-test, which flags a camera that does not answer before anything else, then firmware and both camera images, the colour camera and its focus lens, the white flash, battery, clocks, SD card, LEDs, light sensor, motion, the black and white camera and the IR flash. One step per screen while it runs, then a pass, warn or fail per step. The operator confirms the LEDs, both flashes and the framing, and taps while waving for the motion test. See [Device-Check.md](../resources/Device-Check.md). |
-| `FOCUS_TEST` | The colour camera's focus lens on the person's own scene, a minute or two: a photo at each of ten lens codes, most of them where a subject 1 to 5 m away is sharp, shown three to a row under its code, and tap one to see it full size. Says whether the lens moved and marks the sharpest photo. Switches to the colour camera when needed and back at the end, and stops at once on a unit with no colour camera. See [Focus Test Screen](#focus-test-screen). |
+| `FOCUS_TEST` | The colour camera's focus lens on the person's own scene, about a minute (73 s on WILD-RKDD, 16 December 2026, from the black and white camera): a photo at each of ten lens codes, most of them where a subject 1 to 5 m away is sharp, shown three to a row under its code, and tap one to see it full size. Says whether the lens moved and marks the sharpest photo. Switches to the colour camera when needed and back at the end, and stops at once on a unit with no colour camera. See [Focus Test Screen](#focus-test-screen). |
 | `DEV_DEPLOYMENT_TEST` | Full deployment with the project's capture method and capture flash chosen on screen (the time-of-day window in local time), plus the camera, pictures per trigger, LED brightness, motion-detection light and AI model, and a button that lights the white LED. See [Dev-Deployment-Guide.md](../resources/Dev-Deployment-Guide.md). |
 | `FILE_TRANSFER_TEST` | Sends a test file to the SD card to exercise the `ftx` pipeline end to end. |
 
@@ -392,9 +392,12 @@ In order:
 3. op8 to exactly 3 s through `keepAwake`, as the Device Check holds it. The lens forgets its
    position when the AI processor sleeps, so each `AI vcm` and its photo must share one wake.
 4. The colour camera. On the black and white image, `useCameraSwitch` boots the other slot, and
-   the new image starts on the 3 s timer. Already on the colour image, a wait for a sleep with
-   nothing sent, since op8 sets the timer of the next wake. An unlabelled other slot is tried, and
-   if it does not start as the colour camera the screen says no colour camera was found.
+   the new image starts on the 3 s timer. Already on the colour image, op8 sets the timer of the
+   next wake. Either way `AI dpd` then sends the camera to sleep and the test waits for its
+   `Sleep`: a freshly booted image refuses photos until its first sleep (`no captures until after
+   the first sleep`, 7 s lost on WILD-RKDD, 15 December 2026), and the writes above apply at the
+   wake after it. An unlabelled other slot is tried, and if it does not start as the colour camera
+   the screen says no colour camera was found.
 5. `AI vcm` at the first code, then 3 warm-up photos (`AI capture 3 500`) so the exposure has
    settled before the photos that are compared. An image without the lens answers the `AI vcm`
    with `Unrecognised`, and the test stops there.
