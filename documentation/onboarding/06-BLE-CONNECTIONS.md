@@ -35,7 +35,8 @@ ever run.
   which raises op8 for the visit and puts it back on exit, or the next
   time a hold is taken if the link dropped first. Capture Picture and the
   motion test do this. The motion test also holds op11, the HM0360's
-  motion rate, the same way through `ble/session/mdIntervalHold.ts`, and
+  motion rate, and op18, the bits that stop it saving photos, the same way
+  through `ble/session/mdIntervalHold.ts`, and
   with a flash chosen, op13 and op9 through `ble/session/flashLedHold.ts`.
   Connecting itself never writes to the device, except two scanner writes:
   motion detection and time-lapse that an interrupted photo left off

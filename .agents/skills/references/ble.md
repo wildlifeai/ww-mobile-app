@@ -215,7 +215,13 @@ day are in [traps.md](traps.md).
   an owed restore cannot tell the two apart. Any other flow that writes op11 to a value a test
   could hold needs the same `forget`. With the detector armed through the setup sleep, a motion
   wake can take and report a capture of its own first, so the test counts grids and ends only
-  after its own `About to capture` (bench, 1 October 2026).
+  after its own `About to capture` (bench, 1 October 2026), and only on a `Captured N` with its
+  own N: a camera busy with a motion wake's capture refuses the test's yet still answers `About
+  to capture`, so a shorter `Captured` resets the frames and sends the capture once more (#704).
+  op18, the test mode bits, goes through the same class as `testModeBitsHold` (#705): a link
+  dropped mid-test used to leave the camera saving no photos with nothing owed. The test's
+  clean-up runs to the end before a new test on that camera writes anything, since Run Again
+  pressed at once interleaved the two (#704).
 - **The motion test's flash is held too: op34 through `flashHold`, op13 and op9 through
   `ble/session/flashLedHold.ts` (#387).** op13 and op9 are the camera's own photo settings, and
   a plain `setop` left a test's LED and brightness on the card for good. op13 also decides
