@@ -60,11 +60,11 @@ END;
 $$;
 
 -- A device: any signed-in user but the demo account. Cameras belong to no organisation
--- (#327, decided 22 Oct 2026), so a lent camera or one held by a user with only a project
--- role is found by its Bluetooth id like any other. A camera's row holds no project data;
--- its deployments, photos, labels and LoRaWAN messages keep their project rules. The
--- parameters are unused, kept so the devices policy and sync_deleted_ids call it unchanged.
-CREATE OR REPLACE FUNCTION public.can_read_device(p_device_id uuid, p_organisation_id uuid)
+-- (#327, decided 22 Oct 2026; the column went in #351), so a lent camera or one held by a
+-- user with only a project role is found by its Bluetooth id like any other. A camera's row
+-- holds no project data; its deployments, photos, labels and LoRaWAN messages keep their
+-- project rules. No parameters: the rule does not depend on the device.
+CREATE OR REPLACE FUNCTION public.can_read_device()
 RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -78,7 +78,7 @@ $$;
 
 REVOKE ALL ON FUNCTION public.can_read_project(uuid, uuid, uuid) FROM public, anon;
 REVOKE ALL ON FUNCTION public.caller_is_demo() FROM public, anon;
-REVOKE ALL ON FUNCTION public.can_read_device(uuid, uuid) FROM public, anon;
+REVOKE ALL ON FUNCTION public.can_read_device() FROM public, anon;
 GRANT EXECUTE ON FUNCTION public.can_read_project(uuid, uuid, uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.caller_is_demo() TO authenticated;
-GRANT EXECUTE ON FUNCTION public.can_read_device(uuid, uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.can_read_device() TO authenticated;

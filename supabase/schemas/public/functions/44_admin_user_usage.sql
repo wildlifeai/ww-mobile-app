@@ -1,6 +1,7 @@
 -- admin_user_usage — per-user upload + activity summary for system admins.
 --
--- Aggregates media uploads (count + rendition storage), last upload, and last
+-- Aggregates media uploads (count + the originals' storage, media_assets.file_size_bytes),
+-- AI runs and their GPU seconds (annotation_runs.gpu_seconds, #417), last upload, and last
 -- API activity per user. SECURITY DEFINER so it can summarise across all users'
 -- data (media RLS is project-scoped); gated internally so only ww_admins get
 -- rows — everyone else receives an empty set.
@@ -72,7 +73,7 @@ BEGIN
   LEFT JOIN (
     SELECT ar.created_by AS uid,
            pg_catalog.count(*) AS runs,
-           COALESCE(pg_catalog.sum(EXTRACT(EPOCH FROM (ar.completed_at - ar.started_at))), 0)::bigint AS seconds
+           COALESCE(pg_catalog.round(pg_catalog.sum(ar.gpu_seconds)), 0)::bigint AS seconds
     FROM public.annotation_runs ar
     WHERE ar.run_type = 'ai_inference' AND ar.completed_at IS NOT NULL
     GROUP BY ar.created_by

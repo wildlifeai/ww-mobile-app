@@ -40,6 +40,10 @@ CREATE INDEX idx_cluster_assignments_deployment ON cluster_assignments (deployme
 CREATE INDEX idx_cluster_assignments_run ON cluster_assignments (embedding_run_id);
 CREATE INDEX idx_cluster_assignments_taxon ON cluster_assignments (taxon_id);
 CREATE INDEX idx_cluster_assignments_review_state ON cluster_assignments (review_state);
+-- Foreign keys whose parent is deleted (#350): the delete finds the rows to clear or remove
+-- through these. Partial where the column is mostly empty, which the lookup's = still uses.
+CREATE INDEX idx_cluster_assignments_confirmed_by ON cluster_assignments (confirmed_by) WHERE confirmed_by IS NOT NULL;
+CREATE INDEX idx_cluster_assignments_locked_by ON cluster_assignments (locked_by) WHERE locked_by IS NOT NULL;
 
 COMMENT ON TABLE cluster_assignments IS 'Named HDBSCAN clusters per deployment+embedding run. A reviewer confirms a whole cluster to a taxon in one action; member observations are then created with full provenance. Carries review state, soft lock, and purity-driven review depth.';
 COMMENT ON COLUMN cluster_assignments.cluster_id IS 'HDBSCAN integer label, unique within (deployment_id, embedding_run_id).';

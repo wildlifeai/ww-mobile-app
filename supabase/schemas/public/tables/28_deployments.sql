@@ -59,13 +59,18 @@ CREATE TABLE deployments (
   feature_type text CHECK (feature_type IS null OR (feature_type IN ('roadTrail', 'waterSource', 'burrow', 'nestSite', 'other'))),
   habitat text,
   deployment_tags text [],
-  timezone text -- IANA tz resolved from latitude/longitude; display, and media.local_hour (#335)
+  timezone text, -- IANA tz resolved from latitude/longitude; display, and media.local_hour (#335)
+  lorawan_ping_minutes integer CHECK (lorawan_ping_minutes IS null OR lorawan_ping_minutes >= 0), -- op 32 (#372)
+  -- The last location correction (#416), set by set_deployment_location only; null until the first
+  location_changed_at timestamptz,
+  location_changed_by uuid REFERENCES auth.users (id) ON DELETE SET NULL
 );
 
 -- Indexes
 CREATE UNIQUE INDEX deployments_start_device_unique_idx ON deployments (deployment_start, device_id);
 CREATE INDEX idx_deployments_setup_by ON deployments (setup_by);
 CREATE INDEX idx_deployments_ended_by ON deployments (ended_by);
+CREATE INDEX idx_deployments_location_changed_by ON deployments (location_changed_by);
 CREATE INDEX idx_deployments_project_id ON deployments (project_id);
 CREATE INDEX idx_deployments_device_id ON deployments (device_id);
 CREATE INDEX idx_deployments_deleted_at ON deployments (deleted_at);
@@ -118,6 +123,9 @@ COMMENT ON COLUMN deployments.bait_use IS 'Attractant used: none, scent, food, v
 COMMENT ON COLUMN deployments.feature_type IS 'Feature monitored: roadTrail, waterSource, burrow, nestSite, or other (CamtrapDP featureType).';
 COMMENT ON COLUMN deployments.habitat IS 'Free-text habitat description at the deployment location (CamtrapDP habitat).';
 COMMENT ON COLUMN deployments.deployment_tags IS 'Array of grouping tags for this deployment (CamtrapDP deploymentTags).';
+COMMENT ON COLUMN deployments.lorawan_ping_minutes IS 'Minutes between the camera''s LoRaWAN pings (WW500 op 32), as the app wrote it at deployment start; 0 when LoRaWAN is off, NULL when not recorded. The camera no longer sends it (ww-hardware#81); silence alerts read it (#359).';
+COMMENT ON COLUMN deployments.location_changed_at IS 'When the last location correction was made, as the client stamped it and no later than the server''s clock; a correction made before it is not applied (set_deployment_location, #416). NULL until the first.';
+COMMENT ON COLUMN deployments.location_changed_by IS 'Who made the last location correction (set_deployment_location, #416). NULL until the first; location_data keeps the app''s first fix.';
 
 ALTER TABLE deployments ENABLE ROW LEVEL SECURITY;
 

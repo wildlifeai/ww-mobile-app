@@ -15,13 +15,11 @@ CREATE POLICY "lorawan_messages_select_policy"
   FOR SELECT
   TO authenticated
   USING (
-    has_system_role((SELECT auth.uid()), 'ww_admin')
-    OR EXISTS (
-      SELECT 1 FROM deployments AS dep
-      WHERE dep.id = lorawan_messages.deployment_id
-        AND dep.deleted_at IS NULL
-        AND has_project_role((SELECT auth.uid()), dep.project_id, 'project_viewer')
-    )
+    -- The deployments SELECT rule, once per statement through readable_deployment_ids (#349):
+    -- row by row it cost 1.35 s to count 50,000 observations.
+    -- ww_admin also reads a message with no deployment; wrapped so it too runs once.
+    (SELECT has_system_role((SELECT auth.uid()), 'ww_admin'))
+    OR lorawan_messages.deployment_id IN (SELECT public.readable_deployment_ids())
   );
 
 -- INSERT: System processes can insert messages (typically via service role)

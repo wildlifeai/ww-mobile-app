@@ -101,7 +101,7 @@ BEGIN
       SELECT COALESCE(pg_catalog.jsonb_agg(v.id), '[]'::jsonb)
       FROM public.devices AS v
       WHERE v.deleted_at > since
-        AND public.can_read_device(v.id, v.organisation_id)
+        AND public.can_read_device()
     )
   );
 END;

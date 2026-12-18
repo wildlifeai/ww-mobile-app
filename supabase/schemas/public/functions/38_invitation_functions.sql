@@ -1,7 +1,8 @@
 -- Error contract for the invitation RPCs (clients map on SQLSTATE; keep the
 -- messages too, ww-website also matches them):
---   42501  the caller is not a project admin (send, list, cancel)
---   22023  the email is not an email address
+--   42501  the caller is not a project admin (send, list, cancel), or is the demo
+--          account (send, respond; #461)
+--   22023  the email is not an email address, or is the demo account's (#461)
 --   23505  already a member of the project, or already invited and pending
 --          (the unique index raises the second one)
 --   P0002  no such pending, unexpired invitation for this caller (respond, cancel)
@@ -28,6 +29,12 @@ BEGIN
   -- Get current user ID
   v_inviter_id := auth.uid();
 
+  -- The demo account sends and receives no invitation (#461): anyone can take its session,
+  -- and an invitation it accepts shows the inviter's project to every later visitor.
+  IF public.caller_is_demo() THEN
+    RAISE EXCEPTION 'The demo account cannot send invitations' USING ERRCODE = '42501';
+  END IF;
+
   -- Verify user is project admin
   IF NOT public.has_project_role(v_inviter_id, p_project_id, 'project_admin') THEN
     RAISE EXCEPTION 'Only project admins can send invitations' USING ERRCODE = '42501';
@@ -36,6 +43,16 @@ BEGIN
   v_email := pg_catalog.lower(pg_catalog.btrim(COALESCE(p_invitee_email, '')));
   IF v_email !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' THEN
     RAISE EXCEPTION 'Invalid email address' USING ERRCODE = '22023';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM auth.users AS u
+    WHERE
+      pg_catalog.lower(u.email) = v_email
+      AND u.raw_app_meta_data ->> 'is_demo' = 'true'
+  ) THEN
+    RAISE EXCEPTION 'The demo account cannot be invited' USING ERRCODE = '22023';
   END IF;
 
   -- The invitation would be accepted into a role the account already holds,
@@ -89,7 +106,11 @@ DECLARE
 BEGIN
   -- Get current user
   v_user_id := auth.uid();
-  
+
+  IF public.caller_is_demo() THEN
+    RAISE EXCEPTION 'The demo account cannot respond to invitations' USING ERRCODE = '42501';
+  END IF;
+
   -- Use JWT claims to get email (works for both tests and production)
   v_user_email := current_setting('request.jwt.claims', true)::jsonb->>'email';
   

@@ -7,12 +7,13 @@ CREATE POLICY "Project members can view inat_observation_media"
   FOR SELECT
   TO authenticated
   USING (
+    -- The deployments SELECT rule, once per statement through readable_deployment_ids (#349):
+    -- row by row it cost 1.35 s to count 50,000 observations.
     EXISTS (
       SELECT 1
       FROM inat_observations AS io
-      INNER JOIN deployments AS d ON io.deployment_id = d.id
-      WHERE io.id = inat_observation_media.inat_observation_id
-        AND d.deleted_at IS NULL
-        AND has_project_role((SELECT auth.uid()), d.project_id, 'project_viewer')
+      WHERE
+        io.id = inat_observation_media.inat_observation_id
+        AND io.deployment_id IN (SELECT public.readable_deployment_ids())
     )
   );

@@ -7,13 +7,9 @@ CREATE POLICY "Project members can view active media"
   FOR SELECT
   TO authenticated
   USING (
-    EXISTS (
-      SELECT 1
-      FROM deployments AS d
-      WHERE d.id = media.deployment_id
-        AND d.deleted_at IS NULL
-        AND has_project_role((SELECT auth.uid()), d.project_id, 'project_viewer')
-    )
+    -- The deployments SELECT rule, once per statement through readable_deployment_ids (#349):
+    -- row by row it cost 1.35 s to count 50,000 observations.
+    media.deployment_id IN (SELECT public.readable_deployment_ids())
   );
 
 -- INSERT: Project members can upload media to their deployments
