@@ -101,6 +101,10 @@ switched to the library's own config plugin; the map was checked on an iPhone be
 ## Open items
 
 - [#714](https://github.com/wildlifeai/ww-mobile-app/issues/714), the in-range `npm audit` fixes.
+- [#715](https://github.com/wildlifeai/ww-mobile-app/issues/715), the motion test clean-up's
+  misleading "put back" log line.
+- Seeed [issue 327](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/327),
+  apply op11 at once: the firmware half of a faster motion test (#706).
 - [#713](https://github.com/wildlifeai/ww-mobile-app/issues/713), an iPhone deployment that never
   reached the server.
 - [#688](https://github.com/wildlifeai/ww-mobile-app/issues/688), Focus Test from the Engineer
