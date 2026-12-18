@@ -30,9 +30,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         supportsTablet: true,
         bundleIdentifier: BUNDLE_ID,
         buildNumber: "77",
-        config: {
-            googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY_IOS,
-        },
         infoPlist: {
             NSLocationWhenInUseUsageDescription: "We need your location to set GPS coordinates on camera devices for accurate wildlife tracking and habitat mapping.",
             NSBluetoothAlwaysUsageDescription: "This app uses Bluetooth to connect to wildlife camera devices.",
@@ -139,6 +136,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         ],
         "./plugins/withOptionalHardwareFeatures.js",
         "./plugins/withReactNativeMapsModularHeaders.js",
+        [
+            "react-native-maps",
+            {
+                "iosGoogleMapsApiKey": process.env.GOOGLE_MAPS_API_KEY_IOS
+            }
+        ],
         [
             "./plugins/withGoogleMapsKey.js",
             {
