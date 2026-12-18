@@ -253,6 +253,12 @@ day are in [traps.md](traps.md).
   word `Sleep`. The app never sees the numbers, so there is nothing to parse and the cache
   above is the only app-side answer. Getting them forwarded is a firmware ask, and it would
   delete the cache.
+- **A long console flow holds the fast link, not each download.** The camera asks for its
+  195 ms interval when a photo download ends, and Android applies it, so a flow that only asks
+  around each download runs every command between at about 0.55 s (Device Check, 15 December
+  2026). `holdFastInterval` keeps it for the flow: the pipeline asks again before every command
+  while a hold is on, and `releaseFastInterval` leaves the link fast. A new multi-photo flow
+  takes a hold the way the Focus Test and the Device Check do.
 - **A deployment op belongs in a builder, not inline in `configure`.** The reset skips every op
   `configuredOps` (`hooks/useDeploymentConfiguration.ts`) names, so the configure step writes it
   once. `configuredOps` is built from the same functions configure writes from

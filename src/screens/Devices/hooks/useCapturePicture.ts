@@ -8,6 +8,7 @@ import { useCaptureSteps } from './useCaptureSteps'
 import { bleEventBus, BleEvent } from '../../../ble/protocol/eventBus'
 import { createBleSession } from '../../../ble/session/createBleSession'
 import { keepAwake } from '../../../ble/session/keepAwake'
+import { sleepState } from '../../../ble/protocol/sleepState'
 import { flashHold } from '../../../ble/session/flashHold'
 import { commandRegistry } from '../../../ble/protocol/commandRegistry'
 import { selfTestCache } from '../../../ble/protocol/selfTestCache'
@@ -261,13 +262,14 @@ export const useCapturePicture = ({ device }: UseCapturePictureOptions) => {
                     : flashForced
                         ? 'Written, flash forced on for this picture'
                         : undefined
-            captureSteps.markSettingsApplied(changed || flashForced, flashNote, cameraParams.flashLed > 0)
+            captureSteps.markSettingsApplied(changed || flashForced, flashNote, cameraParams.flashLed > 0, !sleepState.appliedSinceWrite(device.id))
 
-            // Wait for the device to enter DPD (Sleep). The firmware selects the
-            // flash LED and brightness when it wakes, so a capture that skipped
-            // this would use the previous settings. Returns at once when the
-            // device is already asleep, which after a hold of 3 s it usually is.
-            await session.waitForSleep(5000)
+            // The firmware selects the flash LED and brightness when it wakes,
+            // so a capture after a change waits for a sleep first. The shared
+            // capture path below does that wait, and only when something
+            // written is still owed a wake (`sleepState`): a second picture
+            // with nothing changed goes at once. This screen used to wait for
+            // a sleep here as well, every time.
             if (!mountedRef.current) {
                 log('[CapturePicture] Screen left; not sending the capture')
                 return

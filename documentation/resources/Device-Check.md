@@ -3,12 +3,22 @@
 The ship check for a finished WW500 in its case, run from the phone: Engineer Console, Flows,
 **Tests**, `DEVICE_CHECK`. The screen shows a start button, then each step full screen while it
 runs (*Step 3 of 13*, what it is doing, and any question with the photos it is about), then
-every step's result. It takes about five minutes and ends with *Ready to ship*, *Ready to ship,
+every step's result. It takes about three minutes and ends with *Ready to ship*, *Ready to ship,
 with warnings* or *Not ready to ship*, and one line per step saying why.
 
 It needs no firmware change and no USB. The PCB line's check, `_Tools/ww500_ship_check.py` in
 the firmware repo, tests bare boards over USB; this one tests the assembled unit over
 Bluetooth, using the same photo limits.
+
+The check holds the fast Bluetooth link from start to end (`holdFastInterval` in
+[`connectionPriority.ts`](../../src/ble/protocol/connectionPriority.ts)). The camera asks for
+its 195 ms interval after every photo download, and the check sends about 100 commands: on
+WILD-RKDD on 15 December 2026, before the hold, a command took 0.25 s to its reply (median) and
+the white flash photo 9.4 s to download; the check took 2 min 51 s. With the hold, on 16 December,
+0.17 s, every download at 15 ms (about 9.2 KB/s), and 2 min 44 s with the questions answered at
+once. Most of what is left is the restart, two camera switches, the sleeps that apply the flash
+settings (each `AI dpd` to `Sleep` took 4.5 to 5 s), and `AI dir`, which lists every photo on the
+card: 93 files took 9.7 s.
 
 Code: [`ble/workflows/deviceCheck.ts`](../../src/ble/workflows/deviceCheck.ts) runs the steps,
 [`utils/deviceCheck/`](../../src/utils/deviceCheck/) holds the rules,

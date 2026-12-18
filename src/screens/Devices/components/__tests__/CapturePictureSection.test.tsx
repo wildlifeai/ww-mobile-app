@@ -96,7 +96,7 @@ describe('CapturePictureSection step list', () => {
 
     it('has no stage line under the steps while a capture runs', async () => {
         await view(settingsApplied(begin(), false), { isCapturing: true, captureStage: 'Waiting for device…' })
-        expect(screen.getByText('Waiting for the camera to sleep, then waking it')).toBeTruthy()
+        expect(screen.getByText('Waiting for the camera to sleep, so the settings apply when it wakes')).toBeTruthy()
         expect(screen.queryByText('Waiting for device…')).toBeNull()
     })
 })

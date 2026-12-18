@@ -25,6 +25,12 @@
  * and the camera that was running when the check started. op7 and op11 are 0
  * from the reset; when it could not write them, the check turns them off for
  * its photos and back on at the end (`capturePause`, #684).
+ *
+ * The fast link is held for the whole check (`holdFastInterval`). The camera
+ * asks for its 195 ms interval after every photo download, and the check sends
+ * about 100 commands: at that interval each took about 0.55 s, and the white
+ * flash photo took 9.4 s to download (WILD-RKDD, 15 December 2026, 2 min 51 s
+ * in all).
  */
 import type { CommandContext } from '../protocol/commandRegistry'
 import { AI_NOT_ANSWERING_MSG, AI_REPLY_BACKSTOP_MS, commandRegistry, CAPTURE_DROPPED_MSG, CAPTURE_FAILED_LINE, isAiNotResponding } from '../protocol/commandRegistry'
@@ -36,6 +42,7 @@ import { flashHold, FLASH_MODE_ALWAYS_ON } from '../session/flashHold'
 import { mdIntervalHold } from '../session/mdIntervalHold'
 import { forgetCapturePause, withCapturePause } from '../session/capturePause'
 import { downloadPhoto } from './downloadPhoto'
+import { holdFastInterval } from '../protocol/connectionPriority'
 import { executeResetToDefaults } from './resetToDefaults'
 import { OP_PARAMETER } from '../../hooks/useDeviceSettings'
 import { decodeSelfTest, formatSelfTestBits, KNOWN_BITS_MASK, parseSelfTestBits, PROVISIONAL_BIT, SelfTestBit } from '../../utils/deviceSelfTest'
@@ -376,6 +383,7 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
         const switched = currentCamera !== 'unknown'
         // Unknown until the switch is confirmed, so a failed one is still undone at the end.
         currentCamera = 'unknown'
+        deps.instruct(`Starting the ${CAMERA_VARIANT_LABELS[target]} camera`)
         if (!(await deps.switchCamera(target))) {
             throw new StepFailure(`Could not start the ${CAMERA_VARIANT_LABELS[target]} camera image.`)
         }
@@ -384,6 +392,7 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
         const boot = await selfTestCache.waitForFresh(deviceId, since, BOOT_SELFTEST_WAIT_MS)
         const reading = boot ? describeSelfTest(boot.bits, target) : null
         if (reading?.status === 'fail') throw new StepFailure(reading.summary)
+        deps.instruct(`Getting the ${CAMERA_VARIANT_LABELS[target]} camera ready for photos`)
         await firstSleep()
     }
 
@@ -458,7 +467,7 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
     /** Download a photo and show it; resolves with its size, as the camera gave it. */
     const fetchPhoto = async (photo: CheckPhoto, fileName: string): Promise<number> => {
         const name = photo === 'IR' ? 'IR' : photo === 'WHITE' ? 'white flash' : CAMERA_VARIANT_LABELS[photo]
-        deps.instruct(`Downloading the ${name} photo (about half a minute)`)
+        deps.instruct(`Downloading the ${name} photo`)
         const { uri, bytes } = await downloadPhoto(session, deviceId, fileName)
         photos[photo] = uri
         deps.onPhoto(photo, uri)
@@ -479,6 +488,7 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
             await flashHold.acquire(session, deviceId, FLASH_MODE_ALWAYS_ON)
             await session.execute(() => commandRegistry.setop({ index: OP_PARAMETER.FLASH_LED, value: led }))
             await session.execute(() => commandRegistry.setop({ index: OP_PARAMETER.LED_BRIGHTNESS, value: 100 }))
+            deps.instruct('Keep the camera and the test card still. Setting up the flash photo.')
             await session.waitForSleep(SLEEP_WAIT_MS)
             await afterWake()
             return await capture()
@@ -509,6 +519,7 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
     // processor is hung until the camera restarts, so the first step fails on
     // that instead of sending `AI slots` into it for the same line (#648).
     let holdsNotAnswering = false
+    const endFastLink = holdFastInterval(deviceId)
     try {
         const ops = await session.getOps()
         firstSleepMs = Math.max(CHECK_KEEP_AWAKE_MS, parseInt(ops[OP_PARAMETER.INTERVAL_BEFORE_DPD] ?? '', 10) || 0)
@@ -638,6 +649,7 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
             // Straight after the photos, with no op change between: the last
             // photo written leaves the firmware in the photo folder, which is
             // the only folder `AI dir` lists.
+            deps.instruct('Reading the photo sizes from the SD card')
             await readSizes()
             if (shots.some(s => !photoBytes.has(s.file))) {
                 throw new StepFailure('The camera listed another folder, so the photo sizes could not be read. Run the check again.')
@@ -870,6 +882,7 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
 
         await step('mono', async () => {
             await bootCamera('HM0360')
+            deps.instruct('Keep the camera and the test card still.')
             await capture(2)
             const wait = awaitAeRegisters(deviceId, AE_WAIT_MS)
             let file: string
@@ -895,6 +908,7 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
             if (!passed('mono') || !photos.HM0360) {
                 return { status: 'skipped', summary: 'Needs the black & white photo first.' }
             }
+            deps.instruct('Keep the camera and the test card still. The IR LED is hard to see when it flashes.')
             const file = await flashPhoto(FLASH_LED_IR)
             const problem = photoProblem(await fetchPhoto('IR', file))
             if (problem) return { status: 'fail', summary: problem }
@@ -934,6 +948,7 @@ export const runDeviceCheck = async (deps: DeviceCheckDeps): Promise<DeviceCheck
             await flashHold.release(session, deviceId).catch((e) => logWarn('[DeviceCheck] could not restore op34:', e))
             await keepAwake.release(session, deviceId).catch((e) => logWarn('[DeviceCheck] could not restore op8:', e))
         }
+        endFastLink()
     }
     report.aiNotAnswering = aiNotAnswering
     return report

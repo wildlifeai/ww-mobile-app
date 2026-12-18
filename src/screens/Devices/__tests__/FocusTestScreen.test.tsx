@@ -55,11 +55,11 @@ describe('FocusTestScreen', () => {
     })
 
     it('shows the progress and the photos so far while it runs, with Stop', async () => {
-        const test = state({ running: true, instruction: 'Lens at 464: transferring photo 4 of 10', photos: FOCUS_POSITIONS.slice(0, 3).map(photo) })
+        const test = state({ running: true, instruction: 'Lens at 464: downloading photo 4 of 10', photos: FOCUS_POSITIONS.slice(0, 3).map(photo) })
         await render(<FocusTestScreen />)
 
         expect(screen.getByTestId('focus-test-progress')).toHaveTextContent(`3 of ${FOCUS_POSITIONS.length} photos`)
-        expect(screen.getByTestId('focus-test-current')).toHaveTextContent('Lens at 464: transferring photo 4 of 10')
+        expect(screen.getByTestId('focus-test-current')).toHaveTextContent('Lens at 464: downloading photo 4 of 10')
         expect(screen.getByTestId(`focus-test-photo-${FOCUS_POSITIONS[2]}`)).toBeTruthy()
         await fireEvent.press(screen.getByTestId('focus-test-stop'))
         expect(test.stop).toHaveBeenCalled()
