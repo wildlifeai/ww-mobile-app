@@ -347,8 +347,10 @@ never take (#480). A deployment start queues no device `CREATE` (#451):
 until then it queued one with every deployment, which the server refused with `42501` for a
 camera of another organisation. A deployment whose device the server has never seen fails
 `23503` (foreign key), and the self-healing path in `SupabaseSyncService` then queues the
-device's `CREATE`, unless one is already pending, failed or refused, so it goes up a sync later
-(#294). A bare "touch" of the device to trigger UI reactivity records no outbox operation.
+device's `CREATE`, unless one is already pending, failed or refused (#294). That `CREATE` goes up
+straight away in the same push, and the refused deployments are sent once more, so the sync
+that starts a deployment on a camera the server lost (a re-seeded database) still ends clean
+(#702). A second `23503` stands, with no second heal. A bare "touch" of the device to trigger UI reactivity records no outbox operation.
 
 **When the server refuses part of a push (#287).** Each table is still one `push_changes` call,
 but a refused table no longer stops the ones after it:

@@ -596,7 +596,7 @@ class SupabaseSyncService {
 
         // Push some of one table's operations in one push_changes call, and
         // record the outcome on each operation
-        const pushBatch = async (tableName: string, tableOps: SyncOutbox[]): Promise<PushOutcome> => {
+        const pushBatch = async (tableName: string, tableOps: SyncOutbox[], healed = false): Promise<PushOutcome> => {
             // Build changes object just for this table
             // We pass the full structure but only populate the current table
             const changes = populateChanges(tableOps, currentUserId)
@@ -732,11 +732,13 @@ class SupabaseSyncService {
                     if (error.code === '23503') {
                         log('🚑 Attempting self-healing for Foreign Key violation...')
                         
-                        // Self-heal deployments that fail because a device hasn't been pushed yet
-                        if (tableName === 'deployments') {
+                        // Self-heal deployments that fail because a device hasn't been pushed yet.
+                        // Not on the try right after a heal: its camera record just went up
+                        if (tableName === 'deployments' && !healed) {
                             log('🚑 Self-healing for missing device dependency...')
                             const devicesCollection = database.get<Device>('devices')
                             const missingDeviceIds = new Set<string>()
+                            const queuedDeviceOps: SyncOutbox[] = []
 
                             for (const op of tableOps) {
                                 try {
@@ -762,7 +764,7 @@ class SupabaseSyncService {
                                             log(`🚑 Self-healing: Queueing CREATE for missing device ${deviceId}`)
                                             await database.write(async () => {
                                                 const devicesOutboxCollection = database.get<SyncOutbox>('sync_outbox')
-                                                await devicesOutboxCollection.create(op => {
+                                                queuedDeviceOps.push(await devicesOutboxCollection.create(op => {
                                                     op.operationId = generateUUID()
                                                     op.operationType = 'CREATE'
                                                     op.tableName = 'devices'
@@ -778,12 +780,25 @@ class SupabaseSyncService {
                                                     op.lamportClock = Date.now()
                                                     op.retryCount = 0
                                                     op.status = 'pending'
-                                                })
+                                                }))
                                             })
                                         }
                                     }
                                 } catch (e) {
                                     log(`⚠️ Cannot heal device ${deviceId} - not found locally`)
+                                }
+                            }
+
+                            // Send the camera records now and the deployments once
+                            // more, so a deployment refused only for a camera the
+                            // server lost (a re-seeded database, a CREATE that never
+                            // went up) lands in this sync instead of failing it and
+                            // waiting for the next. Once: a second 23503 stands.
+                            if (queuedDeviceOps.length > 0) {
+                                log(`🚑 Sending ${queuedDeviceOps.length} camera record(s) now, then the deployments again`)
+                                const devicesOutcome = await pushBatch('devices', queuedDeviceOps, true)
+                                if (devicesOutcome.problems.length === 0) {
+                                    return await pushBatch(tableName, tableOps, true)
                                 }
                             }
                         }
