@@ -55,6 +55,12 @@ shell boundary, and none of them reproduced in a Linux container.
   public Actions log (December 2026, six runs). The `e2e` and `e2e-staging` profiles use
   `credentialsSource: local` and a per-run key from `scripts/ci-throwaway-keystore.sh`; keep any
   new CI profile the same; `tests/unit/ciSigning.test.ts` fails if one does not.
+  Release builds are uploaded with a separate upload key (`wildlifeUpload`) and Play re-signs
+  them; replacing it is the maintainer's job, steps in
+  [Expo-EAS-Guide.md](../../../documentation/resources/Expo-EAS-Guide.md#replacing-the-upload-key).
+- **PowerShell blocks `npx`** (its `npx.ps1`) under the default execution policy: run `npx.cmd`
+  rather than changing the policy. Where `eas` is not on the PATH, use
+  `npx eas-cli@latest <command>`.
 - **A development client proves nothing in CI.** It carries no JavaScript, so without a Metro
   server every flow stops at Expo's "Development servers" launcher, and a smoke that only
   launches reads green (run 36836146016, 1 October 2026). CI builds the release-type `e2e`

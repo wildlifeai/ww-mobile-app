@@ -11,7 +11,8 @@
 -- counts nothing.
 --
 -- Live is the website's rule (frontend/src/lib/liveObservations.ts): the observation not
--- deleted, and its photo, if it has one, not deleted.
+-- deleted, and its photo, if it has one, not deleted. An iNaturalist community identification
+-- (source_type 'inaturalist') is shown apart from the labels and counted nowhere (#435).
 --
 -- plpgsql, not SQL: functions load before the tables, and a SQL body is checked at creation.
 -- `#variable_conflict use_column` because the output columns share the tables' column names.
@@ -45,6 +46,7 @@ BEGIN
   LEFT JOIN public.media AS m ON m.id = o.media_id
   WHERE o.deleted_at IS NULL
     AND (o.media_id IS NULL OR m.deleted_at IS NULL)
+    AND o.source_type IS DISTINCT FROM 'inaturalist'
   GROUP BY o.deployment_id, o.scientific_name, o.observation_type;
 END;
 $$;
@@ -86,6 +88,7 @@ BEGIN
     AND (p_species IS NULL OR o.scientific_name = ANY (p_species))
     AND o.deleted_at IS NULL
     AND (o.media_id IS NULL OR m.deleted_at IS NULL)
+    AND o.source_type IS DISTINCT FROM 'inaturalist'
   GROUP BY 1, 2, 3;
 END;
 $$;
@@ -117,6 +120,7 @@ BEGIN
     LEFT JOIN public.media AS m ON m.id = o.media_id
     WHERE o.deleted_at IS NULL
       AND (o.media_id IS NULL OR m.deleted_at IS NULL)
+      AND o.source_type IS DISTINCT FROM 'inaturalist'
   )
   SELECT 'scientific_name'::text, l.scientific_name, pg_catalog.count(*)
   FROM live AS l WHERE l.scientific_name IS NOT NULL GROUP BY l.scientific_name

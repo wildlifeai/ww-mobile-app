@@ -77,3 +77,38 @@ where log_category is not null;
 -- Soft delete pattern index
 create index if not exists idx_api_logs_deleted_at
 on public.api_logs (deleted_at);
+
+-- 4. BACKGROUND JOBS (API JOBS)
+-- =============================================================================
+-- The website reads api_jobs with the service role (#364): each user's Processing history on
+-- every page view, newest first, and the open jobs for its batch queue, lease follow-up and
+-- stale-job reaper. Finished jobs are kept 90 days (DATABASE_REFERENCE.md, Other tables).
+
+-- Processing history: job_data->>'user_id' = ?, ORDER BY created_at DESC, id DESC
+create index if not exists idx_api_jobs_user_created
+on public.api_jobs ((job_data ->> 'user_id'), created_at desc, id desc);
+
+-- Batch queue, lease follow-up, reaper and busy check: status IN ('queued', 'processing')
+create index if not exists idx_api_jobs_open
+on public.api_jobs (created_at)
+where status in ('queued', 'processing');
+
+-- Finished-job cleanup, every reaper tick (#487):
+-- DELETE ... WHERE status IN (the three finished states) AND updated_at < now() - 90 days.
+-- Partial, so the heartbeat and status writes to a running job never touch it. Lock rows
+-- (status = 'lock') are read by id, so the primary key serves them.
+create index if not exists idx_api_jobs_finished_updated
+on public.api_jobs (updated_at)
+where status in ('completed', 'completed_with_errors', 'failed');
+
+-- Jobs of one kind, newest first (#489): whether a nightly job ran today, and the GPS rewrites
+-- queued since a correction. job_data is stored out of line, so without the index each read
+-- unpacks every job's data to find its kind.
+create index if not exists idx_api_jobs_kind_created
+on public.api_jobs ((job_data ->> 'kind'), created_at desc);
+
+-- The jobs a Slurm job leased (#489), read on every lease claim and heartbeat. Partial: only a
+-- job the GPU batch leased carries the key, so other jobs' writes never touch it.
+create index if not exists idx_api_jobs_lease_slurm
+on public.api_jobs ((job_data -> 'lease' ->> 'slurm_job_id'))
+where (job_data -> 'lease' ->> 'slurm_job_id') is not null;

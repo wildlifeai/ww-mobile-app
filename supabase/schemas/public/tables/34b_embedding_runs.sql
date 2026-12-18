@@ -23,8 +23,8 @@ CREATE TABLE embedding_runs (
   clustering_method text CHECK (clustering_method IS NULL OR clustering_method IN ('hdbscan', 'hierarchical')),
   clustering_params jsonb,
 
-  -- Vector store linkage.
-  qdrant_collection text NOT NULL DEFAULT 'media_embeddings',
+  -- The logical vector space; qdrant_collection until #387 (renamed in place, values kept).
+  vector_space text NOT NULL DEFAULT 'media_embeddings',
 
   -- Lifecycle.
   status text NOT NULL DEFAULT 'running'
@@ -54,6 +54,7 @@ CREATE INDEX idx_embedding_runs_scope ON embedding_runs (scope, scope_id);
 
 COMMENT ON TABLE embedding_runs IS 'One row per execution of the DINOv3 embedding pipeline (server GPU/CPU or in-browser WebGPU). Makes every vector in Qdrant traceable to a model variant, version, reduction, and clustering config; enables safe re-embedding and cross-generation comparison.';
 COMMENT ON COLUMN embedding_runs.scope IS 'Granularity of the run: deployment, project, or global platform re-embed.';
+COMMENT ON COLUMN embedding_runs.vector_space IS 'The logical vector space of the run''s vectors in media_embeddings.embedding: media_embeddings (dinov3-vith, 1280 dimensions) or media_embeddings_vits (dinov3-vits, 384). Named qdrant_collection until #387.';
 COMMENT ON COLUMN embedding_runs.scope_id IS 'deployment_id or project_id depending on scope; NULL for global.';
 COMMENT ON COLUMN embedding_runs.deployment_id IS 'Convenience FK for the common deployment-scoped run (NULL for project/global runs).';
 COMMENT ON COLUMN embedding_runs.model_name IS 'DINOv3 variant: dinov3-vith (server ViT-H/16+) or dinov3-vits (local WebGPU ViT-S/16+). Both target a 1280d shared vector space.';

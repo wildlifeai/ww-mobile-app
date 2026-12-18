@@ -12,14 +12,15 @@ CREATE POLICY "lorawan_parsed_messages_select_policy"
   FOR SELECT
   TO authenticated
   USING (
-    has_system_role((SELECT auth.uid()), 'ww_admin')
+    -- The deployments SELECT rule, once per statement through readable_deployment_ids (#349):
+    -- row by row it cost 1.35 s to count 50,000 observations.
+    (SELECT has_system_role((SELECT auth.uid()), 'ww_admin'))
     OR EXISTS (
       SELECT 1
       FROM lorawan_messages AS lm
-      INNER JOIN deployments AS dep ON lm.deployment_id = dep.id
-      WHERE lm.id = lorawan_parsed_messages.lorawan_message_id
-        AND dep.deleted_at IS NULL
-        AND has_project_role((SELECT auth.uid()), dep.project_id, 'project_viewer')
+      WHERE
+        lm.id = lorawan_parsed_messages.lorawan_message_id
+        AND lm.deployment_id IN (SELECT public.readable_deployment_ids())
     )
   );
 

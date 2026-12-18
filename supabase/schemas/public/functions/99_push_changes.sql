@@ -42,6 +42,12 @@ DECLARE
     _conflicts jsonb := '[]'::jsonb;
     _affected int;
     _item jsonb;
+    _device_eui text;
+    _filled boolean;
+    _stored record;
+    _latitude double precision;
+    _longitude double precision;
+    _corrected boolean;
 BEGIN
     -- Extract changes
     _projects_created := changes->'projects'->'created';
@@ -69,7 +75,7 @@ BEGIN
                 flash_mode, flash_led,
                 flash_window_start_minutes_utc, flash_window_minutes,
                 photos_per_trigger, photo_interval_milliseconds,
-                detection_threshold_pct,
+                detection_threshold_pct, lorawan_ping_minutes,
                 created_at, updated_at
             )
             VALUES (
@@ -110,6 +116,7 @@ BEGIN
                 COALESCE((_item->>'photos_per_trigger')::int, 3),
                 COALESCE((_item->>'photo_interval_milliseconds')::int, 1000),
                 COALESCE((_item->>'detection_threshold_pct')::int, 57),
+                COALESCE((_item->>'lorawan_ping_minutes')::int, 240),
                 (_item->>'created_at')::timestamptz,
                 (_item->>'updated_at')::timestamptz
             )
@@ -185,6 +192,8 @@ BEGIN
                 photo_interval_milliseconds = CASE WHEN _item ? 'photo_interval_milliseconds' THEN COALESCE((_item->>'photo_interval_milliseconds')::int, photo_interval_milliseconds) ELSE photo_interval_milliseconds END,
                 -- #244, NOT NULL like the burst columns: a null keeps the stored value.
                 detection_threshold_pct = CASE WHEN _item ? 'detection_threshold_pct' THEN COALESCE((_item->>'detection_threshold_pct')::int, detection_threshold_pct) ELSE detection_threshold_pct END,
+                -- #407, NOT NULL the same way.
+                lorawan_ping_minutes = CASE WHEN _item ? 'lorawan_ping_minutes' THEN COALESCE((_item->>'lorawan_ping_minutes')::int, lorawan_ping_minutes) ELSE lorawan_ping_minutes END,
                 updated_at = CASE WHEN _item ? 'updated_at' THEN (_item->>'updated_at')::timestamptz ELSE updated_at END
             WHERE id = (_item->>'id')::uuid;
             GET DIAGNOSTICS _affected = ROW_COUNT;
@@ -221,14 +230,28 @@ BEGIN
         END LOOP;
     END IF;
 
-    -- 2. DEVICES: Created
+    -- 2. DEVICES: Created. A DevEUI another live camera holds, in any case, would fail the
+    -- whole push on devices_device_eui_live_unique_idx (#410), so the camera is registered
+    -- without it and the conflict says why. Every caller who may register a camera reads
+    -- every live one (can_read_device), so the check sees what the index sees.
     IF _devices_created IS NOT NULL THEN
         FOR _item IN SELECT * FROM pg_catalog.jsonb_array_elements(_devices_created)
         LOOP
+            _device_eui := _item->>'device_eui';
+            IF _device_eui IS NOT NULL AND EXISTS (
+                SELECT 1 FROM public.devices AS d
+                WHERE pg_catalog.upper(d.device_eui) = pg_catalog.upper(_device_eui)
+                  AND d.deleted_at IS NULL
+                  AND d.id IS DISTINCT FROM (_item->>'id')::uuid
+            ) THEN
+                _conflicts := _conflicts || pg_catalog.jsonb_build_object(
+                    'id', _item->>'id',
+                    'reason', 'device_eui_in_use');
+                _device_eui := NULL;
+            END IF;
             INSERT INTO public.devices (
                 id,
                 bluetooth_id,
-                organisation_id,
                 name,
                 device_eui,
                 modified_by,
@@ -238,9 +261,8 @@ BEGIN
             VALUES (
                 (_item->>'id')::uuid,
                 _item->>'bluetooth_id',
-                (_item->>'organisation_id')::uuid,
                 _item->>'name',
-                _item->>'device_eui',
+                _device_eui,
                 (_item->>'modified_by')::uuid,
                 (_item->>'created_at')::timestamptz,
                 (_item->>'updated_at')::timestamptz
@@ -257,19 +279,35 @@ BEGIN
         END LOOP;
     END IF;
 
-    -- DEVICES: Updated. The name only: bluetooth_id, device_eui and organisation_id are a
-    -- ww_admin's (trg_devices_lock_columns, #327), and assigning them would fail a stale
-    -- phone's whole push. They are set on insert.
+    -- DEVICES: Updated. The name, and a first DevEUI through fill_device_eui (#420).
+    -- bluetooth_id and a DevEUI the camera already has are a ww_admin's
+    -- (trg_devices_lock_columns, #327), and assigning them here would fail a stale phone's
+    -- whole push. An organisation_id key from an older app is ignored (#351).
+    -- A DevEUI fill_device_eui will not take adds no conflict: the app marks an update named
+    -- in conflicts as refused (ww-mobile-app SupabaseSyncService). An update this account may
+    -- not apply (RLS: a project_admin of a deploying project, or a ww_admin) still counts when
+    -- it filled the DevEUI and its name is the stored one or absent, since nothing in it was
+    -- refused. A column the payload leaves out keeps its value, as for projects (#172): the
+    -- app's DevEUI fill need not send the name, and a stale phone's name cannot go back over a
+    -- rename on the website (#445).
     IF _devices_updated IS NOT NULL THEN
         FOR _item IN SELECT * FROM pg_catalog.jsonb_array_elements(_devices_updated)
         LOOP
             UPDATE public.devices
             SET
-                name = _item->>'name',
-                modified_by = (_item->>'modified_by')::uuid,
-                updated_at = (_item->>'updated_at')::timestamptz
+                name = CASE WHEN _item ? 'name' THEN _item->>'name' ELSE name END,
+                modified_by = CASE WHEN _item ? 'modified_by' THEN (_item->>'modified_by')::uuid ELSE modified_by END,
+                updated_at = CASE WHEN _item ? 'updated_at' THEN (_item->>'updated_at')::timestamptz ELSE updated_at END
             WHERE id = (_item->>'id')::uuid;
             GET DIAGNOSTICS _affected = ROW_COUNT;
+            _filled := public.fill_device_eui((_item->>'id')::uuid, _item->>'device_eui');
+            IF _affected = 0 AND _filled AND EXISTS (
+                SELECT 1 FROM public.devices AS d
+                WHERE d.id = (_item->>'id')::uuid
+                  AND (NOT _item ? 'name' OR d.name IS NOT DISTINCT FROM _item->>'name')
+            ) THEN
+                _affected := 1;
+            END IF;
             IF _affected = 0 THEN
                 _conflicts := _conflicts || pg_catalog.jsonb_build_object(
                     'id', COALESCE(_item->>'id', _item#>>'{}'),
@@ -352,6 +390,7 @@ BEGIN
                 habitat,
                 deployment_tags,
                 timezone,
+                lorawan_ping_minutes,
                 created_at,
                 updated_at
             )
@@ -410,6 +449,7 @@ BEGIN
                      THEN ARRAY(SELECT pg_catalog.jsonb_array_elements_text(_item->'deployment_tags'))
                      ELSE NULL END,
                 _item->>'timezone',
+                NULLIF(_item->>'lorawan_ping_minutes', '')::int,
                 (_item->>'created_at')::timestamptz,
                 (_item->>'updated_at')::timestamptz
             )
@@ -435,6 +475,11 @@ BEGIN
             -- the key keeps the move, and keeps the rest of the edit: applying it
             -- would make trg_deployments_lock_columns fail the whole push. The start
             -- snapshot is insert-only as well, see below.
+            --
+            -- The location (location_name, location_description, latitude, longitude,
+            -- altitude, accuracy) and timezone are not in this list (#416). A phone that
+            -- pulled before a correction would put the old point back with its next edit.
+            -- They change only through set_deployment_location, after this UPDATE.
             UPDATE public.deployments
             SET
                 name = CASE WHEN _item ? 'name' THEN _item->>'name' ELSE name END,
@@ -443,16 +488,7 @@ BEGIN
                 ended_by = CASE WHEN _item ? 'ended_by' THEN (_item->>'ended_by')::uuid ELSE ended_by END,
                 deployment_status_id = CASE WHEN _item ? 'deployment_status_id' THEN (_item->>'deployment_status_id')::int ELSE deployment_status_id END,
                 capture_method_id = CASE WHEN _item ? 'capture_method_id' THEN (_item->>'capture_method_id')::int ELSE capture_method_id END,
-                location_name = CASE WHEN _item ? 'location_name' THEN _item->>'location_name' ELSE location_name END,
-                -- Two accepted keys (the second is the legacy name), so the guard must
-                -- test both or a client sending only the legacy one would be ignored.
-                location_description = CASE
-                    WHEN _item ? 'location_description' OR _item ? 'camera_location_description'
-                    THEN COALESCE(_item->>'location_description', _item->>'camera_location_description')
-                    ELSE location_description END,
-                latitude = CASE WHEN _item ? 'latitude' THEN public.safe_to_double(NULLIF(_item->>'latitude', '')) ELSE latitude END,
-                longitude = CASE WHEN _item ? 'longitude' THEN public.safe_to_double(NULLIF(_item->>'longitude', '')) ELSE longitude END,
-                camera_location_image_paths = CASE 
+                camera_location_image_paths = CASE
                     WHEN _item->>'camera_location_image_path' IS NOT NULL 
                     THEN pg_catalog.jsonb_build_array(_item->>'camera_location_image_path')
                     WHEN _item->>'camera_location_image_paths' IS NOT NULL
@@ -468,8 +504,6 @@ BEGIN
                 timelapse_interval_seconds = CASE WHEN _item ? 'timelapse_interval_seconds' THEN (_item->>'timelapse_interval_seconds')::int ELSE timelapse_interval_seconds END,
                 -- Column and key names differ deliberately: the app sends 'location'.
                 location_data = CASE WHEN _item ? 'location' THEN (_item->>'location')::jsonb ELSE location_data END,
-                altitude = CASE WHEN _item ? 'altitude' THEN public.safe_to_double(NULLIF(_item->>'altitude', '')) ELSE altitude END,
-                accuracy = CASE WHEN _item ? 'accuracy' THEN public.safe_to_double(NULLIF(_item->>'accuracy', '')) ELSE accuracy END,
                 -- The start snapshot (camera_model through lorawan_snr_at_start) is set
                 -- on insert only too (#274). The app's deployment pull drops it
                 -- (ww-mobile-app#426), so a phone ending a deployment it pulled sends
@@ -480,7 +514,7 @@ BEGIN
                 -- Added in this change (#170): previously absent from both lists, so
                 -- app edits to these CamtrapDP fields were dropped without an error.
                 -- camera_tilt/detection_distance are double precision, so safe_to_double
-                -- (as latitude/longitude/altitude above), not safe_to_numeric.
+                -- (as latitude/longitude/altitude in the insert), not safe_to_numeric.
                 camera_tilt = CASE WHEN _item ? 'camera_tilt' THEN public.safe_to_double(NULLIF(_item->>'camera_tilt', '')) ELSE camera_tilt END,
                 detection_distance = CASE WHEN _item ? 'detection_distance' THEN public.safe_to_double(NULLIF(_item->>'detection_distance', '')) ELSE detection_distance END,
                 bait_use = CASE WHEN _item ? 'bait_use' THEN _item->>'bait_use' ELSE bait_use END,
@@ -495,10 +529,66 @@ BEGIN
                     WHEN pg_catalog.jsonb_typeof(_item->'deployment_tags') = 'null'
                         THEN NULL
                     ELSE deployment_tags END,
-                timezone = CASE WHEN _item ? 'timezone' THEN _item->>'timezone' ELSE timezone END,
+                -- Not part of the start snapshot (#372): the period can change during a
+                -- deployment, and the pull carries it, so a phone sends back what it pulled.
+                lorawan_ping_minutes = CASE WHEN _item ? 'lorawan_ping_minutes' THEN NULLIF(_item->>'lorawan_ping_minutes', '')::int ELSE lorawan_ping_minutes END,
                 updated_at = CASE WHEN _item ? 'updated_at' THEN (_item->>'updated_at')::timestamptz ELSE updated_at END
             WHERE id = (_item->>'id')::uuid;
             GET DIAGNOSTICS _affected = ROW_COUNT;
+
+            -- A location correction (#416): the location keys apply only with a
+            -- location_changed_at, through set_deployment_location, so any member of the
+            -- project may make one and the later one wins. A key the item leaves out keeps
+            -- its stored value. The app resolves no time zone, so a moved point gets NULL,
+            -- which the website's fill_missing_timezones refills; an unmoved one keeps its zone.
+            _corrected := false;
+            IF NULLIF(_item->>'location_changed_at', '') IS NOT NULL
+               AND _item ?| ARRAY['location_name', 'location_description', 'camera_location_description',
+                                  'latitude', 'longitude', 'altitude', 'accuracy'] THEN
+                SELECT * INTO _stored FROM public.deployments AS d WHERE d.id = (_item->>'id')::uuid;
+                IF FOUND THEN
+                    _latitude := CASE WHEN _item ? 'latitude'
+                        THEN public.safe_to_double(NULLIF(_item->>'latitude', '')) ELSE _stored.latitude END;
+                    _longitude := CASE WHEN _item ? 'longitude'
+                        THEN public.safe_to_double(NULLIF(_item->>'longitude', '')) ELSE _stored.longitude END;
+                    BEGIN
+                        PERFORM public.set_deployment_location(
+                            _stored.id,
+                            CASE WHEN _item ? 'location_name' THEN _item->>'location_name' ELSE _stored.location_name END,
+                            -- Two accepted keys, the second the legacy name
+                            CASE WHEN _item ? 'location_description' OR _item ? 'camera_location_description'
+                                THEN COALESCE(_item->>'location_description', _item->>'camera_location_description')
+                                ELSE _stored.location_description END,
+                            _latitude,
+                            _longitude,
+                            CASE WHEN _item ? 'altitude'
+                                THEN public.safe_to_double(NULLIF(_item->>'altitude', '')) ELSE _stored.altitude END,
+                            CASE WHEN _item ? 'accuracy'
+                                THEN public.safe_to_double(NULLIF(_item->>'accuracy', '')) ELSE _stored.accuracy END,
+                            CASE WHEN _latitude IS NOT DISTINCT FROM _stored.latitude
+                                      AND _longitude IS NOT DISTINCT FROM _stored.longitude
+                                THEN _stored.timezone ELSE NULL END,
+                            (_item->>'location_changed_at')::timestamptz);
+                        _corrected := true;
+                    EXCEPTION WHEN insufficient_privilege OR no_data_found THEN
+                        _corrected := false;
+                    END;
+                END IF;
+            END IF;
+
+            -- RLS refuses a member who did not start the deployment, so the UPDATE above
+            -- matched nothing; an update that carried only a correction the member may make
+            -- still counts, or the app would mark it refused. One that lost to a later
+            -- correction counts too: the next pull brings the winner.
+            IF _affected = 0 AND _corrected AND NOT EXISTS (
+                SELECT 1 FROM pg_catalog.jsonb_object_keys(_item) AS k (key)
+                WHERE k.key <> ALL (ARRAY['id', 'updated_at', 'location_changed_at', 'location_changed_by',
+                                          'location_name', 'location_description', 'camera_location_description',
+                                          'latitude', 'longitude', 'altitude', 'accuracy', 'timezone'])
+            ) THEN
+                _affected := 1;
+            END IF;
+
             IF _affected = 0 THEN
                 _conflicts := _conflicts || pg_catalog.jsonb_build_object(
                     'id', COALESCE(_item->>'id', _item#>>'{}'),

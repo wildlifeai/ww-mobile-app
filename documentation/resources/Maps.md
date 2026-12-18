@@ -108,8 +108,12 @@ plugins: [
    >
    > That entry therefore covers **local debug builds only**. EAS `preview` and `staging`
    > builds are release-type: they keep the production package name and are signed with the
-   > EAS keystore, so maps in those builds depend on the Production row. The EAS keystore
-   > and Play App Signing use the same key, so that one SHA-1 covers Play installs too.
+   > EAS upload key, so maps in those builds depend on the Production row. Since December 2026
+   > the EAS upload key and Google's app signing key are separate keys
+   > ([Expo-EAS-Guide](Expo-EAS-Guide.md#two-keys-google-signs-eas-uploads)), so the Production
+   > package needs both SHA-1s registered: the upload key's for `preview` and `staging` APKs,
+   > the app signing key's for Play installs. The SHA-1 in the table is the old shared key,
+   > kept until the new keys are confirmed working, then removed.
 
 3. **Restrict API access** to Maps SDK for Android, Maps SDK for iOS, and Geolocation API only.
 

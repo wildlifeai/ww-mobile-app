@@ -62,7 +62,14 @@ CREATE TABLE projects (
     CHECK (detection_threshold_pct >= 50 AND detection_threshold_pct <= 99),
   -- The GBIF dataset this project publishes to, for the website's GBF report (#329). A key,
   -- not a DOI: the GBIF API takes the key and returns the DOI.
-  gbif_dataset_key uuid
+  gbif_dataset_key uuid,
+  -- The LoRaWAN check-in period the app writes to cameras deployed in the project (#407): the
+  -- range a downlink may set op 32 to (request_lorawan_downlink, #403).
+  lorawan_ping_minutes integer NOT NULL DEFAULT 240
+    CHECK (lorawan_ping_minutes >= 60 AND lorawan_ping_minutes <= 1440),
+  -- Whether the project monitors an area under restoration, for the GBF report's Target 2
+  -- (#442). Self-reported by the project's admins, through the update policy.
+  restoration_site boolean NOT NULL DEFAULT false
 );
 
 -- Create index for organisation-based queries
@@ -86,6 +93,8 @@ COMMENT ON COLUMN projects.flash_window_minutes IS 'Length of the flash window f
 COMMENT ON COLUMN projects.photos_per_trigger IS 'Photos per trigger (motion or timelapse), written to the device as op5. Photos as the user sees them: when the project also records the raw BMP, the app doubles the value for op5.';
 COMMENT ON COLUMN projects.photo_interval_milliseconds IS 'Interval between the photos of one trigger in milliseconds, written to the device as op6.';
 COMMENT ON COLUMN projects.gbif_dataset_key IS 'GBIF dataset key (UUID) of the dataset this project publishes to, if any. The website reads the published record count from the GBIF API.';
+COMMENT ON COLUMN projects.lorawan_ping_minutes IS 'Minutes between LoRaWAN check-ins (WW500 op 32) for cameras deployed in the project while lorawan_required is true, 60 to 1440, default 240 (#407). Each deployment records what the app wrote, in deployments.lorawan_ping_minutes; a change reaches a deployed camera only by downlink.';
+COMMENT ON COLUMN projects.restoration_site IS 'The project monitors an area under ecological restoration, as its admins report it (#442). gbf_report_counts with p_area restoration counts the deployments of these projects, for the GBF report''s Target 2.';
 COMMENT ON COLUMN projects.detection_threshold_pct IS 'On-device detection threshold, percent (50-99, default 57). The app writes it to the camera as op16 MODEL_THRESHOLD = ceil(pct * 2.56) - 128, exact for int8 softmax model outputs (scale 1/256, zero point -128): 57 -> 18, the factory value; 50 -> 0; 99 -> 126.';
 
 

@@ -51,7 +51,7 @@ const SERVER = 'device-server'
 // What the server lists for this account, the camera unless a test says otherwise
 let mockDevicesOnServer: any[] = []
 const mockServerDevice = { id: SERVER, bluetooth_id: 'D4:5E:01:02:03:04', name: 'WILD-LENT',
-	device_eui: null, deleted_at: null, modified_by: null, created_at: '2026-09-01T00:00:00Z', updated_at: '2026-09-02T00:00:00Z' }
+	device_eui: null, deleted_at: null, merged_into: null, modified_by: null, created_at: '2026-09-01T00:00:00Z', updated_at: '2026-09-02T00:00:00Z' }
 // Every push_changes call, and what the server answers
 const mockPushes: any[] = []
 // The phone has no signal: every push_changes call fails before the server
