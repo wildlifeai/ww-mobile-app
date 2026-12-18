@@ -28,16 +28,14 @@
 
 import { OP_PARAMETER } from '../hooks/useDeviceSettings'
 import { CameraVariant, parseVariant } from './cameraVariant'
-import { ProjectFlashColumns, resolveProjectFlash } from './projectFlash'
+import { LIGHT_CHECK_INTERVAL_MINUTES, ProjectFlashColumns, resolveProjectFlash } from './projectFlash'
 
 /**
- * Minutes between the periodic light checks (op24) while switching is on.
- * Without them a camera only checks the light after a photo, so a quiet
- * night camera would stay black and white after dawn until its first
- * trigger, and that photo would be black and white. Dusk and dawn need a
- * few checks a day, not the 96 of the old 15 minute default (Seeed #165).
+ * Minutes between the periodic light checks while switching is on. Switching
+ * goes on only for a light-sensor flash, and the flash writes op24 itself
+ * (`flashUpdates`), so this is the same number, kept here for the log lines.
  */
-export const DAY_NIGHT_CHECK_INTERVAL_MINUTES = 30
+export const DAY_NIGHT_CHECK_INTERVAL_MINUTES = LIGHT_CHECK_INTERVAL_MINUTES
 
 /** The two images, as `AI slots` reports them */
 export interface SlotImages {
@@ -105,13 +103,12 @@ export const planDayNight = (
 }
 
 /**
- * The op writes for the plan: op26 = 1 and op24 when it is on, nothing when
- * it is off, where the reset has already written op26 = 0 and op24 = 0.
+ * The op writes for the plan: op26 = 1 when it is on, nothing when it is off,
+ * where the reset has already written op26 = 0. The light check timer (op24)
+ * is the flash's to write (`flashUpdates`): switching only goes on for a
+ * light-sensor flash, which always sets it.
  */
 export const dayNightUpdates = (on: boolean, currentOps: string[]): { index: number; value: number }[] => {
     if (!on || currentOps.length <= OP_PARAMETER.SLOT_SWITCH) return []
-    return [
-        { index: OP_PARAMETER.AE_CHECK_INTERVAL, value: DAY_NIGHT_CHECK_INTERVAL_MINUTES },
-        { index: OP_PARAMETER.SLOT_SWITCH, value: 1 },
-    ]
+    return [{ index: OP_PARAMETER.SLOT_SWITCH, value: 1 }]
 }
