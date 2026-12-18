@@ -92,7 +92,9 @@ eas secret:create --scope project --name GOOGLE_MAPS_API_KEY_IOS --value "your_k
    | Build | Package Name | SHA-1 |
    |-------|-------------|-------|
    | Development | `com.wildlife.wildlifewatcher.expo` | `5E:8F:16:06:2E:A3:CD:2C:4A:0D:54:78:76:BA:A6:F3:8C:AB:F6:25` |
-   | Production | `com.wildlife.wildlifewatcher` | `7C:44:45:EB:DD:A7:E7:01:E8:98:64:42:18:69:73:71:E7:8E:C4:3D` |
+   | Production, Play installs | `com.wildlife.wildlifewatcher` | App signing key, `21:53:CC:5D:…` (full value: Play Console, App integrity, App signing, *Classical key*) |
+   | Production, EAS `preview` and `staging` APKs | `com.wildlife.wildlifewatcher` | Upload key `wildlifeUpload`, `CD:47:78:B7:08:CC:79:D6:C7:2B:1D:53:2D:A1:04:CF:7B:A0:6B:D2` |
+   | Production, Play installs on Android 12 and older | `com.wildlife.wildlifewatcher` | Previous app signing key, `7C:44:45:EB:DD:A7:E7:01:E8:98:64:42:18:69:73:71:E7:8E:C4:3D` |
 
    > [!NOTE]
    > On **iOS** the bundle ID switches on `APP_VARIANT` in `app.config.ts`. On **Android**
@@ -107,8 +109,9 @@ eas secret:create --scope project --name GOOGLE_MAPS_API_KEY_IOS --value "your_k
    > the EAS upload key and Google's app signing key are separate keys
    > ([Expo-EAS-Guide](Expo-EAS-Guide.md#two-keys-google-signs-eas-uploads)), so the Production
    > package needs both SHA-1s registered: the upload key's for `preview` and `staging` APKs,
-   > the app signing key's for Play installs. The SHA-1 in the table is the old shared key,
-   > kept until the new keys are confirmed working, then removed.
+   > the app signing key's for Play installs. The third row is the old shared key. Play still
+   > signs updates for Android 12 and older with it, so it stays while the app supports those
+   > versions ([Expo-EAS-Guide](Expo-EAS-Guide.md#the-legacy-app-signing-key-stays-registered)).
 
 3. **Restrict API access** to Maps SDK for Android, Maps SDK for iOS, and Geolocation API only.
 

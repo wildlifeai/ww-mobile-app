@@ -354,7 +354,9 @@ native code, so a JS reload on an existing dev client is not enough.
      and once with the upload key's SHA-1 (`eas credentials -p android`), which signs EAS
      `preview` and `staging` builds directly. Until December 2026 the two were one key, so one
      client covered both; the key leaked through CI logs and was replaced by a Google-managed
-     signing key and a separate upload key.
+     signing key and a separate upload key. The old client, with the old key's SHA-1, stays too:
+     Play keeps signing updates for Android 12 and older with the previous key
+     ([Expo-EAS-Guide](Expo-EAS-Guide.md#the-legacy-app-signing-key-stays-registered)).
    - `com.wildlife.wildlifewatcher.expo`, the debug package, with the SHA-1 of
      `android/app/debug.keystore` for local builds (`keytool -list -v -keystore
      android/app/debug.keystore -alias androiddebugkey -storepass android`). EAS `development`

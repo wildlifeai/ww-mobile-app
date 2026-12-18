@@ -40,6 +40,16 @@ The app uses **EAS (Expo Application Services)** for building and submitting to 
 
 Google Maps keys and Supabase publishable keys are in `eas.json` (safe to commit).
 
+### Signing
+
+Android builds are signed by EAS with the upload key `wildlifeUpload`, its only Android keystore
+since 18 December 2026, and Google re-signs Play installs with the app signing key it holds. No
+keystore lives in GitHub or in the repository, and CI never fetches one. Which key signs what,
+how to replace the upload key, and why the previous app signing key's SHA-1 stays on the Maps key
+and the OAuth client are in [Expo-EAS-Guide](Expo-EAS-Guide.md#android-keystores). iOS
+certificates and provisioning profiles are managed by EAS; an ad hoc `preview` build installs only
+on iPhones registered with `eas device:create`.
+
 ## Build & Submit
 
 ### Manual (Local)
@@ -74,7 +84,9 @@ If the submit step fails, the builds are still there. Submit each one from a che
 The version is bumped on `dev` before the release, so the release PR carries it to `main`, and the
 tag goes on that PR's merge commit.
 
-1. **Merge everything for the release into `dev`.**
+1. **Merge everything for the release into `dev`.** If it includes an Expo SDK or native library
+   upgrade, an iOS build of it must have passed first: CI builds iOS only once a week, and the
+   SDK 55 upgrade broke every iOS build for two days unseen (#712).
 2. **Bump the version in a PR into `dev`**, from a branch `chore/bump-0.0.X`, with the commit and
    title `chore(release): 0.0.X`. These values must agree, or EAS and OTA updates disagree about
    what is installed:
@@ -155,8 +167,8 @@ EAS submits to App Store Connect. Review takes 1-3 days.
 | **Submission shows `ERRORED` with `error: null`, `logFiles: []`, `completedAt: null`** | It failed before uploading, so the web console has nothing to show. Re-run the same submission from the CLI, `eas submit --platform ios --profile production --id <buildId>`, which prints Apple's actual response. A month-old mystery turned out to be one wrong number this way |
 | **`There is no resource of type 'apps' with id '…'` on every iOS submission** | A stale `ascAppId` in `eas.json`. Store identifiers must match EAS's credential records, not memory: `remoteAppStoreConnectApps` on the EAS GraphQL API lists what the stored App Store Connect key can see. The web console ignores `eas.json` and uses stored credentials, so a wrong value there hides until CI submits |
 | Dispatching a build submits it too | `eas.json` has five profiles, not three, and `production` in the GitHub workflow also submits to the stores. Check the profile before dispatching |
-| Keystore issues | Run `eas credentials` → Android → Keystore → manage |
+| Keystore issues | Run `eas credentials -p android`, choose `production`: the default keystore should be `wildlifeUpload` with SHA-1 `CD:47:78:B7:…`, matching Play Console's *Upload key*. See [Expo-EAS-Guide](Expo-EAS-Guide.md#android-keystores) |
 
 ---
 
-**Last Updated**: 2026-09-04 (troubleshooting rows moved here from the agent skill)
+**Last Updated**: 2026-12-19 (signing after the December 2026 key replacement, iOS build before native upgrades)
