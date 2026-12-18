@@ -36,7 +36,7 @@ export const MotionTestAction = ({ device, project, onShowHelp }: Props) => {
     const theme = useTheme()
     const [open, setOpen] = useState(false)
     const [isPreparing, setIsPreparing] = useState(false)
-    const { mdGrid, isTesting, testFinished, startTest, mdBlocksCount, frameCount, sensitivityNote, frameHistory } =
+    const { mdGrid, isTesting, testFinished, startTest, mdBlocksCount, frameCount, sensitivityNote, frameHistory, motionSeen: motionSeenLive, finishedAt } =
         useMotionDetectionStream({ device })
 
     const handleStart = useCallback(async () => {
@@ -69,7 +69,11 @@ export const MotionTestAction = ({ device, project, onShowHelp }: Props) => {
 
     const running = isPreparing || isTesting
     // With a wake threshold, only a frame that would have woken the camera counts (#500)
-    const motionSeen = (frameHistory ?? []).some(f => f.wouldWake ?? f.blockCount > 0)
+    // Known from the first such frame, so it shows while the test still runs (#706)
+    const motionSeen = motionSeenLive || (frameHistory ?? []).some(f => f.wouldWake ?? f.blockCount > 0)
+    const finishedTime = finishedAt
+        ? finishedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        : null
 
     const handleOpen = () => {
         setOpen(true)
@@ -87,7 +91,7 @@ export const MotionTestAction = ({ device, project, onShowHelp }: Props) => {
                     'It cannot be stopped once started: the camera runs the capture itself.\n\n' +
                     "The 16×16 grid is the HM0360 motion detector's own output, read once per frame: the zones where it saw change.",
                 )}
-                result={testFinished && !running ? (motionSeen ? 'Motion seen' : 'No motion') : null}
+                result={motionSeen ? 'Motion seen' : testFinished && !running ? 'No motion' : null}
                 busy={running}
                 disabled={!device}
             />
@@ -109,9 +113,15 @@ export const MotionTestAction = ({ device, project, onShowHelp }: Props) => {
                     <Text variant="bodySmall">Motion in {mdBlocksCount} blocks</Text>
                     <MotionGrid gridString={mdGrid} />
                 </View>
-                {testFinished && !running && (
+                {(motionSeen || (testFinished && !running)) && (
                     <Text variant="titleMedium" style={{ color: motionSeen ? theme.colors.primary : theme.colors.onSurfaceVariant }}>
                         {motionSeen ? 'Motion seen' : 'No motion'}
+                    </Text>
+                )}
+                {/* A result shown again on reopening says when it ran (#704) */}
+                {testFinished && !running && finishedTime && (
+                    <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                        Tested at {finishedTime}
                     </Text>
                 )}
             </ActionDialog>
