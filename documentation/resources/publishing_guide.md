@@ -16,6 +16,15 @@ The app uses **EAS (Expo Application Services)** for building and submitting to 
 
 > Authoritative source: [`eas.json`](../../eas.json). See [Expo-EAS-Guide.md](Expo-EAS-Guide.md#eas-build-profiles) for how the env name resolves to a Supabase instance.
 
+> [!NOTE]
+> **`cloud-staging` is a label, not a database.** The Supabase URL a build reads comes from
+> `SUPABASE_URL` in that profile's EAS environment variables (`app.config.ts`), which the repo
+> does not show. The Seeed firmware workflow (`build_and_upload_firmware.yml`) uploads to only
+> two databases, `dev` (a merge into Seeed `dev`) and `production` (a merge into `main`), so
+> which firmware catalogue a `staging` or `production` build offers depends on which project
+> that URL names. Check it in the EAS dashboard before promising a build will offer a firmware
+> release. This decided whether the weekend trial of December 2026 could use a dev firmware build.
+
 ## Prerequisites
 
 ### One-Time Setup
