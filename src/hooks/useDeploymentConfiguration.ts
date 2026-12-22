@@ -41,6 +41,13 @@ export interface DeploymentConfig {
      */
     flash?: ProjectFlashColumns
     /**
+     * The flash brightness in percent, chosen on Start Monitoring: op9 for
+     * the photos and op22 for the motion frames, always the same value.
+     * Written only with a `flash` that is on. Omitted leaves the reset's 50
+     * in both.
+     */
+    flashBrightness?: number
+    /**
      * The project's pictures per trigger and their interval, written as op5
      * and op6, with op8 raised to outlast the interval when there is more than
      * one capture. Omitted leaves op5 and op6 alone and op8 at 1000: the dev
@@ -128,7 +135,8 @@ export const captureMethodUpdates = (config: DeploymentConfig): OpUpdate[] | nul
 }
 
 /**
- * The project's capture flash as op writes: op13 FLASH_LED, then op34 to op36,
+ * The project's capture flash as op writes: op13 FLASH_LED, op9 and
+ * op22 with the brightness when the caller has one and the flash is on, then op34 to op36,
  * then op24 for the light sensor mode. Firmware older than ae_review has no
  * op34 to op36, where the setop would bounce off its bounds check: op13 alone
  * still chooses the LED there, and the light verdict in op25 plays the part of
@@ -139,11 +147,19 @@ export const captureMethodUpdates = (config: DeploymentConfig): OpUpdate[] | nul
  * quiet camera at dusk never takes the reading that arms its night IR (18
  * December 2026). Every other mode keeps the reset's 0.
  */
-export const flashUpdates = (flash: ProjectFlashColumns, currentOps: string[]): OpUpdate[] => {
+export const flashUpdates = (flash: ProjectFlashColumns, currentOps: string[], brightness?: number): OpUpdate[] => {
     const { mode, led, windowStart, windowMinutes } = resolveProjectFlashOps(flash)
-    if (currentOps.length <= OP_PARAMETER.FLASH_TOD_DURATION) return [{ index: OP_PARAMETER.FLASH_LED, value: led }]
+    const ledUpdates: OpUpdate[] = [{ index: OP_PARAMETER.FLASH_LED, value: led }]
+    // One brightness for the photos (op9) and the motion frames (op22). With
+    // the flash off there is nothing to be bright: the reset's values stay.
+    // On a 23-entry table op22 is a flash duration, as in the reset.
+    if (brightness !== undefined && led !== 0) {
+        ledUpdates.push({ index: OP_PARAMETER.LED_BRIGHTNESS, value: brightness })
+        if (currentOps.length > 23) ledUpdates.push({ index: OP_PARAMETER.MD_FLASH_BRIGHTNESS_PERCENT, value: brightness })
+    }
+    if (currentOps.length <= OP_PARAMETER.FLASH_TOD_DURATION) return ledUpdates
     const updates: OpUpdate[] = [
-        { index: OP_PARAMETER.FLASH_LED, value: led },
+        ...ledUpdates,
         { index: OP_PARAMETER.FLASH_MODE, value: mode },
         { index: OP_PARAMETER.FLASH_TOD_START, value: windowStart },
         { index: OP_PARAMETER.FLASH_TOD_DURATION, value: windowMinutes },
@@ -190,7 +206,7 @@ export const configuredOps = (config: DeploymentConfig, currentOps: string[]): S
         { index: OP_PARAMETER.IMAGES_FILE_INDEX, value: 0 },
         { index: OP_PARAMETER.IMAGES_COUNT, value: 0 },
         ...(captureMethodUpdates(config) ?? []),
-        ...(config.flash ? flashUpdates(config.flash, currentOps) : []),
+        ...(config.flash ? flashUpdates(config.flash, currentOps, config.flashBrightness) : []),
         ...(config.burst ? burstUpdates(config.burst, config.recordRawBmp) : []),
         ...(config.detectionThreshold ? thresholdUpdates(config.detectionThreshold) : []),
         ...(config.lorawanRequired !== undefined
@@ -300,20 +316,21 @@ export const useDeploymentConfiguration = () => {
      * The reset before this leaves op13 = 0 and op34 = 0, so without this step
      * a deployment captures unlit and, because the firmware's
      * `ledFlashIsActive()` also gates the STROBE-driven IR for motion frames,
-     * sees nothing at night (#282). op21/op22 (which LED and how bright those
-     * motion frames are) keep their factory defaults; this only decides
+     * sees nothing at night (#282). op21 (which LED lights those motion
+     * frames) keeps its factory default, and op22 (how bright) follows op9; this only decides
      * whether the gate in front of them is open.
      */
     const configureFlash = useCallback(async (
         session: any,
         flash: ProjectFlashColumns,
-        currentOps: string[]
+        currentOps: string[],
+        brightness?: number
     ): Promise<void> => {
-        log(`[DeployConfig] Configuring capture flash: ${describeProjectFlash(flash)}`)
+        log(`[DeployConfig] Configuring capture flash: ${describeProjectFlash(flash)}, brightness ${brightness ?? 'from the reset'}`)
         if (currentOps.length <= OP_PARAMETER.FLASH_TOD_DURATION) {
-            logWarn(`[DeployConfig] Firmware reports ${currentOps.length} parameters — writing op13 only, no flash mode`)
+            logWarn(`[DeployConfig] Firmware reports ${currentOps.length} parameters — writing the LED only, no flash mode`)
         }
-        await applyUpdates(session, flashUpdates(flash, currentOps), currentOps)
+        await applyUpdates(session, flashUpdates(flash, currentOps, brightness), currentOps)
     }, [applyUpdates])
 
     /**
@@ -408,7 +425,7 @@ export const useDeploymentConfiguration = () => {
             await keepAwake.forget(device.id)
 
             // The flash is the project's from here too: op34 and op13 are
-            // written from it, and op9 by the reset before this. A restore a
+            // written from it, and op9 and op22 here or by the reset before. A restore a
             // dropped bench test left owed would put the test's originals
             // back over them at the next motion test (#383, #387), and the
             // project's LED can be the very one the test held.
@@ -428,7 +445,7 @@ export const useDeploymentConfiguration = () => {
 
             // 3. Capture flash from the project, when the caller has one
             if (config.flash) {
-                await configureFlash(session, config.flash, currentOps)
+                await configureFlash(session, config.flash, currentOps, config.flashBrightness)
             }
 
             // 4. Pictures per trigger, their interval and the op8 that

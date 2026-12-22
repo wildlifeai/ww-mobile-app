@@ -398,3 +398,15 @@ describe('Start Monitoring with a fix not good enough to place the camera (#601)
 		expect(createDeployment).toHaveBeenCalledWith(expect.objectContaining({ ...WITH_FIX, accuracy: 120 }))
 	})
 })
+
+describe('Start Monitoring flash brightness', () => {
+	it.each([[undefined, 50], [75, 75]])('chosen %s gives the camera %s%%', async (chosen, sent) => {
+		answers = ['Start without location']
+		const { result } = await mount()
+		if (chosen) await act(async () => { result.current.handleFlashBrightnessChange(chosen) })
+
+		await start(result)
+
+		expect(configured().flashBrightness).toBe(sent)
+	})
+})

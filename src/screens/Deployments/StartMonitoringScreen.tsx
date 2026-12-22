@@ -59,7 +59,7 @@ export const StartMonitoringDetailsStep = () => {
         handleImageCaptured,
         deploymentPhotoPaths, handleAddDeploymentPhoto, handleRemoveDeploymentPhoto,
         handleNotesChange, handleProjectChange,
-        handleCameraHeightChange, handleStartDeployment, handleFinishDismiss,
+        handleCameraHeightChange, handleFlashBrightnessChange, handleStartDeployment, handleFinishDismiss,
         helpVisible, helpTitle, helpContent, showHelp, handleDismissHelp,
         // Dropdown & Additional Location State
         locationName, setLocationName, availableLocations, isCustomLocation, setIsCustomLocation,
@@ -408,6 +408,10 @@ export const StartMonitoringDetailsStep = () => {
                 <AdvancedSettingsSection
                     cameraHeight={formState.cameraHeight}
                     onCameraHeightChange={handleCameraHeightChange}
+                    project={project}
+                    flashBrightness={formState.flashBrightness}
+                    onFlashBrightnessChange={handleFlashBrightnessChange}
+                    submitting={submitting}
                     locationName={locationName}
                     onLocationNameChange={setLocationName}
                     availableLocations={availableLocations}
