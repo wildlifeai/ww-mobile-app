@@ -98,6 +98,7 @@ const fakeDevice = (opts: FakeOptions = {}) => {
             return reply({ activeSlot, running: label, slotA: activeSlot === 0 ? label : LABEL[slots.A], slotB: activeSlot === 1 ? label : LABEL[slots.B], autoSwitch: false })
         }
         if (cmd === 'AI getop -1') return reply(ops.slice())
+        if (cmd === 'AI dpd') return reply(true)
         if (cmd.startsWith('AI setop ')) { ops[+words[2]] = words[3]; return reply(true) }
         if (cmd.startsWith('AI vcm ')) {
             if (running !== 'RP3') throw new Error('vcm failed: Unrecognised command')
@@ -197,13 +198,16 @@ describe('runFocusTest', () => {
         expect(report.verdict).not.toHaveProperty('sharpest')
     })
 
-    it('waits for a sleep before the sweep on the colour image, so the 3 s timer applies at the next wake', async () => {
+    it('sends the camera to sleep before the sweep on the colour image, so the 3 s timer applies at the next wake', async () => {
         const device = fakeDevice()
         await run(device)
 
         expect(device.switchCamera).not.toHaveBeenCalled()
         expect(device.session.waitForSleep).toHaveBeenCalledTimes(1)
-        expect(device.sent.indexOf('AI setop 8 3000')).toBeLessThan(device.sent.indexOf(`AI vcm ${FOCUS_POSITIONS[0]}`))
+        // `AI dpd` brings the sleep forward, after the writes it applies
+        const dpd = device.sent.indexOf('AI dpd')
+        expect(device.sent.indexOf('AI setop 8 3000')).toBeLessThan(dpd)
+        expect(dpd).toBeLessThan(device.sent.indexOf(`AI vcm ${FOCUS_POSITIONS[0]}`))
         expect(device.ops[8]).toBe('1000')
         expect(keepAwake.holds(DEVICE)).toBe(false)
     })
@@ -215,6 +219,12 @@ describe('runFocusTest', () => {
         expect(report.verdict?.status).toBe('moved')
         expect(device.switchCamera.mock.calls).toEqual([['RP3'], ['HM0360']])
         expect(device.running()).toBe('HM0360')
+        // The colour image refuses photos until its first sleep, so the test
+        // sends it to that sleep before the first lens move (15 December 2026: 7 s waiting)
+        const dpd = device.sent.indexOf('AI dpd')
+        expect(dpd).toBeGreaterThan(-1)
+        expect(dpd).toBeLessThan(device.sent.indexOf(`AI vcm ${FOCUS_POSITIONS[0]}`))
+        expect(device.session.waitForSleep).toHaveBeenCalledTimes(1)
         // The hold is taken before the switch, so the colour image boots on it, and put back after.
         expect(device.sent.indexOf('AI setop 8 3000')).toBeGreaterThan(-1)
         expect(device.ops[8]).toBe('1000')
@@ -310,6 +320,33 @@ describe('runFocusTest', () => {
 
         expect(report.stopped).toBe('The camera started the photo but did not finish it.')
         expect(device.ops[8]).toBe('1000')
+    })
+
+    it('turns motion detection and time-lapse off before the sleep that starts the sweep, and back on after it (#684)', async () => {
+        const device = fakeDevice()
+        device.ops[7] = '900'
+        device.ops[11] = '500'
+        const { report } = await run(device)
+
+        expect(report.verdict?.status).toBe('moved')
+        // Off before op8's hold, so the sleep that applies the hold arms neither
+        const off = Math.max(device.sent.indexOf('AI setop 7 0'), device.sent.indexOf('AI setop 11 0'))
+        expect(device.sent.indexOf('AI setop 7 0')).toBeGreaterThan(-1)
+        expect(off).toBeLessThan(device.sent.indexOf('AI setop 8 3000'))
+        // Back after the last photo's transfer
+        const lastTransfer = device.sent.map(c => c.startsWith('AI txfile ')).lastIndexOf(true)
+        expect(device.sent.indexOf('AI setop 11 500')).toBeGreaterThan(lastTransfer)
+        expect([device.ops[7], device.ops[11]]).toEqual(['900', '500'])
+    })
+
+    it('puts motion detection back after a failure too (#684)', async () => {
+        const device = fakeDevice({ transferFailsOn: 2 })
+        device.ops[11] = '500'
+        const { report } = await run(device)
+
+        expect(report.stopped).toBe('Transfer stalled')
+        expect(device.sent).toContain('AI setop 11 0')
+        expect(device.ops[11]).toBe('500')
     })
 
     it('says what it could not put back', async () => {

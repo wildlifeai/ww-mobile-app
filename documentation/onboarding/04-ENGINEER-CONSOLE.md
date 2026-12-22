@@ -165,7 +165,7 @@ so rather than the button failing:
 | `Captured 1 images. Last is` with an old name or none, and no new file | op18 bit 3, `TEST_BIT_SKIP_FILE_CREATION`, was left set by a motion test that did not finish | `AI setop 18 0` |
 | `Capture failed after N of M images: <reason>` | AI firmware from Seeed PR #275 on abandons a capture after a camera datapath fault (`EDM WDT2 timeout`, `No frame`) and no longer retries by itself. N photos were saved | Tap again. The app's own flows show this line instead of waiting out a timeout (#476) |
 | `Error: no captures until after the first sleep.` | The same firmware takes no capture or light check between a cold boot (power-on, RESET, `AI reset`, `AI switchslot`, a firmware update, a reset after a fault) and its first sleep | Wait for `Sleep`, then tap again. The app's own flows do this by themselves (#476) |
-| `About to capture ...`, then `IMAGE task unhandled event 'Image Event Start Capture' in '<state>'` and no photo | The camera was taking its own motion or timelapse photos, and the AI firmware drops a capture that arrives then (WILD-DKOB, 6 December 2026, [Seeed issue 321](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/321), not fixed yet) | Wait for `Sleep`, then tap again. The app's own flows do this by themselves, a temporary workaround until the firmware is fixed |
+| `About to capture ...`, then `IMAGE task unhandled event 'Image Event Start Capture' in '<state>'` and no photo | The camera was taking its own motion or timelapse photos, and the AI firmware drops a capture that arrives then (WILD-DKOB, 6 December 2026, [Seeed issue 321](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/321), closed as not planned) | Wait for `Sleep`, then tap again. With motion that does not stop, set op11 and op7 to 0 first and put them back after. The app's own flows do both by themselves (#684) |
 | `Error: going to sleep, try again.` | AI firmware from Seeed #296 takes no capture or light check once it is on its way to sleep, and from Seeed #207 no `setop`, `setdid`, `setgps` or `md` either: its settings are already saved, so nothing was set | The same: wait for `Sleep`, then tap again. The app's own flows do this by themselves, after each `Sleep` and three times at most (#535) |
 
 It is a real capture in every other way: it counts toward op19, runs the AI model if one is
@@ -299,7 +299,7 @@ Start Monitoring's **Update software**, see [05-DEVICE-FLOWS.md](./05-DEVICE-FLO
 | Flow | What It Does |
 |------|-------------|
 | `DEVICE_CHECK` | The ship check for a finished unit, about five minutes. It resets the settings to factory defaults and leaves the unit on them. First a restart and its self-test, which flags a camera that does not answer before anything else, then firmware and both camera images, the colour camera and its focus lens, the white flash, battery, clocks, SD card, LEDs, light sensor, motion, the black and white camera and the IR flash. One step per screen while it runs, then a pass, warn or fail per step. The operator confirms the LEDs, both flashes and the framing, and taps while waving for the motion test. See [Device-Check.md](../resources/Device-Check.md). |
-| `FOCUS_TEST` | The colour camera's focus lens on the person's own scene, a minute or two: a photo at each of ten lens codes, most of them where a subject 1 to 5 m away is sharp, shown three to a row under its code, and tap one to see it full size. Says whether the lens moved and marks the sharpest photo. Switches to the colour camera when needed and back at the end, and stops at once on a unit with no colour camera. See [Focus Test Screen](#focus-test-screen). |
+| `FOCUS_TEST` | The colour camera's focus lens on the person's own scene, about a minute (73 s on WILD-RKDD, 16 December 2026, from the black and white camera): a photo at each of ten lens codes, most of them where a subject 1 to 5 m away is sharp, shown three to a row under its code, and tap one to see it full size. Says whether the lens moved and marks the sharpest photo. Switches to the colour camera when needed and back at the end, and stops at once on a unit with no colour camera. See [Focus Test Screen](#focus-test-screen). |
 | `DEV_DEPLOYMENT_TEST` | Full deployment with the project's capture method and capture flash chosen on screen (the time-of-day window in local time), plus the camera, pictures per trigger, LED brightness, motion-detection light and AI model, and a button that lights the white LED. See [Dev-Deployment-Guide.md](../resources/Dev-Deployment-Guide.md). |
 | `FILE_TRANSFER_TEST` | Sends a test file to the SD card to exercise the `ftx` pipeline end to end. |
 
@@ -392,9 +392,12 @@ In order:
 3. op8 to exactly 3 s through `keepAwake`, as the Device Check holds it. The lens forgets its
    position when the AI processor sleeps, so each `AI vcm` and its photo must share one wake.
 4. The colour camera. On the black and white image, `useCameraSwitch` boots the other slot, and
-   the new image starts on the 3 s timer. Already on the colour image, a wait for a sleep with
-   nothing sent, since op8 sets the timer of the next wake. An unlabelled other slot is tried, and
-   if it does not start as the colour camera the screen says no colour camera was found.
+   the new image starts on the 3 s timer. Already on the colour image, op8 sets the timer of the
+   next wake. Either way `AI dpd` then sends the camera to sleep and the test waits for its
+   `Sleep`: a freshly booted image refuses photos until its first sleep (`no captures until after
+   the first sleep`, 7 s lost on WILD-RKDD, 15 December 2026), and the writes above apply at the
+   wake after it. An unlabelled other slot is tried, and if it does not start as the colour camera
+   the screen says no colour camera was found.
 5. `AI vcm` at the first code, then 3 warm-up photos (`AI capture 3 500`) so the exposure has
    settled before the photos that are compared. An image without the lens answers the `AI vcm`
    with `Unrecognised`, and the test stops there.

@@ -153,3 +153,8 @@ supabase/.temp/
 .claude/
 **/claude/
 .expo/
+
+# CI signing: scripts/ci-throwaway-keystore.sh
+credentials.json
+.ci-signing/
+*.jks

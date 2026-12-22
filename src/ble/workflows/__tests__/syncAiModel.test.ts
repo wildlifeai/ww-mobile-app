@@ -91,10 +91,25 @@ describe('syncAiModel with a project model the phone cannot resolve', () => {
     it('does not look for a model when the project has none', async () => {
         const cb = callbacks()
 
-        await syncAiModel({} as any, session() as any, null, cb, false)
+        await expect(syncAiModel({} as any, session() as any, null, cb, false)).resolves.toBe(false)
 
         expect(getModelById).not.toHaveBeenCalled()
         expect(cb.addLog).toHaveBeenCalledWith('No AI model required')
+    })
+
+    it('reports an erased stale model, which switches the camera off like a load (#686)', async () => {
+        const sent: string[] = []
+        const bleSession = {
+            execute: jest.fn(async (build: any) => {
+                sent.push(build().build())
+                return true
+            }),
+        }
+        const ops = Array.from({ length: 37 }, (_, i) => (i === 14 ? '7' : '0'))
+
+        await expect(syncAiModel({} as any, bleSession as any, null, callbacks(), true, ops)).resolves.toBe(true)
+
+        expect(sent).toEqual(['AI erasemodel'])
     })
 })
 
@@ -213,7 +228,8 @@ describe('syncAiModel when the model files cannot be downloaded', () => {
         const { session, sent } = device([])
         const cb = callbacks()
 
-        await syncAiModel({} as any, session as any, MODEL_ID, cb, true, ops('7', '1'))
+        // false: nothing switched the camera off, so the light check need not sleep it first (#686)
+        await expect(syncAiModel({} as any, session as any, MODEL_ID, cb, true, ops('7', '1'))).resolves.toBe(false)
 
         expect(AiModelService.ensureFilesDownloaded).not.toHaveBeenCalled()
         expect(sent).toEqual([])
@@ -224,7 +240,8 @@ describe('syncAiModel when the model files cannot be downloaded', () => {
         ;(AiModelService.ensureFilesDownloaded as jest.Mock).mockRejectedValue(offline)
         const { session, sent } = device(['7V1.TFL 11', '7V1.TXT 3'])
 
-        await syncAiModel({} as any, session as any, MODEL_ID, callbacks(), true, ops())
+        // true: `AI loadmodel` switched the RP3 off until the next sleep (Seeed issue 231, #686)
+        await expect(syncAiModel({} as any, session as any, MODEL_ID, callbacks(), true, ops())).resolves.toBe(true)
 
         expect(runFileTransferPipeline).not.toHaveBeenCalled()
         expect(sent).toContain('AI loadmodel 7 1')

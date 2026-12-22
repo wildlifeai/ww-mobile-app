@@ -10,7 +10,7 @@ import { createBleSession } from '../../../ble/session/createBleSession'
 import { flashHold } from '../../../ble/session/flashHold'
 import { flashLedHold } from '../../../ble/session/flashLedHold'
 import { keepAwake } from '../../../ble/session/keepAwake'
-import { mdIntervalHold } from '../../../ble/session/mdIntervalHold'
+import { mdIntervalHold, testModeBitsHold } from '../../../ble/session/mdIntervalHold'
 import { OP_PARAMETER, mdBlockThresholdOf } from '../../../hooks/useDeviceSettings'
 
 /** Maximum number of frames per test run. */
@@ -34,7 +34,7 @@ const INACTIVE_CHAR = '·'
 const EMPTY_GRID = Array(16).fill(INACTIVE_CHAR.repeat(16)).join('\n')
 
 /**
- * Undo what a test run set up: op18 back to 0, then the op11, flash and op8
+ * Undo what a test run set up: the op18 hold, then the op11, flash and op8
  * holds. Each step runs whether or not the one before it landed, and a hold
  * that cannot be written back stays owed in its module for the next flow on
  * that device (#271, #320). Every way out of a test ends here.
@@ -49,12 +49,45 @@ const EMPTY_GRID = Array(16).fill(INACTIVE_CHAR.repeat(16)).join('\n')
  * the flash mode this wake started with, so a test that left op13 at its LED
  * kept a camera flashing on every motion frame after the link was gone (#383).
  * op8 goes last: if the link drops part way, it is the one that costs least.
+ *
+ * op18 is held like op11 (#705): its original is on disk before the test
+ * raises it, so a link dropped before this runs leaves the restore owed, and
+ * the next motion test or device check on that camera pays it. When op18 could
+ * not be read at the start and was written without a hold, it is cleared to 0
+ * here, as before.
+ *
+ * The clean-up is kept in `cleanUpsInFlight` until it ends, and a new test on
+ * the same camera waits for it before it writes anything (#704): Run Again
+ * pressed at once used to interleave its writes with these.
  */
-const cleanUpAfterTest = async (device: ExtendedPeripheral, why: string): Promise<void> => {
+const cleanUpsInFlight = new Map<string, Promise<void>>()
+const unheldTestBits = new Set<string>()
+
+const cleanUpAfterTest = (device: ExtendedPeripheral, why: string): Promise<void> => {
+    const previous = cleanUpsInFlight.get(device.id) ?? Promise.resolve()
+    const run = previous.then(() => runCleanUp(device, why))
+    const tracked = run.finally(() => {
+        if (cleanUpsInFlight.get(device.id) === tracked) cleanUpsInFlight.delete(device.id)
+    })
+    cleanUpsInFlight.set(device.id, tracked)
+    return tracked
+}
+
+/** Resolves when no clean-up is running on this camera. Never rejects. */
+const cleanUpFinished = (deviceId: string): Promise<void> => cleanUpsInFlight.get(deviceId) ?? Promise.resolve()
+
+const runCleanUp = async (device: ExtendedPeripheral, why: string): Promise<void> => {
     const session = createBleSession(device)
     const steps: [string, () => Promise<unknown>][] = [
-        ['reset the test mode bits', () => session.execute(() => commandRegistry.setop({ index: OP_PARAMETER.TEST_MODE_BITS, value: 0 }))
-            .then(() => log(`[MotionDetectionStream] TEST_MODE_BITS reset to 0 (${why})`))],
+        ['reset the test mode bits', async () => {
+            if (unheldTestBits.delete(device.id)) {
+                await session.execute(() => commandRegistry.setop({ index: OP_PARAMETER.TEST_MODE_BITS, value: 0 }))
+            } else {
+                await testModeBitsHold.release(session, device.id)
+                await testModeBitsHold.restorePending(session, device.id)
+            }
+            log(`[MotionDetectionStream] TEST_MODE_BITS put back (${why})`)
+        }],
         ['release the op11 hold', () => mdIntervalHold.release(session, device.id)],
         ['pay an owed op11 restore', () => mdIntervalHold.restorePending(session, device.id)],
         ['release the op13 and op9 hold', () => flashLedHold.release(session, device.id)],
@@ -102,6 +135,16 @@ export const useMotionDetectionStream = ({ device }: UseMotionDetectionStreamOpt
     const [mdBlocksCount, setMdBlocksCount] = useState<number>(0)
     const [motionDetected, setMotionDetected] = useState(false)
     const [frameCount, setFrameCount] = useState(0)
+    // A frame of this test that would wake the camera has arrived: the answer
+    // is known before frame 19 (#706)
+    const [motionSeen, setMotionSeen] = useState(false)
+    // When the last test finished, for a result shown again on reopening (#704)
+    const [finishedAt, setFinishedAt] = useState<Date | null>(null)
+    // The frame count this test asked for: only its own "Captured N" ends it (#704)
+    const expectedCountRef = useRef<number>(0)
+    const firstFrameIndexRef = useRef<number>(0)
+    const resendCaptureRef = useRef<(() => void) | null>(null)
+    const resentRef = useRef<boolean>(false)
     const motionTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 
     // Pipeline status — shows the user what the system is doing at each stage
@@ -151,6 +194,7 @@ export const useMotionDetectionStream = ({ device }: UseMotionDetectionStreamOpt
     // without React reconciliation or bridge overhead.)
     const lastGridRenderRef = useRef<number>(0)
     const GRID_RENDER_THROTTLE_MS = 100
+    const trailingRenderRef = useRef<NodeJS.Timeout | null>(null)
 
     // Previous grid bytes for diff check — skip render if unchanged.
     const prevGridBytesRef = useRef<Uint8Array>(new Uint8Array(32))
@@ -174,9 +218,41 @@ export const useMotionDetectionStream = ({ device }: UseMotionDetectionStreamOpt
             }
 
             // Detect natural completion: "Captured N images"
-            if (/Captured\s+\d+\s+images/i.test(msg)) {
+            const captured = /Captured\s+(\d+)\s+images/i.exec(msg)
+            if (captured) {
                 if (!captureStartedRef.current) {
                     log(`[MotionDetectionStream] Ignored "${msg.trim()}": it came before this test's capture started`)
+                    return
+                }
+                // A count other than this test's is the camera's own capture,
+                // a motion wake that was running when the test's capture came:
+                // the firmware refuses the capture but still says "About to
+                // capture" (#704). Its frames are not the test's. Send the
+                // capture once more; a second one ends the test with a message.
+                if (expectedCountRef.current > 0 && parseInt(captured[1], 10) !== expectedCountRef.current) {
+                    log(`[MotionDetectionStream] "${msg.trim()}" is not this test's ${expectedCountRef.current}: the camera ran its own capture`)
+                    captureStartedRef.current = false
+                    pendingFramesRef.current = []
+                    frameIndexRef.current = firstFrameIndexRef.current
+                    blockCountRef.current = 0
+                    unstable_batchedUpdates(() => {
+                        setFrameCount(0)
+                        setMdBlocksCount(0)
+                        setMdGrid(EMPTY_GRID)
+                        setMotionSeen(false)
+                    })
+                    if (!resentRef.current && resendCaptureRef.current) {
+                        resentRef.current = true
+                        setStatusMessage('The camera was busy with its own photos, starting the test again…')
+                        resendCaptureRef.current()
+                        return
+                    }
+                    activeRef.current = false
+                    setIsTesting(false)
+                    setStatusMessage('')
+                    setErrorMessage('The camera ran its own capture instead of the test. Try again.')
+                    bleTransport.clearAll()
+                    if (device) cleanUpAfterTest(device, 'camera busy')
                     return
                 }
                 log('[MotionDetectionStream] Firmware capture sequence completed naturally.')
@@ -192,6 +268,7 @@ export const useMotionDetectionStream = ({ device }: UseMotionDetectionStreamOpt
                     }
                     setIsTesting(false)
                     setTestFinished(true)
+                    setFinishedAt(new Date())
                     setStatusMessage('')
                 })
                 bleTransport.clearAll()
@@ -294,6 +371,7 @@ export const useMotionDetectionStream = ({ device }: UseMotionDetectionStreamOpt
                         }
                         // Accumulate in ref — no re-render until test completes
                         pendingFramesRef.current.push(snapshot)
+                        const seen = snapshot.wouldWake ?? snapshot.blockCount > 0
 
                         // Batch the minimal live-feedback state updates into a single render
                         const idx = frameIndexRef.current
@@ -305,12 +383,24 @@ export const useMotionDetectionStream = ({ device }: UseMotionDetectionStreamOpt
                             setFrameCount(idx)
                             setMdBlocksCount(blocks)
                             setStatusMessage(`Capturing \u2014 frame ${idx} received`)
+                            if (seen) setMotionSeen(true)
                             // Only repaint if data changed AND throttle allows
                             if (shouldRenderGrid) {
                                 setMdGrid(gridString)
                                 lastGridRenderRef.current = now
                             }
                         })
+                        // A changed grid the throttle held back is drawn when
+                        // the throttle allows, not dropped (#706)
+                        if (gridChanged && !shouldRenderGrid) {
+                            if (trailingRenderRef.current) clearTimeout(trailingRenderRef.current)
+                            trailingRenderRef.current = setTimeout(() => {
+                                trailingRenderRef.current = null
+                                if (!activeRef.current) return
+                                setMdGrid(gridString)
+                                lastGridRenderRef.current = Date.now()
+                            }, GRID_RENDER_THROTTLE_MS - (now - lastGridRenderRef.current))
+                        }
                     }
                     expectingHexRef.current = false
                     frameIndexRef.current++
@@ -324,6 +414,10 @@ export const useMotionDetectionStream = ({ device }: UseMotionDetectionStreamOpt
             if (motionTimeoutRef.current) {
                 clearTimeout(motionTimeoutRef.current)
                 motionTimeoutRef.current = null
+            }
+            if (trailingRenderRef.current) {
+                clearTimeout(trailingRenderRef.current)
+                trailingRenderRef.current = null
             }
         }
     }, [device])
@@ -403,6 +497,11 @@ export const useMotionDetectionStream = ({ device }: UseMotionDetectionStreamOpt
         frameIndexRef.current = 0
         activeRef.current = true
         captureStartedRef.current = false
+        expectedCountRef.current = count
+        resendCaptureRef.current = null
+        resentRef.current = false
+        setMotionSeen(false)
+        setFinishedAt(null)
         setMdGrid(EMPTY_GRID)
         setMdBlocksCount(0)
         setFrameCount(0)
@@ -421,6 +520,14 @@ export const useMotionDetectionStream = ({ device }: UseMotionDetectionStreamOpt
             setStatusMessage('Reading device parameters…')
             setErrorMessage('')
 
+            // A previous test's clean-up still writing would interleave with
+            // this test's writes (#704): Run Again waits for it.
+            if (cleanUpsInFlight.has(device.id)) {
+                setStatusMessage('Finishing the last test…')
+                await cleanUpFinished(device.id)
+                if (!activeRef.current) return
+            }
+
             const session = createBleSession(device)
 
             // 1. Read current OPs — device wakes from DPD for this call.
@@ -437,21 +544,31 @@ export const useMotionDetectionStream = ({ device }: UseMotionDetectionStreamOpt
             // so the first grid to arrive is image 2's and must not be skipped.
             const firmwareThreshold = mdBlockThresholdOf(currentOps)
             if (firmwareThreshold !== null) frameIndexRef.current = 1
+            firstFrameIndexRef.current = frameIndexRef.current
             wakeThresholdRef.current = firmwareThreshold
             setWakeThreshold(firmwareThreshold)
 
-            const currentTestBits = currentOps ? parseInt(currentOps[OP_PARAMETER.TEST_MODE_BITS] ?? '0', 10) : -1
-
-            // 1a. Enable TEST_BIT_SKIP_FILE_CREATION — only if not already set.
+            // 1a. Enable TEST_BIT_SKIP_FILE_CREATION, held so a dropped link
+            //     leaves its restore owed (#705). Without a readable op18 it is
+            //     written plainly, and the clean-up clears it to 0 as before.
             setStatusMessage('Configuring test mode…')
-            const targetBits = TEST_BIT_SKIP_FILE_CREATION;
-            const needsUpdate = currentTestBits === -1 || (currentTestBits & targetBits) !== targetBits;
-            if (needsUpdate) {
-                const newBits = currentTestBits === -1 ? targetBits : (currentTestBits | targetBits);
-                log('[MotionDetectionStream] Setting test mode bits via session');
-                await session.execute(() => commandRegistry.setop({ index: OP_PARAMETER.TEST_MODE_BITS, value: newBits }));
-            } else {
-                log('[MotionDetectionStream] Test mode bits already set — skipping')
+            // The hold reads op18 from the table just read, not a second getops.
+            const readOps = currentOps
+            const testBitsHeld = readOps
+                ? await testModeBitsHold.acquire(
+                    { getOps: async () => readOps, execute: command => session.execute(command) },
+                    device.id,
+                    // eslint-disable-next-line no-bitwise
+                    (bits: number) => bits | TEST_BIT_SKIP_FILE_CREATION,
+                ).catch((e: unknown) => {
+                    logWarn('[MotionDetectionStream] Could not hold op18:', e)
+                    return false
+                })
+                : false
+            if (!testBitsHeld) {
+                log('[MotionDetectionStream] op18 unreadable; setting the test mode bits without a hold')
+                unheldTestBits.add(device.id)
+                await session.execute(() => commandRegistry.setop({ index: OP_PARAMETER.TEST_MODE_BITS, value: TEST_BIT_SKIP_FILE_CREATION }))
             }
 
             // 1b. The flash LED and its brightness for the run, op13 and op9.
@@ -665,6 +782,17 @@ export const useMotionDetectionStream = ({ device }: UseMotionDetectionStreamOpt
                 return
             }
 
+            // Sent again once if the camera turns out to have run its own
+            // capture instead (#704)
+            resendCaptureRef.current = () => {
+                bleTransport.clearAll()
+                createBleSession(device).execute(() => commandRegistry.capture(count, intervalMs), { maxRetries: 0 })
+                    .catch(e => {
+                        if (e?.message === 'Session Reset') return
+                        log(`[MotionDetectionStream] Capture command ended: ${e?.message || 'ok'}`)
+                    })
+            }
+
             setStatusMessage(`Capturing — waiting for frame 1/${count}…`)
             log(`[MotionDetectionStream] Capture ${count} frames @ ${intervalMs}ms — firmware running.`)
 
@@ -721,7 +849,9 @@ export const useMotionDetectionStream = ({ device }: UseMotionDetectionStreamOpt
         errorMessage,
         sensitivityNote,
         wakeThreshold,
+        motionSeen,
+        finishedAt,
         clearTestFinished: () => setTestFinished(false),
         clearError: () => setErrorMessage(''),
-    }), [mdGrid, isTesting, testFinished, startTest, stopTest, mdBlocksCount, motionDetected, frameCount, frameHistory, statusMessage, errorMessage, sensitivityNote, wakeThreshold])
+    }), [mdGrid, isTesting, testFinished, startTest, stopTest, mdBlocksCount, motionDetected, frameCount, frameHistory, statusMessage, errorMessage, sensitivityNote, wakeThreshold, motionSeen, finishedAt])
 }

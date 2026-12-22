@@ -53,11 +53,17 @@ that clause is not reproduced. In practice a railed frame scores dark on the mea
 |---|---|---|
 | 13 | `FLASH_LED` | 0 off, 1 visible, 2 IR. Non-zero makes the light check run on captures. **The LED has to suit the active camera**, see below |
 | 23 | `AE_DARK_THRESHOLD` | Mean-rule threshold. Ships at 65. **Ignored by the gain-based algorithm** |
-| 24 | `AE_CHECK_INTERVAL` | Minutes between periodic checks while asleep. 0 disables, and 0 is what a deployment writes |
+| 24 | `AE_CHECK_INTERVAL` | Minutes between periodic checks while asleep. 0 disables. A deployment writes 30 for a light-sensor flash project and 0 for every other mode (18 December 2026) |
 | 25 | `AE_FLASH_STATE` | The last decision. **Runtime state, not a setting** |
-| 26 | `SLOT_SWITCH` | 1 = switch camera image automatically on the decision. **0 since #304** |
+| 26 | `SLOT_SWITCH` | 1 = switch camera image automatically on the decision. **0 by default since #304, 1 for a light-sensor IR project on a camera with both images** |
 
 > [!IMPORTANT]
+> **Since 18 December 2026 a light-sensor project also gets the periodic check, every 30
+> minutes.** The firmware arms the night IR for motion frames only after a DARK check, and
+> checks only after a photo or on this timer. With the timer off, a quiet camera at dusk keeps
+> its BRIGHT verdict, its motion sensor stays unlit, nothing triggers and no check ever follows.
+> The interval is `LIGHT_CHECK_INTERVAL_MINUTES` in `projectFlash.ts`, written by `flashUpdates`.
+>
 > **A deployed camera runs no light check unless its project asks for one.** Since #304 the
 > app's `FACTORY_DEFAULTS` hold op26 = 0 and op24 = 0, and every deployment diff-writes them,
 > so `lightSensor_isRequired()` is false unless the project's flash mode is 1 (AE). Automatic
@@ -65,19 +71,18 @@ that clause is not reproduced. In practice a railed frame scores dark on the mea
 > reboot into the other firmware image at the next sleep: with the gain-based rule carrying no
 > hysteresis (Seeed#204), marginal light made cameras oscillate for a whole dusk.
 >
-> The cost is that a camera deployed in daylight stays on the colour image overnight, where the
-> IR flash does nothing. Choosing the camera per site is manual until the day and night choice
-> becomes a project column the way the flash did in #282. The deployment log says which way the
-> device is configured at the end of every start.
->
-> **Start Monitoring measures the light only when something will consume the verdict**, and does
-> it with `AI light` rather than a photograph. It used to take a capture unconditionally, purely
-> to refresh op25. That cost 21 s on the bench on 20 September 2026: the IMX708 failed to power
-> on (three I2C writes to `0x0100` returned `-60`), the firmware logged `IMX708 on by app fail`,
-> moved the image task to `Capturing` anyway, sent the app nothing and slept, and only a chance
-> motion wake completed it (#269). With the sensor off that capture could not refresh anything
-> in the first place. Firmware built without `AI light` still falls back to a capture, because
-> there a capture is the only thing that runs a check.
+> Since 15 December 2026 the day and night choice is carried by the flash columns. A project
+> whose flash is the light sensor with the IR LED gets op26 = 1 and op24 = 30, written after the
+> reset, on a camera whose `AI slots` shows one HM0360 and one RP3 image and whose AI build is
+> at least `MIN_DAY_NIGHT_AI_BUILD`, the first with the switching guards of Seeed issue 326 (two
+> agreeing decisions before a switch, op25 aligned to the running image, no IR flash from the
+> RP3). Older builds know op26 but switch on a single reading. The firmware reports no capability
+> for the guards, so the floor is a build date: move it when the issue 326 build lands. Every
+> other camera keeps op26 = 0 and its image. The five-camera trial of 14 to 16 December 2026 is why: three
+> colour cameras kept their image all night under an IR flash they cannot see, while the light
+> decision itself changed state only at dusk and dawn. The rule is
+> [`dayNightSwitch.ts`](../../src/utils/dayNightSwitch.ts), and the deployment log says when a
+> project asks for switching and the camera cannot do it.
 
 > [!WARNING]
 > **op25 is stale far more often than it is wrong.** It only updates when the check runs,
@@ -130,22 +135,20 @@ write still applies, on Capture Picture only. The screens themselves are describ
 [Capture-Picture.md](Capture-Picture.md).
 
 The Light Sensor screen turns automatic switching (op26) off on entry, so a light check cannot
-reboot the device into the other camera image in the middle of a session, **and writes the app's
-default back when the screen closes**. That default is now 0, so a device that arrived with
-switching on leaves the screen with it off, which is the state a deployment would have left it
-in anyway. The restore reads `FACTORY_DEFAULTS` rather than repeating the value, so it follows
-the default if it is ever flipped back. Before 5 September 2026 the screen put nothing back at
-all, and before #304 it put back a literal 1.
+reboot the device into the other camera image in the middle of a session, **and puts the 1 it
+found back when the screen closes**. Only a device found at 1 is turned off, so 1 is what goes
+back: a deployment may have turned switching on, and a visit here must not end it. From #304
+until 15 December 2026 it wrote `FACTORY_DEFAULTS`' 0 instead, which was harmless while no
+deployment wrote 1. Before 5 September 2026 the screen put nothing back at all.
 
 The same screen can set op34 directly, which is the honest way to answer "why is the flash not
 firing" at the bench. That write goes straight through rather than being held and restored the
 way Capture Picture holds it: changing the mode is the point of the control, and a deployment
 writes the project's mode over it.
 
-Nothing in the app turns automatic switching on any more. Connecting runs no reset (#268), and
-the deployment's reset writes the `FACTORY_DEFAULTS` value, which is 0. A device found at
-op26 = 1 is carrying it from a deployment older than #304 or from a bench `setop`, and the next
-deployment clears it.
+Only Start Monitoring turns automatic switching on, and only for a light-sensor IR project on a
+camera holding both images. Connecting runs no reset (#268), and the deployment's reset writes
+the `FACTORY_DEFAULTS` value, 0, before the configuration decides.
 
 ## The flash LED and the camera have to agree
 
@@ -161,12 +164,13 @@ what the colour camera is for and it is more likely to disturb wildlife.
 | `white` | RP3, colour | Correct |
 | `white` | HM0360, black & white | Works, but wasteful |
 
-This mattered less while op26 was on, because a camera that started on the wrong image often
-ended up on the right one. Since #304 turned automatic switching off, a deployment keeps the
-camera it started on for its whole life, so the pairing is now fixed at deployment time.
+With automatic switching off, a deployment keeps the camera it started on for its whole life,
+so the pairing is fixed at deployment time. With it on, a light-sensor IR flash is right on
+either camera at the start: the device runs the black & white image whenever it is dark.
 
 Start Monitoring reads `AI slots`, names the camera in the deployment log and **warns** on a
-mismatch (#321). It does not switch the slot. The check itself is
+mismatch (#321), except for a light-sensor IR flash with switching on. The app never switches
+the slot itself. The check itself is
 [`flashCameraMatch.ts`](../../src/utils/flashCameraMatch.ts), a pure function, so the rule is
 written once and tested.
 
@@ -263,8 +267,7 @@ every measurement.
 The screen changes one thing on the device: **op26 is turned off on entry** if it was on.
 Automatic switching reboots the device into the other camera image after a DARK verdict, which
 a capture with the photo option or the periodic op24 check would trigger in the middle of a
-run. Since #304 the app's default for op26 is 0, so the screen writes 0 back on the way out
-and a deployment's reset writes 0 too.
+run. The screen puts the 1 back on the way out, so a deployment that turned switching on keeps it.
 
 The CSV keeps the original columns in their original order and appends `approach`,
 `meanRuleDark`, `hysteresis`, `gainRuleDark` and `deviceLine`, so an old export and a new

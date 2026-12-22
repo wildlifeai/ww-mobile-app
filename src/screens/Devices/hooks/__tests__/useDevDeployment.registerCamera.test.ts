@@ -15,7 +15,7 @@ import { resetFakeDatabase, seedRows } from '../../../../../tests/setup/helpers/
  */
 
 const mockState = {
-	devices: { 'ble-1': { id: 'ble-1', name: 'WILD-TEST', connected: true } },
+	devices: { 'AA:BB:CC:DD:EE:01': { id: 'AA:BB:CC:DD:EE:01', name: 'WILD-TEST', connected: true } },
 	authentication: { user: { id: 'user-1' }, currentOrganisation: { id: 'org-1' } },
 }
 const mockProject = { id: 'project-1', name: 'Sinbad Gully', capture_method_id: 1, model_id: null, lorawan_required: false, record_gps_in_images: false }
@@ -51,7 +51,7 @@ jest.mock('../../../../services/ReferenceDataService', () => ({
 	default: { getCaptureMethods: jest.fn(async () => []), getActivitySensitivity: jest.fn(async () => []), getAiModels: jest.fn(async () => []) },
 }))
 jest.mock('../../../../services/DeviceService', () => ({
-	DeviceService: { getDeviceByBluetoothId: jest.fn(), adoptFromServer: jest.fn(), createDevice: jest.fn() },
+	DeviceService: { getDeviceByBluetoothId: jest.fn(), getDeviceByDeviceEui: jest.fn(), getDeviceById: jest.fn(), adoptFromServer: jest.fn(), createDevice: jest.fn() },
 }))
 jest.mock('../../../../hooks/useBleSession', () => ({ useBleSession: () => mockSession }))
 jest.mock('../../../../ble/protocol/commandRegistry', () => ({
@@ -91,7 +91,7 @@ const settle = async () => {
 }
 
 const mountAndStart = async () => {
-	const hook = await renderHook(() => useDevDeployment({ deviceId: 'ble-1', bleDeviceId: 'ble-1', navigation: {} }))
+	const hook = await renderHook(() => useDevDeployment({ deviceId: 'AA:BB:CC:DD:EE:01', bleDeviceId: 'AA:BB:CC:DD:EE:01', navigation: {} }))
 	await settle()
 	expect(hook.result.current.project?.id).toBe('project-1')
 	mockExecute.mockClear()
@@ -117,7 +117,7 @@ describe('Dev Deployment of a camera the phone has no row for (#480)', () => {
 		await mountAndStart()
 
 		expect(mockExecute).toHaveBeenCalledWith('deveui')
-		expect(deviceService.createDevice).toHaveBeenCalledWith('ble-1', 'WILD-TEST', 'user-1', EUI)
+		expect(deviceService.createDevice).toHaveBeenCalledWith('AA:BB:CC:DD:EE:01', 'WILD-TEST', 'user-1', EUI)
 		expect(localActive).toHaveBeenCalledWith('device-new')
 		expect(checkServer).toHaveBeenCalledWith('device-new', 'user-1')
 		expect(createDeployment).toHaveBeenCalledWith(expect.objectContaining({ deviceId: 'device-new' }))

@@ -3,12 +3,22 @@
 The ship check for a finished WW500 in its case, run from the phone: Engineer Console, Flows,
 **Tests**, `DEVICE_CHECK`. The screen shows a start button, then each step full screen while it
 runs (*Step 3 of 13*, what it is doing, and any question with the photos it is about), then
-every step's result. It takes about five minutes and ends with *Ready to ship*, *Ready to ship,
+every step's result. It takes about three minutes and ends with *Ready to ship*, *Ready to ship,
 with warnings* or *Not ready to ship*, and one line per step saying why.
 
 It needs no firmware change and no USB. The PCB line's check, `_Tools/ww500_ship_check.py` in
 the firmware repo, tests bare boards over USB; this one tests the assembled unit over
 Bluetooth, using the same photo limits.
+
+The check holds the fast Bluetooth link from start to end (`holdFastInterval` in
+[`connectionPriority.ts`](../../src/ble/protocol/connectionPriority.ts)). The camera asks for
+its 195 ms interval after every photo download, and the check sends about 100 commands: on
+WILD-RKDD on 15 December 2026, before the hold, a command took 0.25 s to its reply (median) and
+the white flash photo 9.4 s to download; the check took 2 min 51 s. With the hold, on 16 December,
+0.17 s, every download at 15 ms (about 9.2 KB/s), and 2 min 44 s with the questions answered at
+once. Most of what is left is the restart, two camera switches, the sleeps that apply the flash
+settings (each `AI dpd` to `Sleep` took 4.5 to 5 s), and `AI dir`, which lists every photo on the
+card: 93 files took 9.7 s.
 
 Code: [`ble/workflows/deviceCheck.ts`](../../src/ble/workflows/deviceCheck.ts) runs the steps,
 [`utils/deviceCheck/`](../../src/utils/deviceCheck/) holds the rules,
@@ -145,6 +155,7 @@ warns.
 | op8, the sleep timer | Exactly 3 s for the whole check: long enough that each `AI vcm` is followed by its photo before the lens position is lost, short enough that the check's waits for a sleep do not time out. A unit left at 60 s would still take the old time for its first sleep, which `AI dpd` in the first step cuts short | Through `keepAwake`, which also restores it on the next visit if the link drops |
 | op34, the flash mode | Off for the camera steps, always on for the two flash photos | Through `flashHold`, the same way |
 | op11, the motion rate | 500 ms for the motion step | Through `mdIntervalHold`, the same way |
+| op7 and op11, time-lapse and motion detection | 0 from the reset. When the reset could not write them, 0 for the check all the same, so the camera's own photos cannot take the moment of the check's (#684) | Back to what the reset left, through `capturePause` at the end of the check, or on the scanner's next connection if the link drops |
 | op18, test bits | Bit 3 (no files) for the motion step | Cleared after it |
 | op13 and op9, the flash LED and brightness | White at 100% for the white flash photo, IR at 100% for the IR one | Written back after each |
 | op12, the flash length | 500 ms, which `AI flash` saves during the LED test | Written back after it |

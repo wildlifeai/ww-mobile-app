@@ -4,10 +4,10 @@ import Device from '../database/models/Device'
 import Deployment from '../database/models/Deployment'
 import { DeviceStatus, DeviceWithStatus } from '../types/device'
 import OutboxService from './OutboxService'
-import { DEPLOYMENT_STATUS } from './DeploymentService'
+import { endedDeploymentClauses, openDeploymentClauses } from './deploymentStatus'
 
 import { isKnownOffline } from './connectivityWatch'
-import { DeviceRow, fetchDeviceRowByBluetoothId, prepareDeviceRow } from './serverDevices'
+import { DeviceRow, fetchLiveCameraRow, prepareDeviceRow } from './serverDevices'
 import { log, logError, logWarn } from '../utils/logger'
 import { logCloudFailure } from '../utils/networkErrors'
 
@@ -50,6 +50,19 @@ export const DeviceService = {
     },
 
     /**
+     * The local row holding this DevEUI, or undefined (#685). Finds a camera
+     * whose row an iPhone made under its own id, before ww-backend B2 gives the
+     * row the camera's address.
+     */
+    getDeviceByDeviceEui: async (deviceEui: string): Promise<Device | undefined> => {
+        const eui = deviceEui.toUpperCase()
+        const devices = await database.get<Device>('devices').query(
+            Q.where('device_eui', Q.oneOf([eui, eui.toLowerCase()]))
+        ).fetch()
+        return devices[0]
+    },
+
+    /**
      * Get a single device by ID
      */
     getDeviceById: async (deviceId: string): Promise<Device | undefined> => {
@@ -82,7 +95,7 @@ export const DeviceService = {
         const deploymentsCollection = database.get<Deployment>('deployments')
         const activeDeployments = await deploymentsCollection.query(
             Q.where('device_id', deviceId),
-            Q.where('deployment_status_id', DEPLOYMENT_STATUS.STARTED)
+            ...openDeploymentClauses()
         ).fetch()
 
         if (activeDeployments.length > 0) {
@@ -92,7 +105,7 @@ export const DeviceService = {
         // Check if any ended deployment exists
         const endedDeployments = await deploymentsCollection.query(
             Q.where('device_id', deviceId),
-            Q.where('deployment_status_id', DEPLOYMENT_STATUS.ENDED),
+            ...endedDeploymentClauses(),
             Q.sortBy('deployment_end', Q.desc),
             Q.take(1)
         ).fetch()
@@ -119,7 +132,8 @@ export const DeviceService = {
         if (status === 'deployed') {
             const deployments = await deploymentsCollection.query(
                 Q.where('device_id', deviceId),
-                Q.where('deployment_status_id', DEPLOYMENT_STATUS.STARTED)
+                ...openDeploymentClauses(),
+                Q.sortBy('deployment_start', Q.desc)
             ).fetch()
             activeDeployment = deployments[0]
         }
@@ -128,7 +142,7 @@ export const DeviceService = {
         let lastDeployment: Deployment | undefined
         const endedDeployments = await deploymentsCollection.query(
             Q.where('device_id', deviceId),
-            Q.where('deployment_status_id', DEPLOYMENT_STATUS.ENDED),
+            ...endedDeploymentClauses(),
             Q.sortBy('deployment_end', Q.desc),
             Q.take(1)
         ).fetch()
@@ -154,16 +168,20 @@ export const DeviceService = {
     },
 
     /**
-     * Ask the server for the camera with this Bluetooth id, before the scanner
-     * registers one the phone has not met (#451). A row this account may read
-     * is written to the phone under the server's id, with no outbox CREATE:
+     * Ask the server for a camera this phone has no row for, by its Bluetooth
+     * address or its DevEUI (#451, #685). A row this account may read is
+     * written to the phone under the server's id, with no outbox CREATE:
      * `bluetooth_id` is unique on the server, so a second id for the camera
-     * would be refused on every sync. "none" means no live row: the camera is
-     * unregistered, or its row was deleted (#501). Offline, failed or slower
-     * than SERVER_LOOKUP_MS, the answer is "unchecked".
+     * would be refused on every sync. When the two keys name different rows the
+     * address wins and the clash is logged. "none" means no live row: the
+     * camera is unregistered, or its row was deleted (#501). Offline, failed,
+     * slower than SERVER_LOOKUP_MS, or with neither key, the answer is
+     * "unchecked".
      */
-    adoptFromServer: async (bluetoothId: string): Promise<ServerDeviceLookup> => {
+    adoptFromServer: async (keys: { address?: string | null; deviceEui?: string | null }): Promise<ServerDeviceLookup> => {
+        if (!keys.address && !keys.deviceEui) return { kind: 'unchecked' }
         if (await isKnownOffline()) return { kind: 'unchecked' }
+        const bluetoothId = keys.address ?? `DevEUI ${keys.deviceEui}`
 
         let timer: ReturnType<typeof setTimeout> | undefined
         const timedOut = new Promise<never>((_, reject) => {
@@ -174,7 +192,11 @@ export const DeviceService = {
         })
         let row: DeviceRow | null
         try {
-            row = await Promise.race([fetchDeviceRowByBluetoothId(bluetoothId), timedOut])
+            const found = await Promise.race([fetchLiveCameraRow(keys), timedOut])
+            row = found.row
+            if (found.clash) {
+                logWarn(`[DeviceService] Camera ${bluetoothId}: its address names row ${found.row?.id}, its DevEUI names row ${found.clash.id}; took the address's`)
+            }
         } catch (error) {
             logCloudFailure('[DeviceService] Could not ask the server about this camera:', error)
             return { kind: 'unchecked' }
@@ -207,7 +229,7 @@ export const DeviceService = {
      * sides (ww-backend #394, #533).
      *
      * `deviceEui` is the camera's LoRaWAN DevEUI as 16 hex digits, read over BLE
-     * by `registerCamera` (#536). After the insert only a ww_admin may change
+     * by `resolveCamera` (#536). After the insert only a ww_admin may change
      * it; a camera registered without one is filled once (`fillDeviceEui`).
      */
     createDevice: async (bluetoothId: string, name: string, userId: string, deviceEui?: string): Promise<Device> => {

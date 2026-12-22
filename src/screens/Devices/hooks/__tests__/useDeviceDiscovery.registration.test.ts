@@ -47,6 +47,8 @@ jest.mock('../../../../ble/session/createBleSession', () => ({ createBleSession:
 jest.mock('../../../../services/DeviceService', () => ({
 	DeviceService: {
 		getDeviceByBluetoothId: jest.fn(),
+		getDeviceByDeviceEui: jest.fn(),
+		getDeviceById: jest.fn(),
 		adoptFromServer: jest.fn(),
 		createDevice: jest.fn(),
 		fillDeviceEui: jest.fn(),
@@ -67,6 +69,7 @@ jest.mock('../useAutoConnectStateMachine', () => ({ useAutoConnectStateMachine: 
 jest.mock('../../../../hooks/useScanLoop', () => ({ useScanLoop: () => ({ isScanning: false, flushBleCache: jest.fn() }) }))
 jest.mock('../../../../services/SyncBarrier', () => ({ waitForInitialSync: jest.fn() }))
 jest.mock('../../../../utils/helpers', () => ({ sleep: jest.fn(async () => {}) }))
+jest.mock('../../../../services/cameraPeripheralMap', () => ({ rowForPeripheral: jest.fn(async () => undefined), rememberPeripheral: jest.fn(), forgetRow: jest.fn() }))
 jest.mock('../../../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(), logError: jest.fn() }))
 
 const deviceService = DeviceService as jest.Mocked<typeof DeviceService>
@@ -75,7 +78,7 @@ const ProjectService = require('../../../../services/ProjectService').default
 const selectCamera = async () => {
 	const { result } = await renderHook(() => useDeviceDiscovery())
 	await act(async () => {
-		await result.current.handleDeviceSelect({ id: 'ble-1', name: 'WILD-TEST' } as any)
+		await result.current.handleDeviceSelect({ id: 'AA:BB:CC:DD:EE:01', name: 'WILD-TEST' } as any)
 	})
 }
 
@@ -100,7 +103,7 @@ describe('the scanner and a camera this phone has not met (#451)', () => {
 
 		await selectCamera()
 
-		expect(deviceService.adoptFromServer).toHaveBeenCalledWith('ble-1')
+		expect(deviceService.adoptFromServer).toHaveBeenCalledWith({ address: 'AA:BB:CC:DD:EE:01', deviceEui: undefined })
 		expect(deviceService.createDevice).not.toHaveBeenCalled()
 		expect(mockExecute).not.toHaveBeenCalled()
 		expect(mockNavigation.navigate).toHaveBeenCalledWith('StartMonitoringDetailsStep', expect.objectContaining({
@@ -123,7 +126,7 @@ describe('the scanner and a camera this phone has not met (#451)', () => {
 
 		expect(mockExecute).toHaveBeenCalledTimes(1)
 		expect(mockExecute.mock.calls[0][0]().build()).toBe('get deveui')
-		expect(deviceService.createDevice).toHaveBeenCalledWith('ble-1', 'WILD-TEST', 'user-1', EUI)
+		expect(deviceService.createDevice).toHaveBeenCalledWith('AA:BB:CC:DD:EE:01', 'WILD-TEST', 'user-1', EUI)
 		expect(mockNavigation.navigate).toHaveBeenCalledWith('StartMonitoringDetailsStep', expect.objectContaining({
 			deviceId: 'device-new',
 		}))
@@ -135,7 +138,7 @@ describe('the scanner and a camera this phone has not met (#451)', () => {
 
 		await selectCamera()
 
-		expect(deviceService.createDevice).toHaveBeenCalledWith('ble-1', 'WILD-TEST', 'user-1', EUI)
+		expect(deviceService.createDevice).toHaveBeenCalledWith('AA:BB:CC:DD:EE:01', 'WILD-TEST', 'user-1', EUI)
 		expect(alert).not.toHaveBeenCalledWith('Cannot register this camera', expect.anything())
 	})
 
@@ -146,7 +149,7 @@ describe('the scanner and a camera this phone has not met (#451)', () => {
 
 		await selectCamera()
 
-		expect(deviceService.createDevice).toHaveBeenCalledWith('ble-1', 'WILD-TEST', 'user-1', EUI)
+		expect(deviceService.createDevice).toHaveBeenCalledWith('AA:BB:CC:DD:EE:01', 'WILD-TEST', 'user-1', EUI)
 	})
 
 	it('registers it without a DevEUI when the camera does not give one (#536)', async () => {
@@ -154,7 +157,7 @@ describe('the scanner and a camera this phone has not met (#451)', () => {
 
 		await selectCamera()
 
-		expect(deviceService.createDevice).toHaveBeenCalledWith('ble-1', 'WILD-TEST', 'user-1', undefined)
+		expect(deviceService.createDevice).toHaveBeenCalledWith('AA:BB:CC:DD:EE:01', 'WILD-TEST', 'user-1', undefined)
 		expect(mockNavigation.navigate).toHaveBeenCalledWith('StartMonitoringDetailsStep', expect.objectContaining({
 			deviceId: 'device-new',
 		}))
@@ -180,6 +183,39 @@ describe('the scanner and a camera this phone has not met (#451)', () => {
 })
 
 /**
+ * An iPhone's peripheral id is its own, so it identifies the camera by the
+ * address its DevEUI names, and makes no row when the camera gives none (#685).
+ */
+describe('the scanner on an iPhone (#685)', () => {
+	const selectOnIphone = async () => {
+		const { result } = await renderHook(() => useDeviceDiscovery())
+		await act(async () => {
+			await result.current.handleDeviceSelect({ id: '5A1C3E0F-1D2B-4C5D-8E9F-0123456789AB', name: 'WILD-TEST' } as any)
+		})
+	}
+
+	it('asks the server by the address the DevEUI names', async () => {
+		mockExecute.mockResolvedValue('112233FEFF445566')
+
+		await selectOnIphone()
+
+		expect(deviceService.adoptFromServer).toHaveBeenCalledWith({ address: '66:55:44:33:22:11', deviceEui: '112233FEFF445566' })
+		expect(deviceService.createDevice).toHaveBeenCalledWith('66:55:44:33:22:11', 'WILD-TEST', 'user-1', '112233FEFF445566')
+	})
+
+	it('says it cannot identify a camera with factory credentials, registers nothing, and disconnects', async () => {
+		mockExecute.mockResolvedValue('0080E10101010101')
+
+		await selectOnIphone()
+
+		expect(deviceService.createDevice).not.toHaveBeenCalled()
+		expect(alert).toHaveBeenCalledWith('Cannot register this camera', expect.stringContaining('Android'))
+		expect(mockBleActions.disconnectDevice).toHaveBeenCalled()
+		expect(mockNavigation.navigate).not.toHaveBeenCalledWith('StartMonitoringDetailsStep', expect.anything())
+	})
+})
+
+/**
  * A camera registered before 0.0.72 has no DevEUI on its record, so the server
  * cannot link its LoRaWAN messages (#620). The scanner reads it from the camera
  * once, and nothing that goes wrong there holds up the connection.
@@ -190,7 +226,7 @@ describe('the scanner and a camera whose record has no DevEUI (#620)', () => {
 	}))
 
 	beforeEach(() => {
-		deviceService.getDeviceByBluetoothId.mockResolvedValue({ id: 'device-here', bluetoothId: 'ble-1' } as any)
+		deviceService.getDeviceByBluetoothId.mockResolvedValue({ id: 'device-here', bluetoothId: 'AA:BB:CC:DD:EE:01' } as any)
 	})
 
 	it('reads it from a camera on this phone, saves it, and carries on', async () => {
@@ -204,7 +240,7 @@ describe('the scanner and a camera whose record has no DevEUI (#620)', () => {
 
 	it("reads it for the server's row too", async () => {
 		deviceService.getDeviceByBluetoothId.mockResolvedValue(undefined)
-		deviceService.adoptFromServer.mockResolvedValue({ kind: 'found', device: { id: 'device-server', bluetoothId: 'ble-1' } as any })
+		deviceService.adoptFromServer.mockResolvedValue({ kind: 'found', device: { id: 'device-server', bluetoothId: 'AA:BB:CC:DD:EE:01' } as any })
 
 		await selectCamera()
 
@@ -262,7 +298,7 @@ describe('the scanner with no projects on the phone before the first sync', () =
 	const routedTo = async () => {
 		const { result } = await renderHook(() => useDeviceDiscovery())
 		await act(async () => {
-			await result.current.handleDeviceSelect({ id: 'ble-1', name: 'WILD-TEST' } as any)
+			await result.current.handleDeviceSelect({ id: 'AA:BB:CC:DD:EE:01', name: 'WILD-TEST' } as any)
 		})
 		return result.current.routingState
 	}

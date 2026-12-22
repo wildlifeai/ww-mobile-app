@@ -18,6 +18,15 @@ export interface ResetToDefaultsOptions {
      * deployment started modelless: MD wakes fired but the NN never ran.
      */
     preserveModel?: boolean
+    /**
+     * Ops the caller writes straight after the reset, whatever they hold:
+     * left as they are here, since the factory value would only be
+     * overwritten. The Start Monitoring reset passes `configuredOps` (the
+     * configuration's own list), which spared five writes a start on the
+     * bench on 15 December 2026. The returned table shows these as the device
+     * holds them, so the caller's diff-write still writes each one that differs.
+     */
+    leaveToCaller?: ReadonlySet<number>
 }
 
 /**
@@ -105,6 +114,9 @@ export async function executeResetToDefaults(
         if (RESET_PRESERVED_OPS.has(index)) {
             continue
         }
+
+        // 3) Nor an op the caller is about to write anyway
+        if (options?.leaveToCaller?.has(index)) continue
 
         if (currentOps && currentOps.length > index && currentOps[index] === defaultValue.toString()) continue
         opsToWrite.push({ index, value: defaultValue })

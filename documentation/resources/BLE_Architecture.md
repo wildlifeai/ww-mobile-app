@@ -553,7 +553,7 @@ const gpsSet = await session.execute(() => commandRegistry.setgps(gpsString))
 
 **Waiting on the device's own signals:** `waitForSleep(timeoutMs)` resolves on the next Sleep broadcast (at once when the device is already known to be asleep) and `waitForWake(timeoutMs)` on the next Wake; both return whether the signal came. A flow that needs the device to sleep, such as the camera switch whose reset happens on the way into DPD, must send nothing while it waits, since every command restarts the inactivity timer, and must budget for the timer the device woke with (op8 is read at wake, so a `setop 8` only changes the next window).
 
-**Holding the device awake:** a screen that sends several commands per visit can raise the device's inactivity timeout (op8) for the visit with `keepAwake.acquire(session, deviceId)` and put it back with `release`. The original value is kept on disk as well as in memory; if the link dropped before the release, it is written back the next time a flow takes a hold on that device, because op8 is a persisted field setting, not a session one. Nothing is written at connect time: connecting, and the Engineer Console, must change nothing on the device. The one exception is the scanner's GPS check on a camera with an open deployment ([05-DEVICE-FLOWS.md](../onboarding/05-DEVICE-FLOWS.md#the-cameras-gps-on-connection), #601). While a hold is active, `keepAwake.holds(deviceId)` lets a flow skip its waits for sleep. Capture Picture is the first user.
+**Holding the device awake:** a screen that sends several commands per visit can raise the device's inactivity timeout (op8) for the visit with `keepAwake.acquire(session, deviceId)` and put it back with `release`. The original value is kept on disk as well as in memory; if the link dropped before the release, it is written back the next time a flow takes a hold on that device, because op8 is a persisted field setting, not a session one. Nothing is written at connect time: connecting, and the Engineer Console, must change nothing on the device. The exceptions are two scanner writes: motion detection and time-lapse that an interrupted photo left off ([05-DEVICE-FLOWS.md](../onboarding/05-DEVICE-FLOWS.md#motion-detection-and-time-lapse-put-back-on-connection), #684), and the GPS check on a camera with an open deployment ([05-DEVICE-FLOWS.md](../onboarding/05-DEVICE-FLOWS.md#the-cameras-gps-on-connection), #601). While a hold is active, `keepAwake.holds(deviceId)` lets a flow skip its waits for sleep. Capture Picture is the first user.
 
 **Cancelling:** `execute(cmd, { signal })` takes an `AbortSignal`. Aborting it rejects the caller with `Command cancelled` and stops the command underneath, whether it is still queued or already waiting for its reply (#257). Cancelling a command that is already out frees the queue at once, so the next command can reach the nRF while the Himax is still answering the cancelled one. Cancel when you are giving up on the device, not to tidy up a poll that is about to finish: `useDeploymentMonitor` stops scheduling its poll instead.
 
@@ -668,7 +668,7 @@ The capture path used by Capture Picture, the deployment camera view and the Lig
 
 **Phase 1 — Setup:**
 1. `session.getOps()` to verify `CAMERA_ENABLED` (OP 10 = 1) and `TEST_MODE_BITS` (OP 18 = 0). Fixes either if needed. Served from the per-wake op cache, so on a repeat capture this sends nothing.
-2. `waitForSleep(5000)` — returns immediately when the device is already down, which it usually is once the cached read stops waking it.
+2. `waitForSleep(5000)`, only while a write is still owed a wake (`sleepState.appliedSinceWrite`, below). Otherwise the capture goes in the current wake. It returns immediately when the device is already down.
 
 > [!NOTE]
 > Those two changed together on 2 September 2026 and had to. Caching the read alone removed the
@@ -678,12 +678,18 @@ The capture path used by Capture Picture, the deployment camera view and the Lig
 > [sleepState.ts](../../src/ble/protocol/sleepState.ts).
 
 > [!NOTE]
-> The wait in Phase 1 always runs, because the wake that follows it is what applies any parameter
-> written since the last wake: the firmware selects the flash LED and brightness (op13, op9) in
-> `setupLEDFlash()` at wake, not on `setop`, and a camera switch resets at the next sleep. The wait
-> in Phase 2 exists only to keep `txfile` clear of the Save State that precedes sleep, and is
-> skipped while the screen holds the device awake (`keepAwake.holds`, op8 raised to 3 s for the
-> visit), since `txfile` follows `Captured` within a second. Measured 3 September 2026: 22 s tap to
+> The wait in Phase 1 runs when a write is still owed a wake, because the wake that follows it is
+> what applies the write: the firmware selects the flash LED and brightness (op13, op9) in
+> `setupLEDFlash()` at wake, not on `setop`, reads op8 once at boot, and a camera switch resets at
+> the next sleep. `runCommandPipeline` notes every command that is not on its `APPLIED_NOW` list
+> (reads, `capture`, `txfile`, `setutc`, `setgps`, `setdid`, `light`, `dpd`) as such a write, and
+> `sleepState` clears it on the first Wake after the Sleep that follows. A camera not yet seen to
+> sleep and wake on this connection counts as owing one. The wait in Phase 2 exists only to keep
+> `txfile` clear of the Save State that precedes sleep, and is skipped while the screen holds the
+> device awake (`keepAwake.holds`, op8 raised to 3 s for the visit) or op8 is already 2 s or more
+> (`AWAKE_ENOUGH_FOR_TXFILE_MS`, a deployed project's awake time), since `txfile` follows
+> `Captured` within a second. On the bench on 15 December 2026, Camera View with nothing written
+> took 14 s, 4 s of it the Phase 1 wait and the wake after it, and 2.4 s the Phase 2 wait. Measured 3 September 2026: 22 s tap to
 > picture with op8 at 3000 and both waits, 13 s with the hold, the transfer 10 to 11 s in both. A
 > 20 s hold was tried first and withdrawn the same day: it kept a camera switch from ever resetting
 > while the app polled for it. See [keepAwake.ts](../../src/ble/session/keepAwake.ts).

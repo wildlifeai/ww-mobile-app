@@ -13,8 +13,8 @@
  * - On every connection the scanner makes to a camera whose deployment is
  *   open (`checkCameraGpsOnConnect`): `AI getgps`, then `AI setgps` with the
  *   deployment's point when the camera's is more than GPS_IN_STEP_METRES away.
- *   The one write on connection the app makes, decided by Victor on
- *   6 December 2026 (SKILL.md rule 2).
+ *   One of the two writes on connection the app makes, decided by Victor on
+ *   6 December 2026 (SKILL.md rule 2). The other is capturePause's (#684).
  *
  * Both only for an open deployment in a project that records GPS. A project
  * with GPS off is never sent a real point: its camera keeps the 0,0 the start
@@ -22,7 +22,7 @@
  * nothing either.
  */
 import { commandRegistry, DeviceLocation, deviceLocationText } from '../protocol/commandRegistry'
-import { DEPLOYMENT_STATUS } from '../../services/DeploymentService'
+import { isOpenDeployment } from '../../services/deploymentStatus'
 import { calculateDistance, formatGPSString } from '../../utils/gpsUtils'
 import { log, logWarn } from '../../utils/logger'
 import type { BleSession } from '../session/createBleSession'
@@ -33,6 +33,7 @@ export const GPS_IN_STEP_METRES = 1
 /** What a deployment holds of its location, open or ended */
 export interface DeploymentGpsSource {
     deploymentStatusId?: number | null
+    deploymentEnd?: Date | null
     latitude?: number | null
     longitude?: number | null
     altitude?: number | null
@@ -48,7 +49,7 @@ export interface CameraGpsPoint {
 /** The point the camera should carry for this deployment, or null when it should be sent none */
 export function deploymentGpsPoint(deployment: DeploymentGpsSource, recordGpsInImages: boolean): CameraGpsPoint | null {
     if (!recordGpsInImages) return null
-    if (deployment.deploymentStatusId !== DEPLOYMENT_STATUS.STARTED) return null
+    if (!isOpenDeployment(deployment)) return null
     if (typeof deployment.latitude !== 'number' || typeof deployment.longitude !== 'number') return null
     return { latitude: deployment.latitude, longitude: deployment.longitude, altitude: deployment.altitude ?? 0 }
 }

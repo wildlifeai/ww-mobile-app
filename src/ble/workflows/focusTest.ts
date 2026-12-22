@@ -13,15 +13,27 @@
  * (`utils/deviceCheck/lensSweep.ts`, which also holds the lens codes and why).
  *
  * What it changes goes back on every way out, a stop or a failure included:
- * the camera image it started on, op8 through its hold, and op10 and op18 when
- * the capture pre-flight had to change them. The chosen position cannot be
- * kept for monitoring yet, since the lens forgets it at every sleep (Seeed
- * issue 309).
+ * the camera image it started on, op8 through its hold, op10 and op18 when
+ * the capture pre-flight had to change them, and op7 and op11, motion
+ * detection and time-lapse, off for the sweep (`capturePause`, #684), which
+ * the next scanner connection puts back if the link drops. The chosen
+ * position cannot be kept for monitoring yet, since the lens forgets it at
+ * every sleep (Seeed issue 309).
+ *
+ * Speed (bench, WILD-RKDD, 15 December 2026, 1 min 58 s before): the fast
+ * link is held for the whole test (`holdFastInterval`), as the camera drops
+ * to 195 ms after every download; and the sleep that applies the test's
+ * settings, or ends the colour image's first boot, is brought forward with
+ * `AI dpd` instead of waiting out the timer. A capture sent before that first
+ * sleep is refused (`no captures until after the first sleep`), which cost
+ * 7 s.
  */
 import type { CommandContext } from '../protocol/commandRegistry'
 import { commandRegistry } from '../protocol/commandRegistry'
 import { keepAwake, DEFAULT_HOLD_MS } from '../session/keepAwake'
+import { withCapturePause } from '../session/capturePause'
 import { downloadPhoto } from './downloadPhoto'
+import { holdFastInterval } from '../protocol/connectionPriority'
 import { OP_PARAMETER } from '../../hooks/useDeviceSettings'
 import { CAMERA_VARIANT_LABELS, CameraVariant, parseVariant } from '../../utils/cameraVariant'
 import { FOCUS_POSITIONS, FocusVerdict, focusVerdict } from '../../utils/deviceCheck/lensSweep'
@@ -160,7 +172,19 @@ export const runFocusTest = async (deps: FocusTestDeps): Promise<FocusTestReport
         return name.toUpperCase()
     }
 
-    try {
+    /**
+     * Send the camera to sleep now and wait for its `Sleep`: what the test
+     * wrote applies at the wake that follows, and a freshly booted image takes
+     * photos only after its first sleep. Firmware without `AI dpd` sleeps on
+     * its 3 s timer, so the wait still ends.
+     */
+    const sleepNow = async () => {
+        await session.execute(() => commandRegistry.aidpd())
+            .catch((e) => logWarn('[FocusTest] AI dpd failed, waiting for the sleep timer:', e))
+        await session.waitForSleep(SLEEP_WAIT_MS)
+    }
+
+    const sweep = async () => {
         // The capture path's pre-flight (useCapturePreview): a camera a stopped
         // deployment turned off (op10), or a motion test's no-files bit left in
         // op18, spoils every photo. Each goes back at the end.
@@ -178,7 +202,7 @@ export const runFocusTest = async (deps: FocusTestDeps): Promise<FocusTestReport
 
         if (deps.cancelled()) throw stopped()
         if (plan.action === 'switch') {
-            deps.instruct('Switching to the colour camera')
+            deps.instruct('Starting the colour camera')
             // Unknown until the switch is confirmed, so a failed one is still undone.
             currentCamera = 'unknown'
             if (!(await deps.switchCamera('RP3'))) {
@@ -187,18 +211,21 @@ export const runFocusTest = async (deps: FocusTestDeps): Promise<FocusTestReport
                     : 'No colour camera found: the other camera image did not start as the colour camera.')
             }
             currentCamera = 'RP3'
+            // The new image refuses photos until its first sleep.
+            deps.instruct('Getting the colour camera ready for photos')
+            await sleepNow()
         } else {
             // op8 sets the timer of the next wake, and op10 is read at wake, so
-            // both apply after a sleep. Nothing is sent while waiting.
-            deps.instruct('Waiting for the camera to sleep')
-            await session.waitForSleep(SLEEP_WAIT_MS)
+            // both apply after a sleep.
+            deps.instruct('Applying the test settings: the camera sleeps and wakes')
+            await sleepNow()
         }
 
         if (deps.cancelled()) throw stopped()
         // The first `AI vcm` also tells an image without a lens apart before
         // any photo is taken. The warm-ups let the exposure settle, so the
         // sizes compared below differ by focus rather than by light.
-        deps.instruct('Letting the camera settle')
+        deps.instruct(`Taking ${WARM_UPS} photos to settle the exposure`)
         await session.execute(() => commandRegistry.vcm(FOCUS_POSITIONS[0]))
         await capture(WARM_UPS)
 
@@ -209,7 +236,7 @@ export const runFocusTest = async (deps: FocusTestDeps): Promise<FocusTestReport
             await session.execute(() => commandRegistry.vcm(position))
             const file = await capture(1)
             if (deps.cancelled()) throw stopped()
-            deps.instruct(`Lens at ${position}: transferring photo ${which}`)
+            deps.instruct(`Lens at ${position}: downloading photo ${which}`)
             const { uri, bytes } = await downloadPhoto(session, deviceId, file)
             const photo: FocusPhoto = { position, uri, bytes }
             photos.push(photo)
@@ -217,6 +244,15 @@ export const runFocusTest = async (deps: FocusTestDeps): Promise<FocusTestReport
         }
         report.verdict = focusVerdict(photos)
         log(`[FocusTest] ${photos.map(p => `${p.position}=${p.bytes}`).join(' ')}: ${report.verdict.status}`)
+    }
+
+    const endFastLink = holdFastInterval(deviceId)
+    try {
+        // Motion detection and time-lapse off for the sweep, so the camera's
+        // own burst cannot take a photo's place, and back on after it, a stop
+        // or a failure included (#684). The sleep or camera switch below is
+        // the one that leaves the detector off.
+        await withCapturePause(session, deviceId, sweep)
     } catch (e) {
         if (!(e instanceof Stop)) logWarn('[FocusTest] stopped:', e)
         report.stopped = explain(e)
@@ -238,6 +274,7 @@ export const runFocusTest = async (deps: FocusTestDeps): Promise<FocusTestReport
         }
         // Its own restore failure stays owed and is paid on the next hold.
         await keepAwake.release(session, deviceId).catch((e) => logWarn('[FocusTest] could not restore op8:', e))
+        endFastLink()
         deps.instruct(null)
     }
     if (notPutBack.length > 0) report.notPutBack = `Could not put back ${notPutBack.join(' and ')}.`

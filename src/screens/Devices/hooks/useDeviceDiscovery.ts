@@ -8,7 +8,7 @@ import { useDevicePreDeploymentChecks } from '../../../hooks/useDevicePreDeploym
 import { useAppSelector } from '../../../redux'
 import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
 import { DeviceService } from '../../../services/DeviceService'
-import { fillDeviceEui, registerCamera } from '../../../services/cameraRegistration'
+import { CANNOT_REGISTER_TITLE, findLocalCamera, NO_ADDRESS_MESSAGE, resolveCamera } from '../../../services/cameraRegistration'
 import { createBleSession } from '../../../ble/session/createBleSession'
 import { selectCurrentOrganisation } from '../../../redux/slices/authSlice'
 import { DeploymentService } from '../../../services/DeploymentService'
@@ -24,6 +24,7 @@ import { useScanLoop } from '../../../hooks/useScanLoop'
 import { waitForInitialSync } from '../../../services/SyncBarrier'
 import { isKnownOffline } from '../../../services/connectivityWatch'
 import { cameraGpsNote, checkCameraGpsOnConnect } from '../../../ble/workflows/cameraGps'
+import { capturePauseNote, restoreCapturePauseOnConnect } from '../../../ble/session/capturePause'
 
 
 
@@ -244,47 +245,52 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                 }
 
                 if (connectedDevice.connected) {
+                    // Before anything else: motion detection and time-lapse
+                    // back on where a photo the link dropped in the middle of
+                    // left them off. Sends nothing when nothing is owed (#684)
+                    const pauseNote = capturePauseNote(await restoreCapturePauseOnConnect(
+                        createBleSession(connectedDevice),
+                        connectedDevice.id,
+                        { onStep: addLog },
+                    ))
+
                     log(`Checking DB for device ${device.id}...`)
                     await addLog('Retrieving device profile...')
-                    let dbDevice = await DeviceService.getDeviceByBluetoothId(device.id)
-                    log(`DB Device found: ${!!dbDevice}`)
-
-                    if (isCancelled()) {
-                        log('[handleDeviceSelect] Operation cancelled after DB lookup, aborting')
-                        await disconnectDevice(device)
-                        return
-                    }
-
-                    if (!dbDevice) {
-                        if (!user?.id) {
+                    if (!user?.id) {
+                        // Signed out: only a row this phone already has (#685)
+                        const known = await findLocalCamera(device.id)
+                        if (!known) {
                             log('Not signed in, cannot look up or register this camera')
                             Alert.alert('Not signed in', 'Sign in to use a camera this phone has not met before.')
                             await disconnectDevice(device)
                             return
                         }
-
-                        // The server's row, else a new one, in no organisation (#451, #501),
-                        // carrying the DevEUI read from the camera (#536)
-                        const registration = await registerCamera({
-                            bluetoothId: device.id,
-                            name: device.name || 'Unknown Device',
-                            userId: user.id,
-                            session: createBleSession(connectedDevice),
-                            isCancelled,
-                            onStep: addLog,
-                        })
-
-                        if (registration.kind === 'cancelled') {
-                            log('[handleDeviceSelect] Operation cancelled after server lookup, aborting')
-                            await disconnectDevice(device)
-                            return
-                        }
-                        if (registration.kind === 'registered') dbDevice = registration.device
-                    } else {
-                        // A camera registered before 0.0.72 has no DevEUI on its
-                        // record: read it now, a failure only logged (#620)
-                        await fillDeviceEui(dbDevice, createBleSession(connectedDevice), user?.id)
                     }
+
+                    // The camera's row: by its address, which an iPhone works
+                    // out from the DevEUI, then the server's, else a new one,
+                    // in no organisation (#451, #501, #536, #685)
+                    const registration = await resolveCamera({
+                        peripheralId: device.id,
+                        name: device.name || 'Unknown Device',
+                        userId: user?.id ?? '',
+                        session: createBleSession(connectedDevice),
+                        isCancelled,
+                        onStep: addLog,
+                    })
+
+                    if (registration.kind === 'cancelled') {
+                        log('[handleDeviceSelect] Operation cancelled after the camera lookup, aborting')
+                        await disconnectDevice(device)
+                        return
+                    }
+                    if (registration.kind === 'no_address') {
+                        Alert.alert(CANNOT_REGISTER_TITLE, NO_ADDRESS_MESSAGE)
+                        await disconnectDevice(device)
+                        return
+                    }
+                    const dbDevice = registration.kind === 'registered' ? registration.device : undefined
+                    log(`DB Device found: ${!!dbDevice}`)
 
                     await addLog('Finding the state of the device...')
 
@@ -333,7 +339,7 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                                         return
                                     }
 
-                                    // The one write on connection: the camera's GPS back to the deployment's (#601)
+                                    // The other write on connection: the camera's GPS back to the deployment's (#601)
                                     const gpsNote = initResult.success ? cameraGpsNote(await checkCameraGpsOnConnect(
                                         createBleSession(connectedDevice),
                                         activeDeployment,
@@ -346,6 +352,7 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                                         return
                                     }
 
+                                    const connectNotes = [pauseNote, gpsNote].filter((note): note is string => note !== null)
                                     const initPayload: InitPayload = {
                                         batteryLevel: null,
                                         sdCardStatus: null,
@@ -356,7 +363,7 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                                             setUtc: initResult.errors?.setUtc,
                                             deviceHealth: initResult.errors?.deviceHealth || []
                                         },
-                                        connectNotes: gpsNote ? [gpsNote] : undefined,
+                                        connectNotes: connectNotes.length > 0 ? connectNotes : undefined,
                                     }
 
                                     autoConnect.transition(device.id, 'ACCEPTED')

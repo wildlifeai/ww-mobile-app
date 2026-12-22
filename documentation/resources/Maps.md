@@ -68,22 +68,17 @@ eas secret:create --scope project --name GOOGLE_MAPS_API_KEY_IOS --value "your_k
 
 ### Expo Config
 
-`app.config.ts` reads the environment variables and passes them to native SDKs. A custom Expo config plugin (`plugins/withGoogleMapsKey.js`) handles iOS `Info.plist` injection.
+`app.config.ts` reads the environment variables and passes them to the native SDKs:
 
-```javascript
-// Plugins configured in app.config.ts
-plugins: [
-  'react-native-maps',
-  [
-    'expo-location',
-    {
-      locationAlwaysAndWhenInUsePermission: 'Wildlife Watcher needs access to your location...',
-      locationWhenInUsePermission: 'Wildlife Watcher needs access to your location...',
-      isAndroidBackgroundLocationEnabled: false
-    }
-  ]
-]
-```
+- **iOS:** react-native-maps' own config plugin, `["react-native-maps", { iosGoogleMapsApiKey }]`.
+  It adds the `react-native-maps/Google` pod to the Podfile and the key to `Info.plist`.
+  Since react-native-maps 1.27 (the Expo SDK 55 upgrade) the old `react-native-google-maps` pod
+  is gone, so `ios.config.googleMapsApiKey` must stay unset: Expo's built-in maps plugin still
+  adds that pod for it, and pod install fails with "No podspec found for
+  `react-native-google-maps`". `plugins/withGoogleMapsKey.js` adds the `GMSServices` call in the
+  AppDelegate, and `plugins/withReactNativeMapsModularHeaders.js` fixes its headers for static
+  frameworks.
+- **Android:** `android.config.googleMaps.apiKey`.
 
 ### Google Cloud Console
 
@@ -97,7 +92,9 @@ plugins: [
    | Build | Package Name | SHA-1 |
    |-------|-------------|-------|
    | Development | `com.wildlife.wildlifewatcher.expo` | `5E:8F:16:06:2E:A3:CD:2C:4A:0D:54:78:76:BA:A6:F3:8C:AB:F6:25` |
-   | Production | `com.wildlife.wildlifewatcher` | `7C:44:45:EB:DD:A7:E7:01:E8:98:64:42:18:69:73:71:E7:8E:C4:3D` |
+   | Production, Play installs | `com.wildlife.wildlifewatcher` | App signing key, `21:53:CC:5D:…` (full value: Play Console, App integrity, App signing, *Classical key*) |
+   | Production, EAS `preview` and `staging` APKs | `com.wildlife.wildlifewatcher` | Upload key `wildlifeUpload`, `CD:47:78:B7:08:CC:79:D6:C7:2B:1D:53:2D:A1:04:CF:7B:A0:6B:D2` |
+   | Production, Play installs on Android 12 and older | `com.wildlife.wildlifewatcher` | Previous app signing key, `7C:44:45:EB:DD:A7:E7:01:E8:98:64:42:18:69:73:71:E7:8E:C4:3D` |
 
    > [!NOTE]
    > On **iOS** the bundle ID switches on `APP_VARIANT` in `app.config.ts`. On **Android**
@@ -108,8 +105,13 @@ plugins: [
    >
    > That entry therefore covers **local debug builds only**. EAS `preview` and `staging`
    > builds are release-type: they keep the production package name and are signed with the
-   > EAS keystore, so maps in those builds depend on the Production row. The EAS keystore
-   > and Play App Signing use the same key, so that one SHA-1 covers Play installs too.
+   > EAS upload key, so maps in those builds depend on the Production row. Since December 2026
+   > the EAS upload key and Google's app signing key are separate keys
+   > ([Expo-EAS-Guide](Expo-EAS-Guide.md#two-keys-google-signs-eas-uploads)), so the Production
+   > package needs both SHA-1s registered: the upload key's for `preview` and `staging` APKs,
+   > the app signing key's for Play installs. The third row is the old shared key. Play still
+   > signs updates for Android 12 and older with it, so it stays while the app supports those
+   > versions ([Expo-EAS-Guide](Expo-EAS-Guide.md#the-legacy-app-signing-key-stays-registered)).
 
 3. **Restrict API access** to Maps SDK for Android, Maps SDK for iOS, and Geolocation API only.
 

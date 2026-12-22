@@ -168,9 +168,18 @@ a public repository is downloadable by anyone signed in to GitHub.
 
 The `native-build-validation.yml` workflow builds the APK the flows run against **locally on the
 runner** with `eas build --local`, from the `e2e` profile in `eas.json` on a pull request into
-`dev` or a `workflow_dispatch`, and from `staging` on a pull request into `main`. Both are
-release-type: the APK carries its JavaScript bundle and installs as
-`com.wildlife.wildlifewatcher`. Until October 2026 the dev build was the `ci` profile, a
+`dev` or a `workflow_dispatch`, and from `e2e-staging` (`staging` plus the signing change below)
+on a pull request into `main`. Both are release-type: the APK carries its JavaScript bundle and
+installs as `com.wildlife.wildlifewatcher`.
+
+Both CI profiles set `android.credentialsSource: local`, and the step before the build runs
+`scripts/ci-throwaway-keystore.sh`, which makes a new signing key for the run and a gitignored
+`credentials.json` that points at it. Never give a CI profile remote credentials: with them,
+`eas build --local` downloads the release keystore and its password into the job it runs, and
+when the build fails eas-cli prints that job, base64-encoded, into the Actions log. In a public
+repository that log is readable by anyone signed in to GitHub, which is how the release key
+leaked in December 2026 (run 49647289430 and five earlier failed builds; their logs were
+deleted). The emulator does not care which key signed the APK, and nothing else installs it. Until October 2026 the dev build was the `ci` profile, a
 **development client**, which carries no bundle: with no Metro server on the runner every run
 stopped at Expo's "Development servers" launcher (run 36836146016), so the required check only
 proved that the native launcher opened. The `e2e` profile is `preview` with `buildType: apk`,
@@ -414,9 +423,16 @@ it") has the local commands for the gates.
   (`@getquip/expo-nordic-dfu`, `react-native-document-picker`, `react-native-vector-icons`,
   `@nozbe/simdjson`) and excludes `@nozbe/watermelondb` (untested on the New Architecture, the
   app's database all the same).
-- `expo install` ignores `react-native-keyboard-controller` and `react-native-worklets`,
-  installed newer than the SDK 54 list expects; the builds pass with them and a downgrade is a
-  separate decision.
+- `expo install` ignores `react-native-keyboard-controller` and `react-native-worklets`. They
+  were installed newer than the SDK 54 list expected; since SDK 55 (#637) both are at the
+  versions its list names, so the exclusion could go.
+- `expo install` also ignores `jest` and `@types/jest`. SDK 55's list names Jest 29 for
+  `jest-expo`, which this app does not use: the tests run on the `react-native` preset, on Jest 30.
+  `tsconfig.json` names `node` next to `jest` in `types`, because Jest 30's typings no longer pull
+  in the Node globals (`__dirname`, `Buffer`) that the tests use.
+- `@getquip/expo-nordic-dfu` 3.0.2, its latest, declares `expo ^54` as a peer. The `overrides`
+  entry in `package.json` lets it install under SDK 55 (#637); drop it once a release names
+  SDK 55, and bench a Bluetooth firmware update after either change.
 
 Everything else the version check reports is a real drift: fix it with `npx expo install --fix`
 in the pull request, as the first run of the workflow did for eight `expo-*` patch versions.

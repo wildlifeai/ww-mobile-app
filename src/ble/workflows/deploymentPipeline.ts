@@ -26,6 +26,7 @@ import { describeProjectBurst, ProjectBurstColumns } from '../../utils/projectBu
 import { describeDetectionThreshold, ProjectDetectionThresholdColumns } from '../../utils/projectDetectionThreshold'
 import { describeModelFile, isTfliteModel } from '../../utils/tfliteModel'
 import { captureMethodOf } from '../../utils/projectCaptureMethod'
+import { configuredOps, DeploymentConfig } from '../../hooks/useDeploymentConfiguration'
 
 interface ProgressCallbacks {
     addLog: (msg: string) => void
@@ -72,7 +73,9 @@ export async function syncTime(
 export async function resetOps(
     session: BleSession,
     { addLog, setStep, setProgress }: ProgressCallbacks,
-    currentOps?: string[]
+    currentOps?: string[],
+    /** Ops `configureDevice` writes next: see `deploymentConfiguredOps` */
+    leaveToCaller?: ReadonlySet<number>
 ): Promise<string[] | null> {
     addLog('Resetting operational parameters...')
     setStep('Resetting device...')
@@ -85,6 +88,7 @@ export async function resetOps(
             // syncAiModel owns model state in the deployment pipeline - the
             // reset must not erase the model it just loaded (op14/15 + flash)
             preserveModel: true,
+            leaveToCaller,
             onProgress: (step) => {
                 log(`[ResetOps] ${step}`)
             }
@@ -101,6 +105,14 @@ export async function resetOps(
 
 
 /**
+ * How long the light check waits for the `Sleep` after `AI dpd`. A backstop,
+ * not the trigger: the Sleep is. Above the longest op8 a deployment writes
+ * (3 s, a burst at the 2 s maximum interval), so firmware without `AI dpd`
+ * still sleeps inside it.
+ */
+const MODEL_CHANGE_SLEEP_WAIT_MS = 5000
+
+/**
  * Run one light check on the device, without taking a photo.
  *
  * `AI light` is a throwaway single-frame AE check: no image file, no flash, no
@@ -115,11 +127,34 @@ export async function resetOps(
  * Returns `unsupported` for firmware built without the command, which answers
  * `Unrecognised`. Callers that need op25 refreshed on such a device must fall
  * back to a capture; on that firmware every capture runs the check anyway.
+ *
+ * `afterModelChange`: `syncAiModel` sent `AI loadmodel` or `AI erasemodel` in
+ * this connection. Both switch the RP3 off until the AI processor next sleeps
+ * (Seeed issue 231), and Start Monitoring keeps it awake from the load to here,
+ * so the check failed with `No frame` 7 s later on every RP3 camera whose model
+ * was updated (WILD-SIFK, WILD-CAAE, WILD-C2LD, 7 December 2026, #686). The
+ * check then sends `AI dpd` first and waits for the `Sleep`, and `AI light`
+ * wakes the processor with the camera on, as Device Check does before its first
+ * photo (#653).
  */
 export async function measureLight(
     session: BleSession,
-    deviceId: string
+    deviceId: string,
+    { afterModelChange = false }: { afterModelChange?: boolean } = {}
 ): Promise<'ok' | 'timeout' | 'unsupported' | 'failed'> {
+    if (afterModelChange) {
+        try {
+            await session.execute(() => commandRegistry.aidpd())
+        } catch (e) {
+            // A failure here leaves the light check to say so, and firmware
+            // without `AI dpd` still sleeps once its op8 inactivity period runs out
+            logWarn('[Deployment] AI dpd before the light check failed, waiting for the sleep timer:', e)
+        }
+        if (!(await session.waitForSleep(MODEL_CHANGE_SLEEP_WAIT_MS))) {
+            logWarn('[Deployment] no Sleep after the model change, the light check may fail with No frame')
+        }
+    }
+
     const pending = awaitAeRegisters(deviceId)
 
     // The registers are awaited directly; the command's own promise resolves on
@@ -241,11 +276,16 @@ async function resolveTargetModel(
  * Holds the phone's model cache while it runs, so the offline pre-download
  * removes no model file this step may read, whatever Settings, Offline says
  * (#345).
+ *
+ * Resolves true when it sent `AI loadmodel` or `AI erasemodel`. Both switch the
+ * RP3 off until the AI processor next sleeps, so a light check or a capture in
+ * the same wake fails with `No frame` (Seeed issue 231, #686). Pass it to
+ * `measureLight` as `afterModelChange`.
  */
-export async function syncAiModel(...args: Parameters<typeof syncAiModelHeld>): Promise<void> {
+export async function syncAiModel(...args: Parameters<typeof syncAiModelHeld>): Promise<boolean> {
     const releaseModels = AiModelService.holdCache()
     try {
-        await syncAiModelHeld(...args)
+        return await syncAiModelHeld(...args)
     } finally {
         releaseModels()
     }
@@ -259,10 +299,14 @@ async function syncAiModelHeld(
     eraseStaleModels: boolean = false,
     currentOps?: string[],
     bleFirmwareVersion?: string | null
-): Promise<void> {
+): Promise<boolean> {
     addLog('Checking AI model...')
     setStep('AI Model...')
     setProgress(0.10)
+
+    // Set as `AI loadmodel` or `AI erasemodel` goes out, whatever comes back:
+    // the firmware switches the camera off before it acts on either
+    let cameraStopped = false
 
     if (modelId) {
         // 1. Resolve the target model and its firmware IDs. A project that
@@ -290,7 +334,7 @@ async function syncAiModelHeld(
 
             if (currentId === numericId && currentVer === numericVer) {
                 addLog('AI model up to date')
-                return
+                return false
             }
 
             addLog(`Model mismatch (Device: ${currentId}v${currentVer}, Target: ${numericId}v${numericVer})`)
@@ -458,6 +502,7 @@ async function syncAiModelHeld(
             setStep('Loading model...')
             setProgress(0.19)
             try {
+                cameraStopped = true
                 await session.execute(() => commandRegistry.loadmodel(numericId, numericVer))
             } catch (loadError) {
                 // A refusal is a reply from a camera that is still running, and
@@ -508,6 +553,7 @@ async function syncAiModelHeld(
 
             if (currentId !== 0) {
                 addLog(`Device has stale model (ID: ${currentId}), erasing...`)
+                cameraStopped = true
                 await session.execute(() => commandRegistry.erasemodel())
                 addLog('Stale AI model erased')
             } else {
@@ -520,6 +566,7 @@ async function syncAiModelHeld(
     } else {
         addLog('No AI model required')
     }
+    return cameraStopped
 }
 
 /**
@@ -555,49 +602,35 @@ export async function resolveFirmwareIds(
     return ids
 }
 
-/**
- * Step 4: Configure device operational parameters via the deployment configuration hook.
- *
- * `currentOps` must be the op table as it stands now, which after step 5's
- * reset means `resetOps`' return value, not the snapshot taken before it.
- */
-export async function configureDevice(
-    device: ExtendedPeripheral,
-    startConfigure: (device: ExtendedPeripheral, config: any, providedOps?: string[]) => Promise<void>,
-    config: {
-        deploymentId: string
-        captureMethodId: number
-        timelapseInterval: number
-        recordGpsInImages: boolean
-        gpsLocation?: { latitude: number; longitude: number; altitude?: number | null } | null
-        flash?: ProjectFlashColumns | null
-        /** op17 from the project's sensitivity, see `mdSensitivityLevel`. */
-        mdSensitivity?: 1 | 2 | 3
-        /** op5, op6 and the op8 that outlasts op6, from the project (#317). Omitted leaves op5 and op6 alone. */
-        burst?: ProjectBurstColumns | null
-        /** Doubles op5 so each JPEG keeps its raw BMP. */
-        recordRawBmp?: boolean
-        /** op16 from the project's detection threshold (#342). Omitted leaves the reset's 60. */
-        detectionThreshold?: ProjectDetectionThresholdColumns | null
-        /** op32 from the project's LoRaWAN setting. Omitted leaves the reset's default, on. */
-        lorawanRequired?: boolean
-        /** The project's check-in period for op32 (#551) */
-        lorawanPingMinutes?: number
-    },
-    { addLog, setStep, setProgress }: ProgressCallbacks,
-    currentOps?: string[]
-): Promise<void> {
-    addLog('Configuring device settings...')
-    setStep('Configuring device...')
-    setProgress(0.5)
+/** What the deployment asks of the camera, in the project's terms */
+export interface PipelineDeviceConfig {
+    deploymentId: string
+    captureMethodId: number
+    timelapseInterval: number
+    recordGpsInImages: boolean
+    gpsLocation?: { latitude: number; longitude: number; altitude?: number | null } | null
+    flash?: ProjectFlashColumns | null
+    /** op17 from the project's sensitivity, see `mdSensitivityLevel`. */
+    mdSensitivity?: 1 | 2 | 3
+    /** op5, op6 and the op8 that outlasts op6, from the project (#317). Omitted leaves op5 and op6 alone. */
+    burst?: ProjectBurstColumns | null
+    /** Doubles op5 so each JPEG keeps its raw BMP. */
+    recordRawBmp?: boolean
+    /** op16 from the project's detection threshold (#342). Omitted leaves the reset's 60. */
+    detectionThreshold?: ProjectDetectionThresholdColumns | null
+    /** op32 from the project's LoRaWAN setting. Omitted leaves the reset's default, on. */
+    lorawanRequired?: boolean
+    /** The project's check-in period for op32 (#551) */
+    lorawanPingMinutes?: number
+    /** op26 = 1 and op24, when `planDayNight` turned day/night switching on. Omitted leaves the reset's 0. */
+    dayNightSwitching?: boolean
+}
 
-    const method = captureMethodOf(config.captureMethodId)
-
-    log('[Deployment] Configuring device via standardized hook...')
-
-    await startConfigure(device, {
+/** The same config in the terms `useDeploymentConfiguration` writes from */
+function toDeploymentConfig(config: PipelineDeviceConfig): DeploymentConfig {
+    return {
         deploymentId: config.deploymentId,
-        captureMethod: method,
+        captureMethod: captureMethodOf(config.captureMethodId),
         motionInterval: 1000,
         timelapseInterval: config.timelapseInterval || 300,
         recordGpsInImages: config.recordGpsInImages || false,
@@ -613,13 +646,46 @@ export async function configureDevice(
         detectionThreshold: config.detectionThreshold ?? undefined,
         lorawanRequired: config.lorawanRequired,
         lorawanPingMinutes: config.lorawanPingMinutes,
-    }, currentOps)
+        dayNightSwitching: config.dayNightSwitching,
+    }
+}
+
+/**
+ * The ops `configureDevice` will write for this config, for `resetOps` to
+ * leave alone. `currentOps` is the table before the reset: only its length is
+ * read, which decides the flash mode and op32, and a reset does not change it.
+ */
+export function deploymentConfiguredOps(config: PipelineDeviceConfig, currentOps: string[]): Set<number> {
+    return configuredOps(toDeploymentConfig(config), currentOps)
+}
+
+/**
+ * Step 4: Configure device operational parameters via the deployment configuration hook.
+ *
+ * `currentOps` must be the op table as it stands now, which after step 5's
+ * reset means `resetOps`' return value, not the snapshot taken before it.
+ */
+export async function configureDevice(
+    device: ExtendedPeripheral,
+    startConfigure: (device: ExtendedPeripheral, config: DeploymentConfig, providedOps?: string[]) => Promise<void>,
+    config: PipelineDeviceConfig,
+    { addLog, setStep, setProgress }: ProgressCallbacks,
+    currentOps?: string[]
+): Promise<void> {
+    addLog('Configuring device settings...')
+    setStep('Configuring device...')
+    setProgress(0.5)
+
+    log('[Deployment] Configuring device via standardized hook...')
+
+    await startConfigure(device, toDeploymentConfig(config), currentOps)
 
     if (config.flash !== undefined) addLog(`Capture flash: ${describeProjectFlash(config.flash)}`)
     // The awake figure is the op8 written: a burst keeps the camera up past
     // its interval, a single picture keeps the usual 1000 ms (#317)
     if (config.burst !== undefined) addLog(describeProjectBurst(config.burst, config.recordRawBmp))
     if (config.detectionThreshold !== undefined) addLog(describeDetectionThreshold(config.detectionThreshold))
+    if (config.dayNightSwitching) addLog('Day/night switching: on. Black & white with IR flash at night, colour by day.')
     addLog('Device configuration successful')
     log('[Deployment] Device configuration successful')
 }

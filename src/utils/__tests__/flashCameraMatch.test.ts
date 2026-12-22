@@ -63,3 +63,23 @@ describe('checkFlashAgainstCamera', () => {
         }
     })
 })
+
+describe('checkFlashAgainstCamera with day/night switching on', () => {
+    const lightSensorIr = { flash_mode: 'light_sensor', flash_led: 'ir' }
+
+    it('is quiet about the colour camera by day: it moves to black & white at dusk', () => {
+        expect(checkFlashAgainstCamera(lightSensorIr, 'RP3', true)).toEqual({ kind: 'ok' })
+        expect(checkFlashAgainstCamera(lightSensorIr, 'HM0360', true)).toEqual({ kind: 'ok' })
+    })
+
+    it('still calls an always-on IR flash on the colour camera broken: it fires by day too', () => {
+        expect(checkFlashAgainstCamera({ flash_mode: 'always_on', flash_led: 'ir' }, 'RP3', true))
+            .toMatchObject({ kind: 'mismatch', severity: 'broken' })
+    })
+
+    it('still warns with switching off', () => {
+        expect(checkFlashAgainstCamera(lightSensorIr, 'RP3', false))
+            .toMatchObject({ kind: 'mismatch', severity: 'broken' })
+    })
+})
+

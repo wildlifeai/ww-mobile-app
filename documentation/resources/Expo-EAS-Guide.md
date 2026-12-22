@@ -4,7 +4,7 @@
 
 ## Overview
 
-Wildlife Watcher uses **Expo SDK 54** with a hybrid approach: Expo tooling for builds and configuration, plus native modules (BLE, Maps, DFU) that require a development client.
+Wildlife Watcher uses **Expo SDK 55** with a hybrid approach: Expo tooling for builds and configuration, plus native modules (BLE, Maps, DFU) that require a development client.
 
 **Key files**: `app.config.ts` (app configuration), `eas.json` (build profiles), `metro.config.js` (bundler)
 
@@ -57,7 +57,8 @@ Configured in `eas.json`:
 
 | Profile | Output | `EXPO_PUBLIC_SUPABASE_ENV` | Purpose |
 |---------|--------|---------------------------|---------|
-| `e2e` | APK (internal) | `cloud-dev` | CI builds, locally on the runner, for the Maestro flows; release-type so the bundle is in the APK |
+| `e2e` | APK (internal) | `cloud-dev` | CI builds, locally on the runner, for the Maestro flows; release-type so the bundle is in the APK; signed with a throwaway key, never the release one |
+| `e2e-staging` | as `staging` | `cloud-staging` | CI builds for a pull request into `main`; `staging` with the same throwaway key |
 | `development` | APK/IPA (internal) | *(unset — falls back to the local `.env`)* | Dev client for testing |
 | `staging` | APK/IPA (internal) | `cloud-staging` | Pre-production validation |
 | `preview` | APK/IPA (internal) | `cloud-dev` | Internal team testing |
@@ -150,31 +151,74 @@ Copy `.env.example` → `.env.local` and fill in your keys. Local builds will lo
 
 ## Android Keystores
 
-### EAS-Managed (Current Approach)
+### Two keys: Google signs, EAS uploads
 
-EAS creates and stores release keystores in the cloud. No local files to manage.
+Since December 2026 the app uses Play app signing with two separate keys:
 
-```bash
-# View/manage credentials
-eas credentials
+| Key | Held by | Signs |
+|---|---|---|
+| App signing key | Google (Play Console, Test and release, App integrity, Play app signing) | Every install from Google Play |
+| Upload key, alias `wildlifeUpload` | EAS, for every release-type profile | `production` builds before Play re-signs them, and the `preview` and `staging` APKs, which are installed directly |
 
-# First production build: EAS prompts to generate keystore
-eas build --profile production --platform android
-```
+Until then one key did both jobs. Its keystore (alias `wildlifeProd`) was printed into public
+Actions logs by failed CI builds, so Play upgraded the app signing key and the upload key was
+reset. A leaked upload key is now fixable by an upload key reset alone; Play allows one app
+signing key upgrade a year. CI never fetches either key (see the tooling skill).
+
+### Replacing the upload key
+
+1. Make the new key on your own machine with `keytool -genkeypair` (PKCS12, RSA 2048), export its
+   certificate, and keep the `.jks` and its password out of the repository and out of chat.
+2. Play Console, App integrity, **Request upload key reset**, and upload the certificate. Google
+   emails when the new key is active, usually within two days; until then the old key still
+   uploads.
+3. Once it is active, in this repository's folder (Windows: plain PowerShell, and `npx.cmd` if
+   the execution policy blocks `npx`):
+
+   ```bash
+   npx eas-cli@latest whoami        # log in with `npx eas-cli@latest login` if needed
+   npx eas-cli@latest credentials -p android
+   ```
+
+   Choose the `production` profile, **Keystore: Manage everything needed to build your project**,
+   **Set up a new keystore**, answer **No** to generating one, and give the `.jks` path, the alias
+   and both passwords. Check `preview` and `staging` afterwards: if they say they use the same
+   credentials, nothing more is needed. The keystore is stored on Expo's side for the project, so
+   any checkout works. Selecting Keystore again shows the new SHA-1.
+4. Add the new upload key's SHA-1 wherever the old one is registered: the Android OAuth client
+   for Google sign-in, the Maps API key's Android restriction ([Maps.md](Maps.md)) and Firebase if
+   an Android app is registered there. After an app signing key upgrade, add Google's new app
+   signing SHA-1 too, since Play installs carry that one.
+5. Check: a `production` build submitted to the internal track is accepted, and a `preview` build
+   signs in with Google and shows the map. Then remove the old keystore from EAS. Remove an old
+   SHA-1 only if it was an upload key alone (see below).
+
+### The legacy app signing key stays registered
+
+After an app signing key upgrade, Play signs new installs and updates on Android 13 and later with
+the new key, but keeps updating phones on **Android 12 and older with the previous key**. That key
+is listed under *Previous app signing keys* in Play Console. So the previous key's SHA-1
+(`7C:44:45:EB:…`, the old `wildlifeProd`) stays on the Maps key and on its Android OAuth client,
+with that client's ID kept in Supabase, for as long as the app supports Android 12. Removing them
+breaks the map and Google sign-in on those phones. Revisit when `minSdkVersion` reaches 33.
+
+EAS itself needs none of the old keys: since 18 December 2026 its only Android keystore is
+`wildlifeUpload` (SHA-1 `CD:47:78:B7:…`), and Google holds both app signing keys.
 
 ### Debug Keystore (Local Development)
 
-Local builds use the debug keystore at `~/.android/debug.keystore` (auto-generated by Android SDK). The `build.gradle` conditionally loads release keystores only when present — this allows dev builds without release keystore files.
+Local builds use the debug keystore at `~/.android/debug.keystore` (auto-generated by Android SDK). The `build.gradle` conditionally loads release keystores only when present, which allows dev builds without release keystore files.
 
 > [!CAUTION]
-> If you lose your release keystore, you **cannot update your app** on Google Play. EAS manages this for you — don't manually delete EAS credentials.
+> Don't delete the upload keystore from EAS before its replacement is set up and accepted by
+> Play: without one, no release can be uploaded until Google approves a reset.
 
 ### SHA-1 Fingerprint Issues
 
 If Google Play rejects builds due to SHA-1 mismatch:
-1. Check EAS key: `eas credentials` → look for SHA-1
-2. Check Play Console: Release → Setup → App Integrity
-3. Fix: upload your keystore to EAS via `eas credentials`, or request "Reset Upload Key" in Google Play
+1. Check EAS key: `npx eas-cli@latest credentials -p android`, then Keystore, for the SHA-1
+2. Check Play Console: Test and release, App integrity, Play app signing, **Upload key**
+3. Fix: set the matching keystore in EAS, or request an upload key reset as above
 
 ## Account & Project Setup
 

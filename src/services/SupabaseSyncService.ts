@@ -17,7 +17,9 @@ import { DEFAULT_PHOTO_INTERVAL_MS, DEFAULT_PHOTOS_PER_TRIGGER } from '../utils/
 import { DEFAULT_DETECTION_THRESHOLD_PCT } from '../utils/projectDetectionThreshold'
 import { DEFAULT_LORAWAN_PING_MINUTES } from '../utils/projectLorawanPing'
 import { GONE_FROM_SERVER, isGoneFromServer } from './goneFromServer'
-import { DeviceRow, fetchDeviceRowByBluetoothId, prepareDeviceRow, serverShowsDevice } from './serverDevices'
+import { DeviceRow, fetchLiveCameraRow, prepareDeviceRow, serverShowsDevice } from './serverDevices'
+import { rehomeDevice } from './rehomeDevice'
+import { addressFromDevEui } from '../utils/cameraAddress'
 
 
 import { setGlobalSyncing, markInitialSyncComplete } from '../redux/slices/syncSlice'
@@ -119,8 +121,6 @@ const isBluetoothIdTaken = (error: { code?: string, message?: string, details?: 
  */
 const CAMERA_REGISTERED_ELSEWHERE = '23505 This camera was deleted on the server, which still holds its Bluetooth id, so it cannot be registered again'
 
-/** The outbox statuses of a change not yet on the server, `orphaned` included since it may go back to `pending` */
-const NOT_UPLOADED = ['pending', 'failed', 'syncing', 'refused', 'orphaned']
 
 /** One table's line in the push report, e.g. "devices: 1 refused by the server (42501 ...)" */
 const describeOutcome = (tableName: string, outcome: PushOutcome): string => {
@@ -435,6 +435,35 @@ class SupabaseSyncService {
     }
 
     /**
+     * Once per install, after the update that brought #685: a camera CREATE
+     * refused as "deleted on the server" goes back to `failed`, so it meets the
+     * settle's lookup by DevEUI and computed address. Those are an iPhone's rows
+     * of cameras merged by ww-backend #474, and their deployments have waited
+     * on them since. A failure is only logged, and tried again next sync.
+     */
+    private async retryRefusedCamerasOnce(): Promise<void> {
+        const KEY = 'retriedRefusedCameras685'
+        try {
+            if (await database.localStorage.get<boolean>(KEY)) return
+            const refused = await database.get<SyncOutbox>('sync_outbox').query(
+                Q.where('table_name', 'devices'),
+                Q.where('operation_type', 'CREATE'),
+                Q.where('status', 'refused'),
+                Q.where('error_message', CAMERA_REGISTERED_ELSEWHERE),
+            ).fetch()
+            if (refused.length > 0) {
+                await database.write(async () => {
+                    await database.batch(...refused.map(op => op.prepareUpdate(o => { o.status = 'failed' })))
+                })
+                log(`📷 ${refused.length} camera(s) refused as deleted on the server are tried again by DevEUI (#685)`)
+            }
+            await database.localStorage.set(KEY, true)
+        } catch (e) {
+            logWarn('Could not put refused cameras back for another try:', e)
+        }
+    }
+
+    /**
      * Upload pending outbox operations to server
      *
      * One push_changes call per table, in foreign-key order. A table the server
@@ -448,6 +477,7 @@ class SupabaseSyncService {
         // the old stop-the-chain break, which stranded every table after the
         // failure for good. Syncs never overlap, so any found here are resumed.
         // 'refused' (#449) and 'orphaned' (#330, #411) are kept, never sent.
+        await this.retryRefusedCamerasOnce()
         const queuedOps = await database.get<SyncOutbox>('sync_outbox')
             .query(
                 Q.where('status', Q.oneOf(['pending', 'failed', 'syncing'])),
@@ -566,7 +596,7 @@ class SupabaseSyncService {
 
         // Push some of one table's operations in one push_changes call, and
         // record the outcome on each operation
-        const pushBatch = async (tableName: string, tableOps: SyncOutbox[]): Promise<PushOutcome> => {
+        const pushBatch = async (tableName: string, tableOps: SyncOutbox[], healed = false): Promise<PushOutcome> => {
             // Build changes object just for this table
             // We pass the full structure but only populate the current table
             const changes = populateChanges(tableOps, currentUserId)
@@ -702,11 +732,13 @@ class SupabaseSyncService {
                     if (error.code === '23503') {
                         log('🚑 Attempting self-healing for Foreign Key violation...')
                         
-                        // Self-heal deployments that fail because a device hasn't been pushed yet
-                        if (tableName === 'deployments') {
+                        // Self-heal deployments that fail because a device hasn't been pushed yet.
+                        // Not on the try right after a heal: its camera record just went up
+                        if (tableName === 'deployments' && !healed) {
                             log('🚑 Self-healing for missing device dependency...')
                             const devicesCollection = database.get<Device>('devices')
                             const missingDeviceIds = new Set<string>()
+                            const queuedDeviceOps: SyncOutbox[] = []
 
                             for (const op of tableOps) {
                                 try {
@@ -732,7 +764,7 @@ class SupabaseSyncService {
                                             log(`🚑 Self-healing: Queueing CREATE for missing device ${deviceId}`)
                                             await database.write(async () => {
                                                 const devicesOutboxCollection = database.get<SyncOutbox>('sync_outbox')
-                                                await devicesOutboxCollection.create(op => {
+                                                queuedDeviceOps.push(await devicesOutboxCollection.create(op => {
                                                     op.operationId = generateUUID()
                                                     op.operationType = 'CREATE'
                                                     op.tableName = 'devices'
@@ -748,12 +780,25 @@ class SupabaseSyncService {
                                                     op.lamportClock = Date.now()
                                                     op.retryCount = 0
                                                     op.status = 'pending'
-                                                })
+                                                }))
                                             })
                                         }
                                     }
                                 } catch (e) {
                                     log(`⚠️ Cannot heal device ${deviceId} - not found locally`)
+                                }
+                            }
+
+                            // Send the camera records now and the deployments once
+                            // more, so a deployment refused only for a camera the
+                            // server lost (a re-seeded database, a CREATE that never
+                            // went up) lands in this sync instead of failing it and
+                            // waiting for the next. Once: a second 23503 stands.
+                            if (queuedDeviceOps.length > 0) {
+                                log(`🚑 Sending ${queuedDeviceOps.length} camera record(s) now, then the deployments again`)
+                                const devicesOutcome = await pushBatch('devices', queuedDeviceOps, true)
+                                if (devicesOutcome.problems.length === 0) {
+                                    return await pushBatch(tableName, tableOps, true)
                                 }
                             }
                         }
@@ -1013,15 +1058,24 @@ class SupabaseSyncService {
         }
 
         let bluetoothId: string | undefined
+        let deviceEui: string | undefined
         try {
-            bluetoothId = JSON.parse(tableOps[0].payload).bluetooth_id || undefined
+            const payload = JSON.parse(tableOps[0].payload)
+            bluetoothId = payload.bluetooth_id || undefined
+            deviceEui = payload.device_eui || undefined
         } catch (e) {
             bluetoothId = undefined
         }
 
+        // By the Bluetooth id first, then by the DevEUI and the address it
+        // names (#685): an iPhone's row of a camera merged by ww-backend #474
+        // holds the iPhone's own id, which the kept row does not.
         let serverRow: DeviceRow | null = null
         try {
-            serverRow = bluetoothId ? await fetchDeviceRowByBluetoothId(bluetoothId) : null
+            serverRow = bluetoothId ? (await fetchLiveCameraRow({ address: bluetoothId })).row : null
+            if (!serverRow && deviceEui) {
+                serverRow = (await fetchLiveCameraRow({ address: addressFromDevEui(deviceEui), deviceEui })).row
+            }
         } catch (lookupError) {
             logCloudFailure(`❌ Could not ask the server which device has the Bluetooth id ${bluetoothId}:`, lookupError)
             await markAll('failed', refusal)
@@ -1051,55 +1105,9 @@ class SupabaseSyncService {
         }
 
         const serverId = serverRow.id
-        const row = serverRow
-        const outbox = database.get<SyncOutbox>('sync_outbox')
-        // Copies of this CREATE refused before, as well as the ones in this call
-        const deviceOps = Array.from(new Map([
-            ...tableOps,
-            ...await outbox.query(
-                Q.where('table_name', 'devices'),
-                Q.where('record_id', localId),
-                Q.where('status', Q.oneOf(NOT_UPLOADED)),
-            ).fetch(),
-        ].map(op => [op.id, op])).values())
-        const deploymentOps = (await outbox.query(
-            Q.where('table_name', 'deployments'),
-            Q.where('status', Q.oneOf(NOT_UPLOADED)),
-        ).fetch()).filter(op => {
-            try {
-                return JSON.parse(op.payload).device_id === localId
-            } catch (e) {
-                return false
-            }
-        })
-        const deployments = await database.get<Deployment>('deployments')
-            .query(Q.where('device_id', localId))
-            .fetch()
-        let localDevice: Device | undefined
-        try {
-            localDevice = await database.get<Device>('devices').find(localId)
-        } catch {
-            localDevice = undefined
-        }
         const replaced = `replaced: the server already has this camera as ${serverId} (${refusal}), and its row took the place of this one`
-
-        await database.write(async () => {
-            await database.batch(
-                await prepareDeviceRow(row),
-                ...deployments.map(deployment => deployment.prepareUpdate(rec => {
-                    rec.deviceId = serverId
-                })),
-                ...deploymentOps.map(op => op.prepareUpdate(o => {
-                    o.payload = JSON.stringify({ ...JSON.parse(op.payload), device_id: serverId })
-                })),
-                ...deviceOps.map(op => op.prepareUpdate(o => {
-                    o.status = 'synced'
-                    o.errorMessage = replaced
-                })),
-                ...(localDevice ? [localDevice.prepareDestroyPermanently()] : []),
-            )
-        })
-        logWarn(`📷 Camera ${bluetoothId} is on the server as ${serverId}: took its row in place of device ${localId}, and moved ${deployments.length} deployment(s) and ${deploymentOps.length} queued change(s) to it`)
+        const moved = await rehomeDevice({ fromId: localId, target: serverRow, why: replaced, deviceOps: tableOps })
+        logWarn(`📷 Camera ${bluetoothId} is on the server as ${serverId}: took its row in place of device ${localId}, and moved ${moved.deployments} deployment(s) and ${moved.queued} queued change(s) to it`)
 
         return saved
     }

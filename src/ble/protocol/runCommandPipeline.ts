@@ -17,6 +17,8 @@ import { bleTransport } from './bleTransportController';
 import { writeToDevice } from '../transport';
 import { DeviceSignal } from './deviceSignals';
 import { opCache } from './opCache';
+import { sleepState } from './sleepState';
+import { refreshFastInterval } from './connectionPriority';
 import { bleVersionCache } from './bleVersionCache';
 import { SLEEP_REFUSAL_WAIT_MS, sleepRefusalResends } from './deviceSleep';
 
@@ -237,6 +239,24 @@ export const MIN_BLE_FIRMWARE_NOT_RESPONDING_IS_HANG = '0.30.66';
 const NOT_RESPONDING_IS_HANG_FLOOR = parseBleFirmwareVersion(MIN_BLE_FIRMWARE_NOT_RESPONDING_IS_HANG) as BleFirmwareVersion;
 
 /** `0.30.66`, whatever padding the camera's `ver` reply used. */
+/**
+ * AI commands that change nothing the firmware reads at wake: reads, the
+ * capture and transfer themselves, the clock, GPS and deployment ID it stamps
+ * on files, and the light check and sleep that run at once. Everything else
+ * (setop, switchslot, loadmodel and the rest) counts as a write that waits
+ * for the next wake (`sleepState.noteWrite`). Listed this way round so a new
+ * command is a write until someone shows it is not.
+ */
+const APPLIED_NOW = new Set([
+  'dir', 'getgps', 'getutc', 'info', 'slots', 'ver', 'getop', 'sdused', 'crc',
+  'txfile', 'capture', 'light', 'dpd', 'setutc', 'setgps', 'setdid',
+]);
+
+export const changesNextWake = (text: string): boolean => {
+  const word = text.match(/^AI (\w+)/)?.[1];
+  return word !== undefined && !APPLIED_NOW.has(word);
+};
+
 const formatBleVersion = (v: BleFirmwareVersion): string => `${v.major}.${v.minor}.${v.patch}`;
 
 export async function runCommandPipeline<T>(
@@ -270,6 +290,8 @@ export async function runCommandPipeline<T>(
     while (true) {
       try {
         sleepRefusals.sending();
+        if (changesNextWake(context.build())) sleepState.noteWrite(peripheral.id);
+        refreshFastInterval(peripheral.id);
         const result = await runCommand(peripheral, commandConstructor, options?.signal);
         // One choke point for the op cache and the BLE version, so every
         // caller benefits and no writer can forget them: `getops` fills the op

@@ -35,13 +35,18 @@ ever run.
   which raises op8 for the visit and puts it back on exit, or the next
   time a hold is taken if the link dropped first. Capture Picture and the
   motion test do this. The motion test also holds op11, the HM0360's
-  motion rate, the same way through `ble/session/mdIntervalHold.ts`, and
+  motion rate, and op18, the bits that stop it saving photos, the same way
+  through `ble/session/mdIntervalHold.ts`, and
   with a flash chosen, op13 and op9 through `ble/session/flashLedHold.ts`.
-  Connecting itself never writes to the device, except the scanner's GPS
-  check on a camera with an open deployment
+  Connecting itself never writes to the device, except two scanner writes:
+  motion detection and time-lapse that an interrupted photo left off
+  ([05](./05-DEVICE-FLOWS.md#motion-detection-and-time-lapse-put-back-on-connection), #684),
+  and the GPS check on a camera with an open deployment
   ([05](./05-DEVICE-FLOWS.md#the-cameras-gps-on-connection), #601).
 - iOS: `peripheral.id` is a phone-local CoreBluetooth UUID (never a MAC —
-  Android's id IS the MAC). Pending iOS connects never time out on their
+  Android's id IS the MAC). So it is never a camera's identity: an iPhone
+  works the address out from the DevEUI, and keeps its own id on the phone
+  ([05](./05-DEVICE-FLOWS.md#a-camera-this-phone-has-not-met), #685). Pending iOS connects never time out on their
   own; every connect must carry an app-side timeout AND a cancel
   (`BleManager.disconnect`) — `connectDevice` does this (13 s).
 - iOS silently drops write-without-response packets when its queue is full

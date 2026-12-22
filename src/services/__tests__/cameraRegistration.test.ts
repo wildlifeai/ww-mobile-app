@@ -18,7 +18,7 @@ import SupabaseSyncService from '../SupabaseSyncService'
 import { DeploymentService } from '../DeploymentService'
 import { DeviceService } from '../DeviceService'
 import ProjectService from '../ProjectService'
-import { fillDeviceEui, registerCamera } from '../cameraRegistration'
+import { fillDeviceEui, resolveCamera } from '../cameraRegistration'
 import { prepareDeviceRow } from '../serverDevices'
 import type { CommandContext } from '../../ble/protocol/commandRegistry'
 import { logWarn } from '../../utils/logger'
@@ -50,18 +50,21 @@ const PROJECT = 'project-1'
 const SERVER = 'device-server'
 // What the server lists for this account, the camera unless a test says otherwise
 let mockDevicesOnServer: any[] = []
-const mockServerDevice = { id: SERVER, bluetooth_id: 'D4:5E', name: 'WILD-LENT',
-	device_eui: null, deleted_at: null, modified_by: null, created_at: '2026-09-01T00:00:00Z', updated_at: '2026-09-02T00:00:00Z' }
+const mockServerDevice = { id: SERVER, bluetooth_id: 'D4:5E:01:02:03:04', name: 'WILD-LENT',
+	device_eui: null, deleted_at: null, merged_into: null, modified_by: null, created_at: '2026-09-01T00:00:00Z', updated_at: '2026-09-02T00:00:00Z' }
 // Every push_changes call, and what the server answers
 const mockPushes: any[] = []
 // The phone has no signal: every push_changes call fails before the server
 let mockNetworkDown = false
+// A test's own server, in place of the one below
+let mockPushHandler: ((changes: any) => any) | null = null
 const mockPush = (changes: any) => {
+	if (mockPushHandler) return mockPushHandler(changes)
 	if (mockNetworkDown) return { data: null, status: 0, error: { message: 'TypeError: Network request failed' } }
 	if (changes.devices.created.length > 0) {
 		return { data: null, status: 409, error: {
 			code: '23505', message: 'duplicate key value violates unique constraint "devices_bluetooth_id_key"',
-			details: 'Key (bluetooth_id)=(D4:5E) already exists.' } }
+			details: 'Key (bluetooth_id)=(D4:5E:01:02:03:04) already exists.' } }
 	}
 	if (changes.deployments.created.some((row: any) => row.device_id !== SERVER)) {
 		return { data: null, status: 409, error: { code: '23503', message: 'violates foreign key constraint "deployments_device_id_fkey"' } }
@@ -115,24 +118,25 @@ beforeEach(async () => {
 	await database.write(() => database.unsafeResetDatabase())
 	mockPushes.length = 0
 	mockNetworkDown = false
+	mockPushHandler = null
 	mockDevicesOnServer = [mockServerDevice]
 	jest.spyOn(ProjectService, 'getProjectById').mockResolvedValue(null)
 	jest.spyOn(SupabaseSyncService, 'requestSync').mockImplementation(() => {})
 })
 
 it("takes the server's row when the scanner asks for a camera the phone lacks", async () => {
-	const result = await DeviceService.adoptFromServer('D4:5E')
+	const result = await DeviceService.adoptFromServer({ address: 'D4:5E:01:02:03:04' })
 
 	expect(result.kind).toBe('found')
 	const stored = await database.get<Device>('devices').find(SERVER)
-	expect(stored.bluetoothId).toBe('D4:5E')
+	expect(stored.bluetoothId).toBe('D4:5E:01:02:03:04')
 	expect(stored.name).toBe('WILD-LENT')
 	expect(await outbox('devices')).toEqual([])
 })
 
 it('swaps a local device for the server one in one write, and pushes its deployment with the server id', async () => {
 	// Registered on this phone while the server could not be asked, then deployed
-	const local = await DeviceService.createDevice('D4:5E', 'WILD-LENT', ME)
+	const local = await DeviceService.createDevice('D4:5E:01:02:03:04', 'WILD-LENT', ME)
 	const deployment = await DeploymentService.createDeployment({
 		name: 'Ridge', projectId: PROJECT, deviceId: local.id, setupBy: ME, locationName: 'Ridge track',
 	})
@@ -151,11 +155,86 @@ it('swaps a local device for the server one in one write, and pushes its deploym
 	expect(mockPushes.flatMap((changes) => changes.deployments.created.map((row: any) => row.device_id))).toEqual([SERVER])
 })
 
-describe('registerCamera, shared by the scanner and the Dev Deployment Test (#480)', () => {
-	const camera = { bluetoothId: 'D4:5E', name: 'WILD-LENT', userId: ME }
+describe('a deployment refused because the server lost its camera (#294, #702)', () => {
+	const refusedForCamera = { data: null, status: 409, error: {
+		code: '23503', message: 'insert or update on table "deployments" violates foreign key constraint "deployments_device_id_fkey"' } }
+	const saved = { data: { processed: 1, conflicts: [] }, error: null, status: 200 }
+	// The camera ids the server holds, none until a CREATE lands
+	let onServer: Set<string>
+	let deviceAnswer: (() => any) | null
+	const sentTables = () => mockPushes.map((changes) =>
+		['devices', 'deployments'].filter((table) => changes[table].created.length > 0).join('+'))
+
+	// A camera this phone registered long ago, and a deployment started on it
+	const deployOnLostCamera = async () => {
+		const device = await database.write(() => database.get<Device>('devices').create((d) => {
+			d.bluetoothId = 'D4:5E:01:02:03:04'
+			d.name = 'WILD-LENT'
+		}))
+		const deployment = await DeploymentService.createDeployment({
+			name: 'Ridge', projectId: PROJECT, deviceId: device.id, setupBy: ME, locationName: 'Ridge track',
+		})
+		return { device, deployment }
+	}
+
+	beforeEach(() => {
+		mockDevicesOnServer = []
+		onServer = new Set()
+		deviceAnswer = null
+		mockPushHandler = (changes) => {
+			if (changes.devices.created.length > 0) {
+				if (deviceAnswer) return deviceAnswer()
+				changes.devices.created.forEach((row: any) => onServer.add(row.id))
+				return saved
+			}
+			if (changes.deployments.created.some((row: any) => !onServer.has(row.device_id))) return refusedForCamera
+			return saved
+		}
+	})
+
+	it('sends the camera record and the deployment again in the same sync', async () => {
+		const { device, deployment } = await deployOnLostCamera()
+
+		await expect((SupabaseSyncService as any).uploadOutbox(ME)).resolves.toBeUndefined()
+
+		expect(sentTables()).toEqual(['deployments', 'devices', 'deployments'])
+		const [deviceCreate] = await outbox('devices')
+		expect(deviceCreate.recordId).toBe(device.id)
+		expect(deviceCreate.status).toBe('synced')
+		const [deploymentCreate] = await outbox('deployments')
+		expect(deploymentCreate.recordId).toBe(deployment.id)
+		expect(deploymentCreate.status).toBe('synced')
+	})
+
+	it('leaves the deployment for the next sync when the camera record is refused too', async () => {
+		await deployOnLostCamera()
+		deviceAnswer = () => ({ data: null, status: 403, error: { code: '42501', message: 'new row violates row-level security policy' } })
+
+		await expect((SupabaseSyncService as any).uploadOutbox(ME)).rejects.toThrow('deployments: 1 refused by the server (23503')
+
+		expect(sentTables()).toEqual(['deployments', 'devices'])
+		expect((await outbox('deployments'))[0].status).toBe('failed')
+		expect((await outbox('devices'))[0].status).toBe('refused')
+	})
+
+	it('tries the deployment once more only, when the server still refuses it', async () => {
+		await deployOnLostCamera()
+		mockPushHandler = (changes) => (changes.devices.created.length > 0 ? saved : refusedForCamera)
+
+		await expect((SupabaseSyncService as any).uploadOutbox(ME)).rejects.toThrow('deployments: 1 refused by the server (23503')
+
+		expect(sentTables()).toEqual(['deployments', 'devices', 'deployments'])
+		expect((await outbox('deployments'))[0].status).toBe('failed')
+		// No second copy of the camera's CREATE
+		expect(await outbox('devices')).toHaveLength(1)
+	})
+})
+
+describe('resolveCamera on Android, shared by the scanner and the Dev Deployment Test (#480, #685)', () => {
+	const camera = { peripheralId: 'D4:5E:01:02:03:04', name: 'WILD-LENT', userId: ME }
 
 	it("takes the server's row, and queues nothing", async () => {
-		const result = await registerCamera(camera)
+		const result = await resolveCamera(camera)
 
 		expect(result).toEqual({ kind: 'registered', device: expect.objectContaining({ id: SERVER }) })
 		expect(await outbox('devices')).toEqual([])
@@ -166,10 +245,10 @@ describe('registerCamera, shared by the scanner and the Dev Deployment Test (#48
 	it('creates one in no organisation, with its CREATE queued, when the server has none', async () => {
 		mockDevicesOnServer = []
 
-		const result = await registerCamera(camera)
+		const result = await resolveCamera(camera)
 
 		if (result.kind !== 'registered') throw new Error(`expected registered, got ${result.kind}`)
-		expect(result.device.bluetoothId).toBe('D4:5E')
+		expect(result.device.bluetoothId).toBe('D4:5E:01:02:03:04')
 		const [create] = await outbox('devices')
 		expect(create.recordId).toBe(result.device.id)
 		expect(create.operationType).toBe('CREATE')
@@ -184,12 +263,12 @@ describe('registerCamera, shared by the scanner and the Dev Deployment Test (#48
 		it('reads it with `get deveui` and puts it in the CREATE and on the row', async () => {
 			const { sent, session } = cameraAnswering('DevEui: 70:B3:D5:7E:D0:07:00:01')
 
-			const result = await registerCamera({ ...camera, session })
+			const result = await resolveCamera({ ...camera, session })
 
 			if (result.kind !== 'registered') throw new Error(`expected registered, got ${result.kind}`)
 			expect(sent).toEqual(['get deveui'])
 			expect(result.device.deviceEui).toBe('70B3D57ED0070001')
-			expect(await createPayload()).toEqual(expect.objectContaining({ bluetooth_id: 'D4:5E', device_eui: '70B3D57ED0070001' }))
+			expect(await createPayload()).toEqual(expect.objectContaining({ bluetooth_id: 'D4:5E:01:02:03:04', device_eui: '70B3D57ED0070001' }))
 		})
 
 		it.each([
@@ -201,7 +280,7 @@ describe('registerCamera, shared by the scanner and the Dev Deployment Test (#48
 		])('registers the camera without one when it %s', async (_, reply) => {
 			const { sent, session } = cameraAnswering(reply)
 
-			const result = await registerCamera({ ...camera, session })
+			const result = await resolveCamera({ ...camera, session })
 
 			if (result.kind !== 'registered') throw new Error(`expected registered, got ${result.kind}`)
 			expect(sent).toEqual(['get deveui'])
@@ -214,7 +293,7 @@ describe('registerCamera, shared by the scanner and the Dev Deployment Test (#48
 			mockDevicesOnServer = [mockServerDevice]
 			const { sent, session } = cameraAnswering('DevEui: 70:B3:D5:7E:D0:07:00:01')
 
-			const result = await registerCamera({ ...camera, session })
+			const result = await resolveCamera({ ...camera, session })
 
 			expect(result).toEqual({ kind: 'registered', device: expect.objectContaining({ id: SERVER }) })
 			expect(sent).toEqual(['get deveui'])
@@ -227,7 +306,7 @@ describe('registerCamera, shared by the scanner and the Dev Deployment Test (#48
 			mockDevicesOnServer = [{ ...mockServerDevice, device_eui: 'D0C324FEFF1C0FE2' }]
 			const { sent, session } = cameraAnswering('DevEui: 70:B3:D5:7E:D0:07:00:01')
 
-			const result = await registerCamera({ ...camera, session })
+			const result = await resolveCamera({ ...camera, session })
 
 			expect(result).toEqual({ kind: 'registered', device: expect.objectContaining({ id: SERVER }) })
 			expect(sent).toEqual([])
@@ -239,7 +318,7 @@ describe('registerCamera, shared by the scanner and the Dev Deployment Test (#48
 	it('writes nothing when cancelled after the server lookup', async () => {
 		mockDevicesOnServer = []
 
-		const result = await registerCamera({ ...camera, isCancelled: () => true })
+		const result = await resolveCamera({ ...camera, isCancelled: () => true })
 
 		expect(result).toEqual({ kind: 'cancelled' })
 		expect(await database.get<Device>('devices').query().fetch()).toEqual([])
@@ -258,7 +337,7 @@ describe('fillDeviceEui, a record with no DevEUI (#620)', () => {
 	const JEI5_REPLY = 'DevEui: D0:C3:24:FE:FF:1C:0F:E2'
 	// The server's row on the phone, as a sync left it: no DevEUI, nothing queued
 	const cameraOnPhone = async () => {
-		const found = await DeviceService.adoptFromServer('D4:5E')
+		const found = await DeviceService.adoptFromServer({ address: 'D4:5E:01:02:03:04' })
 		if (found.kind !== 'found') throw new Error(`expected found, got ${found.kind}`)
 		return found.device
 	}
@@ -365,4 +444,109 @@ it('refuses a deployment without a camera, and saves nothing (#480)', async () =
 
 	expect(await database.get<Deployment>('deployments').query().fetch()).toEqual([])
 	expect(await outbox('deployments')).toEqual([])
+})
+
+/**
+ * An iPhone's peripheral id is its own, so the camera is found by the address
+ * its DevEUI names (#685). The address is 66:55:44:33:22:11 for the DevEUI
+ * 112233FEFF445566, a made-up camera.
+ */
+describe('resolveCamera on an iPhone (#685)', () => {
+	const IPHONE_ID = '5A1C3E0F-1D2B-4C5D-8E9F-0123456789AB'
+	const ADDRESS = '66:55:44:33:22:11'
+	const CREDENTIALED = 'DevEui: 11:22:33:FE:FF:44:55:66'
+	const KEPT = { ...mockServerDevice, id: 'device-kept', bluetooth_id: ADDRESS, device_eui: '112233FEFF445566' }
+	const iphone = { peripheralId: IPHONE_ID, name: 'WILD-TEST', userId: ME }
+
+	it("finds the server's row by the address the DevEUI names, and queues nothing", async () => {
+		mockDevicesOnServer = [KEPT]
+		const { sent, session } = cameraAnswering(CREDENTIALED)
+
+		const result = await resolveCamera({ ...iphone, session })
+
+		expect(result).toEqual({ kind: 'registered', device: expect.objectContaining({ id: 'device-kept', bluetoothId: ADDRESS }) })
+		expect(sent).toEqual(['get deveui'])
+		expect(await outbox('devices')).toEqual([])
+	})
+
+	it('registers a new camera under its address, never the iPhone id', async () => {
+		mockDevicesOnServer = []
+		const { session } = cameraAnswering(CREDENTIALED)
+
+		const result = await resolveCamera({ ...iphone, session })
+
+		if (result.kind !== 'registered') throw new Error(`expected registered, got ${result.kind}`)
+		expect(result.device.bluetoothId).toBe(ADDRESS)
+		const [create] = await outbox('devices')
+		expect(JSON.parse(create.payload)).toEqual(expect.objectContaining({ bluetooth_id: ADDRESS, device_eui: '112233FEFF445566' }))
+	})
+
+	it('makes no row for a camera that gives no address, and writes nothing', async () => {
+		mockDevicesOnServer = []
+		const { session } = cameraAnswering('DevEui: 00:80:E1:01:01:01:01:01')
+
+		const result = await resolveCamera({ ...iphone, session })
+
+		expect(result).toEqual({ kind: 'no_address' })
+		expect(await database.get<Device>('devices').query().fetch()).toEqual([])
+		expect(await outbox('devices')).toEqual([])
+	})
+
+	it('finds the row it resolved before when the camera gives no address this time', async () => {
+		mockDevicesOnServer = [KEPT]
+		await resolveCamera({ ...iphone, session: cameraAnswering(CREDENTIALED).session })
+
+		const result = await resolveCamera({ ...iphone, session: cameraAnswering(new Error('deveui: Timeout after 3000ms')).session })
+
+		expect(result).toEqual({ kind: 'registered', device: expect.objectContaining({ id: 'device-kept' }) })
+	})
+
+	it('moves the open deployment of a row ww-backend #474 merged away onto the kept row, and drops the stale row', async () => {
+		// The row this iPhone made under its own id before #685, deleted on the server
+		const stale = await DeviceService.createDevice(IPHONE_ID, 'WILD-TEST', ME, '112233FEFF445566')
+		const deployment = await DeploymentService.createDeployment({
+			name: 'Ridge', projectId: PROJECT, deviceId: stale.id, setupBy: ME, locationName: 'Ridge track',
+		})
+		mockDevicesOnServer = [KEPT]
+
+		const result = await resolveCamera({ ...iphone, session: cameraAnswering(CREDENTIALED).session })
+
+		expect(result).toEqual({ kind: 'registered', device: expect.objectContaining({ id: 'device-kept' }) })
+		expect((await database.get<Device>('devices').query().fetch()).map((d) => d.id)).toEqual(['device-kept'])
+		expect((await database.get<Deployment>('deployments').find(deployment.id)).deviceId).toBe('device-kept')
+		const [deploymentCreate] = await outbox('deployments')
+		expect(JSON.parse(deploymentCreate.payload).device_id).toBe('device-kept')
+		const [deviceCreate] = await outbox('devices')
+		expect(deviceCreate.status).toBe('synced')
+	})
+})
+
+/**
+ * An iPhone that registered a camera under its own id before #685, and whose
+ * row ww-backend #474 merged away, had its CREATE refused as "deleted on the
+ * server" and its deployments held. The update tries those once more, and the
+ * settle finds the kept row by the DevEUI the CREATE carries.
+ */
+describe('a CREATE refused before #685, settled by its DevEUI', () => {
+	const IPHONE_ID = '5A1C3E0F-1D2B-4C5D-8E9F-0123456789AB'
+	const KEPT = { ...mockServerDevice, bluetooth_id: '66:55:44:33:22:11', device_eui: '112233FEFF445566' }
+
+	it('puts it back once, takes the kept row, and pushes the deployment onto it', async () => {
+		const local = await DeviceService.createDevice(IPHONE_ID, 'WILD-TEST', ME, '112233FEFF445566')
+		const deployment = await DeploymentService.createDeployment({
+			name: 'Ridge', projectId: PROJECT, deviceId: local.id, setupBy: ME, locationName: 'Ridge track',
+		})
+		const [create] = await outbox('devices')
+		await database.write(() => create.update(o => {
+			o.status = 'refused'
+			o.errorMessage = '23505 This camera was deleted on the server, which still holds its Bluetooth id, so it cannot be registered again'
+		}))
+		mockDevicesOnServer = [KEPT]
+
+		await expect((SupabaseSyncService as any).uploadOutbox(ME)).resolves.toBeUndefined()
+
+		expect((await database.get<Device>('devices').query().fetch()).map((d) => d.id)).toEqual([SERVER])
+		expect((await database.get<Deployment>('deployments').find(deployment.id)).deviceId).toBe(SERVER)
+		expect(mockPushes.flatMap((changes) => changes.deployments.created.map((row: any) => row.device_id))).toEqual([SERVER])
+	})
 })

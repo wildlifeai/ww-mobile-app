@@ -15,7 +15,7 @@ CREATE TABLE observation_events (
   primary_media_id uuid,
   CONSTRAINT fk_observation_events_primary_media
     FOREIGN KEY (primary_media_id, deployment_id)
-    REFERENCES media (id, deployment_id) ON DELETE SET NULL,
+    REFERENCES media (id, deployment_id) ON DELETE SET NULL (primary_media_id),
 
   review_status text NOT NULL DEFAULT 'unreviewed' CHECK (
     review_status IN ('unreviewed', 'ai_reviewed', 'human_reviewed', 'expert_reviewed', 'consensus_approved')
@@ -37,6 +37,11 @@ CREATE INDEX idx_observation_events_deployment ON observation_events (deployment
 CREATE INDEX idx_observation_events_taxon ON observation_events (taxon_id);
 CREATE INDEX idx_observation_events_start_time ON observation_events (start_time);
 CREATE INDEX idx_observation_events_deleted ON observation_events (deleted_at);
+-- Foreign keys whose parent is deleted (#350): the delete finds the rows to clear or remove
+-- through these. Partial where the column is mostly empty, which the lookup's = still uses.
+CREATE INDEX idx_observation_events_primary_media ON observation_events (primary_media_id) WHERE primary_media_id IS NOT NULL;
+CREATE INDEX idx_observation_events_created_by ON observation_events (created_by) WHERE created_by IS NOT NULL;
+CREATE INDEX idx_observation_events_validated_by ON observation_events (validated_by) WHERE validated_by IS NOT NULL;
 
 COMMENT ON TABLE observation_events IS 'Ecological grouping unit representing independent capture events of a specific species.';
 COMMENT ON COLUMN observation_events.deployment_id IS 'Deployment where this event occurred.';

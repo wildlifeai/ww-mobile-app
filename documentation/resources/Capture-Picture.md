@@ -24,18 +24,26 @@ page is how it behaves now; how it got here is in the
 
 1. Read the op array (cached per wake). Write op9 and op13 only if they differ from the chosen
    values. The flash is already armed by the visit's op34 hold, taken when the screen opened
-   (see the flash section).
-2. Wait for the device to sleep. This is not optional: the firmware applies the flash LED,
+   (see the flash section). Write 0 to op7 and op11 when either is on, so the camera's own
+   time-lapse or motion photos cannot take the moment of this one; the values go back after
+   step 4, or after a failure, and a link dropped first leaves them owed to the scanner's next
+   connection (`capturePause`, #684).
+2. Wait for the device to sleep, when step 1 or anything earlier wrote a setting the device has
+   not woken with yet (`sleepState.appliedSinceWrite`). The firmware applies the flash LED,
    brightness and camera settings when it wakes, so the capture's wake is what makes a changed
-   setting real. It returns at once when the device is already asleep.
+   setting real, and the motion detector is programmed on the way into this sleep. With nothing
+   owed the capture goes at once.
 3. `AI capture 1 500`. The device wakes, takes the frame (about 50 ms), runs its light check,
    writes the file and announces `Captured 1 images. Last is X.JPG`.
 4. `AI txfile X.JPG` straight away. Under the hold the device is still awake and its Save State
-   is 3 s away, so nothing races the file handle. Without a hold the flow waits for a sleep here.
+   is 3 s away, so nothing races the file handle. Without a hold the flow waits for a sleep here,
+   unless op8 already keeps the device awake 2 s or more, as a deployed project's does.
 5. Packets arrive at the connection interval's rate and are reassembled and saved; the step list
    counts down. On Android the app asks for the fast interval before the capture and again on
    the camera's reply to `txfile`, and gives it back when the transfer ends; why twice is in
-   [`connectionPriority.ts`](../../src/ble/protocol/connectionPriority.ts).
+   [`connectionPriority.ts`](../../src/ble/protocol/connectionPriority.ts). The Focus Test and
+   the Device Check hold it for their whole run instead (`holdFastInterval`), because the camera
+   asks for its 195 ms interval after every download and every command after it slows down.
 
 Measured on the bench on 10 October 2026 with WILD-DJZQ, BLE 0.30.57, a Pixel 7 and photos of
 19 to 23 KB:
@@ -55,8 +63,8 @@ Until BLE 0.30.55 the nRF printed every packet to its console and the transfer r
 While the screen is open the device's inactivity timeout (op8) is raised to 3 s and put back on
 exit. If the link dropped first, the original is kept on disk and put back the next time this
 screen takes a hold on that device; nothing is written at connect time, because connecting and
-the Engineer Console must change nothing on the device (the one exception is the scanner's
-[GPS check](../onboarding/05-DEVICE-FLOWS.md#the-cameras-gps-on-connection), #601). op8 is a
+the Engineer Console must change nothing on the device (the exceptions are two scanner writes,
+[listed in 05](../onboarding/05-DEVICE-FLOWS.md#motion-detection-and-time-lapse-put-back-on-connection)). op8 is a
 field setting written to CONFIG.TXT, so the restore matters.
 
 3 s is deliberate. It covers the gap between `Captured` and `txfile` (under a second). Longer

@@ -338,7 +338,7 @@ private async uploadOutbox() {
 The outbox is uploaded in a fixed foreign-key order, `projects`, then `devices`, then
 `deployments`, so a parent row always lands before the child that references it. A camera's
 device row is queued once, when the scanner or a Dev Deployment Test first registers it
-(`registerCamera`, then `DeviceService.createDevice`), and not at all when it takes the server's
+(`resolveCamera`, then `DeviceService.createDevice`), and not at all when it takes the server's
 row instead ([A camera the server already has](#a-camera-the-server-already-has)). The one
 device `UPDATE` fills a DevEUI the record lacks, read from the camera
 ([05-DEVICE-FLOWS.md](./05-DEVICE-FLOWS.md#a-camera-whose-record-has-no-deveui), #620).
@@ -347,8 +347,10 @@ never take (#480). A deployment start queues no device `CREATE` (#451):
 until then it queued one with every deployment, which the server refused with `42501` for a
 camera of another organisation. A deployment whose device the server has never seen fails
 `23503` (foreign key), and the self-healing path in `SupabaseSyncService` then queues the
-device's `CREATE`, unless one is already pending, failed or refused, so it goes up a sync later
-(#294). A bare "touch" of the device to trigger UI reactivity records no outbox operation.
+device's `CREATE`, unless one is already pending, failed or refused (#294). That `CREATE` goes up
+straight away in the same push, and the refused deployments are sent once more, so the sync
+that starts a deployment on a camera the server lost (a re-seeded database) still ends clean
+(#702). A second `23503` stands, with no second heal. A bare "touch" of the device to trigger UI reactivity records no outbox operation.
 
 **When the server refuses part of a push (#287).** Each table is still one `push_changes` call,
 but a refused table no longer stops the ones after it:
@@ -399,13 +401,15 @@ the server first ([05-DEVICE-FLOWS.md](./05-DEVICE-FLOWS.md#a-camera-this-phone-
 but offline, slow or unable to read the camera, it registers a new one, and the push settles it.
 
 A call carrying one device whose `CREATE` fails `23505` naming `bluetooth_id` asks the server
-for the device with that Bluetooth id (`SupabaseSyncService.settleTakenBluetoothId`):
+for the device with that Bluetooth id, then for the one with the `CREATE`'s DevEUI or the address
+it names (`SupabaseSyncService.settleTakenBluetoothId`, #685):
 
 - **This account may read it.** In one write, the phone takes the server's row under its id,
   moves every local deployment on the local id to it, rewrites `device_id` in every
   deployments change not yet uploaded that names the local id (pending, failed, in flight,
   refused or orphaned, each keeping its status), marks the local `CREATE` `synced` with `replaced: ...` in `error_message`, and
-  removes the local device. The deployments go up with the server's id in the same push.
+  removes the local device (`rehomeDevice.ts`, which the scanner also uses on an iPhone). The
+  deployments go up with the server's id in the same push.
 - **The server shows no such camera.** Every live camera is readable since ww-backend #346, so
   its row was deleted there and still holds the Bluetooth id. The `CREATE` is `refused`
   ([Retry Logic](#retry-logic)), and its deployments fail `23503` on every sync while that
@@ -607,7 +611,7 @@ switch, a switch for each project this account belongs to (the Projects list's r
 total. The rules are in `services/offlineChoices.ts`:
 
 - **A project nobody has set is on once this phone has seen it with an active deployment**
-  (`deployment_status_id` started, as the device screens count "Currently Monitoring"), and
+  (started with no end, as the device screens count "Currently Monitoring", #681), and
   stays on after that deployment ends, so ending the last deployment at a site does not take
   the model from the next camera deployed there without a signal. A project this phone never
   saw active is off. A switch overrides that either way, for good. The phone records a project

@@ -121,10 +121,14 @@ version for humans is
   Only an account that may change the deployment uploads its photos (`mayChangeDeployment`,
   #467): storage lets any member upload, but the path swap is a deployment UPDATE, and refused
   it left the photo in the bucket with nothing pointing at it and the local file gone.
-- **A camera has one id, the server's (#451).** `devices.bluetooth_id` is unique on the server
-  and the devices insert is `ON CONFLICT (id)` only, so a second local id for one camera fails
-  `23505`. Registering a camera the phone lacks asks the server first (`registerCamera` in
-  `cameraRegistration.ts`, then `DeviceService.adoptFromServer`). The scanner and the Dev
+- **A camera has one id, the server's (#451), and one key, its Bluetooth address (#685).**
+  `devices.bluetooth_id` is unique on the server and the devices insert is `ON CONFLICT (id)`
+  only, so a second local id for one camera fails `23505`. `bluetooth_id` is the camera's
+  address on every row, never an iPhone's own peripheral id: an iPhone works the address out
+  from the DevEUI (`utils/cameraAddress.ts`) and keeps its own id in `cameraPeripheralMap.ts`.
+  Never look a camera's row up by an iPhone's `peripheral.id`; use `findLocalCamera` or
+  `resolveCamera` (`cameraRegistration.ts`), which asks the phone, then the server
+  (`DeviceService.adoptFromServer`, by address or DevEUI). The scanner and the Dev
   Deployment Test both register through it; the Engineer Console's connect registers nothing,
   so a flow opened from the console must do it before it writes a deployment (#480). The push
   settles a `23505` on `bluetooth_id`
@@ -134,7 +138,8 @@ version for humans is
   Do not queue a device `CREATE` with a deployment again: the one `createDeployment` queued
   from 5 September 2026 was refused `42501` for any camera of another organisation, and showed
   in Settings as a refused "New camera" once per deployment. A device whose `CREATE` is truly
-  missing is healed by the `23503` path a sync later (#294).
+  missing is healed by the `23503` path in the same push (#294, #702): its `CREATE` is
+  queued, sent at once, and the deployments retried once, with no heal on that retry.
 - **A refused table must not stop the others (#287).** `uploadOutbox` pushes each table in
   that order but never breaks the chain: a refused multi-record call is retried record by
   record, and only a deployment whose parent the server does not have waits. Every
@@ -187,6 +192,12 @@ version for humans is
   `push_changes` writes a device's `name` every time and the column is NOT NULL (#620). A
   `CREATE` is still the whole record. The outbox never merges two changes to one row: each goes
   up as its own row, oldest first.
+- **A deployment is open while it is started and has no end (#681).** Ask
+  `isOpenDeployment` or `openDeploymentClauses`, and `endedDeploymentClauses` for the last
+  session, all in `deploymentStatus.ts`; never `deployment_status_id` alone. Deployments ended
+  between January and May 2026 kept the started status, and the server's constraint counts
+  only the end. An end at or before 1 s after the epoch is no end. The module is separate from
+  `DeploymentService` so a test that mocks the service still gets the real rule.
 - **A deployment or device the server deletes or takes away leaves the phone (#411)**, from the
   `deleted` lists of `pull_changes` (`applyServerDeletions`), unless it holds work not yet
   uploaded: then it stays, marked `GONE_FROM_SERVER`, and nothing more is uploaded for it. A

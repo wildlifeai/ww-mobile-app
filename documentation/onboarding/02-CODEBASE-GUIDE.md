@@ -35,7 +35,7 @@ src/
 ├── database/               # WatermelonDB schema and models
 ├── types/                  # TypeScript type definitions
 ├── hooks/                  # Custom React hooks (BLE, sync, auth)
-├── utils/                  # Utility functions (incl. cameraVariant.ts, firmwareWords.ts, firmwareOrder.ts, softwareUpdate.ts, himaxFirmwareState.ts, aiImage.ts, flashCameraMatch.ts, networkErrors.ts, cameraHealth.ts, startLocation.ts and deploymentLocation.ts for placing a deployment (#601), cacheFiles.ts for Settings, Offline's sizes (#345))
+├── utils/                  # Utility functions (incl. cameraVariant.ts, firmwareWords.ts, firmwareOrder.ts, softwareUpdate.ts, himaxFirmwareState.ts, aiImage.ts, flashCameraMatch.ts, networkErrors.ts, cameraAddress.ts for a camera's address from its DevEUI (#685), cameraHealth.ts, startLocation.ts and deploymentLocation.ts for placing a deployment (#601), cacheFiles.ts for Settings, Offline's sizes (#345))
 ├── providers/              # React context providers
 ├── ble/                    # BLE protocol engine (protocol/, session/, command registry)
 ├── features/               # Feature-specific modules (maps, laid out in resources/Maps.md)
@@ -186,10 +186,13 @@ services/
 ├── reconnectSync.ts           # One sync per reconnect, on a valid session
 ├── ProjectService.ts          # Project CRUD + outbox
 ├── DeploymentService.ts       # Deployment lifecycle, and a corrected location (#601)
+├── deploymentStatus.ts        # Deployment status ids, and which deployments are open: started with no end (#681)
 ├── DeviceService.ts           # Device record management
 ├── goneFromServer.ts          # The mark on a deployment the server no longer has but the phone keeps for unsent work (#411)
 ├── serverDevices.ts           # A camera's server row: read by Bluetooth id, written to the phone (#451)
-├── cameraRegistration.ts      # A row for a camera the phone lacks, for the scanner and the Dev Deployment Test (#480); a DevEUI for a record with none (#620)
+├── cameraRegistration.ts      # The camera's row on every connection, by address then DevEUI (#685), for the scanner and the Dev Deployment Test (#480); a DevEUI for a record with none (#620)
+├── cameraPeripheralMap.ts     # An iPhone's own id for a camera, to the camera's row, kept on the phone (#685)
+├── rehomeDevice.ts            # Moves a stale camera row's deployments and queued changes onto the kept row (#451, #685)
 ├── UserRoleService.ts         # User role management
 ├── roleAccess.ts              # What the roles let a user see, and do with a deployment
 ├── deploymentAccess.ts        # May this account start or end a deployment (#450), or correct its location (#601), from the phone's roles
@@ -290,9 +293,9 @@ ble/
 │   ├── textStreamScope.ts      # Text stream scoping for responses
 │   ├── selfTestCache.ts        # Latest `Error bits` per connection, from the wake broadcast
 │   ├── opCache.ts              # Op table cached per device for one wake window; dropped on Wake
-│   ├── sleepState.ts           # Whether each device is in Deep Power Down, from its Sleep and Wake signals
+│   ├── sleepState.ts           # Whether each device is in Deep Power Down, and whether a write still waits for its next wake
 │   ├── bleVersionCache.ts      # BLE firmware per connection, from the last `ver`; picks the "AI processor not responding" resend
-│   ├── connectionPriority.ts   # Android: the fast connection interval while a photo downloads
+│   ├── connectionPriority.ts   # Android: the fast connection interval while a photo downloads, or held for a whole console test
 │   ├── lightCheck.ts           # Parser for the `AE light check` telemetry line
 │   ├── awaitAeRegisters.ts     # Wait for the `HM0360 AE regs` block that answers the two-phase `AI light`
 │   └── fileTransfer/           # Chunked file transfer protocol
@@ -307,7 +310,8 @@ ble/
 │   ├── keepAwake.ts            # Hold a device awake for a screen visit (op8 raised, restored on exit or next connection)
 │   ├── flashHold.ts            # Hold the capture flash armed for a screen visit (op34 always-on, restored the same way; a deployment drops it)
 │   ├── flashLedHold.ts         # Hold a motion test's flash LED and brightness (op13, op9, restored the same way; a deployment drops it)
-│   ├── mdIntervalHold.ts       # Hold the HM0360 motion rate at a motion test's interval (op11, restored the same way; a deployment drops it)
+│   ├── mdIntervalHold.ts       # Hold an op for a motion test and owe its restore on disk: op11, the HM0360 motion rate, and op18, the test mode bits (#705); a deployment drops both
+│   ├── capturePause.ts         # op7 and op11 at 0 around the app's photos, put back after; owed ones on the scanner's next connection
 │   └── endDeploymentSession.ts # Ending a deployment: one probe, skip the camera after its first timeout, 20 s cap, `dis` exempt
 └── workflows/                  # Reusable BLE workflow functions
     ├── deploymentPipeline.ts   # Shared deployment pipeline

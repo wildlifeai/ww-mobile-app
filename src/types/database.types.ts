@@ -1480,6 +1480,7 @@ export type Database = {
           deleted_at: string | null
           device_eui: string | null
           id: string
+          merged_into: string | null
           modified_by: string | null
           name: string
           updated_at: string | null
@@ -1491,6 +1492,7 @@ export type Database = {
           deleted_at?: string | null
           device_eui?: string | null
           id?: string
+          merged_into?: string | null
           modified_by?: string | null
           name: string
           updated_at?: string | null
@@ -1501,11 +1503,27 @@ export type Database = {
           deleted_at?: string | null
           device_eui?: string | null
           id?: string
+          merged_into?: string | null
           modified_by?: string | null
           name?: string
           updated_at?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "devices_merged_into_fkey"
+            columns: ["merged_into"]
+            isOneToOne: false
+            referencedRelation: "deployment_overview"
+            referencedColumns: ["device_id"]
+          },
+          {
+            foreignKeyName: "devices_merged_into_fkey"
+            columns: ["merged_into"]
+            isOneToOne: false
+            referencedRelation: "devices"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       embedding_runs: {
         Row: {

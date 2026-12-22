@@ -123,10 +123,10 @@ describe('DeploymentLocationScreen', () => {
         expect(await screen.findByText('The phone has not found its location. Drag the pin to the camera.')).toBeTruthy()
         expect(screen.getByTestId('deployment-location-pin').props.coordinate).toEqual(STORED)
         // Saving the stored point back would only drop its altitude
-        expect(screen.getByText('Save')).toBeDisabled()
+        expect(screen.getByText('Save').parent).toBeDisabled()
 
         await fireEvent(screen.getByTestId('deployment-location-pin'), 'dragEnd', { nativeEvent: { coordinate: CAMERA } })
-        expect(screen.getByText('Save')).toBeEnabled()
+        expect(screen.getByText('Save').parent).toBeEnabled()
         await fireEvent.press(screen.getByText('Save'))
         expect(DeploymentService.correctLocation).toHaveBeenCalledWith('dep-1', ME, expect.objectContaining(CAMERA))
     })

@@ -45,6 +45,11 @@ describe('captureSteps', () => {
         expect(status(next, 'capture')).toBe('active')
     })
 
+    it('says whether the capture waits for a sleep, as the capture path decides from what is owed a wake', () => {
+        expect(detail(settingsApplied(begin(), true), 'capture')).toBe('Waiting for the camera to sleep, so the settings apply when it wakes')
+        expect(detail(settingsApplied(begin(), false, undefined, false, false), 'capture')).toBe('Sending the capture')
+    })
+
     it('lets the app say what it wrote, for the forced flash', () => {
         const s = settingsApplied(begin(), true, 'Written, flash forced on for this picture')
         expect(detail(s, 'settings')).toBe('Written, flash forced on for this picture')

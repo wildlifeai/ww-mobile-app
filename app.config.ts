@@ -14,7 +14,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     slug: 'ww-expo-poc',
     owner: 'wildlifeai',
     version: pkg.version,
-    newArchEnabled: true,
     scheme: 'wildlifewatcher',
     orientation: 'portrait',
     icon: './assets/icon.png', // Standard default
@@ -30,10 +29,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ios: {
         supportsTablet: true,
         bundleIdentifier: BUNDLE_ID,
-        buildNumber: "75",
-        config: {
-            googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY_IOS,
-        },
+        buildNumber: "77",
         infoPlist: {
             NSLocationWhenInUseUsageDescription: "We need your location to set GPS coordinates on camera devices for accurate wildlife tracking and habitat mapping.",
             NSBluetoothAlwaysUsageDescription: "This app uses Bluetooth to connect to wildlife camera devices.",
@@ -49,7 +45,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
     android: {
         package: BUNDLE_ID,
-        versionCode: 75,
+        versionCode: 77,
         adaptiveIcon: {
             foregroundImage: "./assets/adaptive-icon.png",
             backgroundColor: "#ffffff"
@@ -114,15 +110,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
                 "android": {
                     "compileSdkVersion": 36,
                     "targetSdkVersion": 36,
-                    "newArchEnabled": true,
                     "enableProguardInReleaseBuilds": true,
                     "enableShrinkResourcesInReleaseBuilds": true
                 },
                 "ios": {
                     "deploymentTarget": "17.0",
-                    "useFrameworks": "static",
-                    "newArchEnabled": true,
-                    "bridgeless": false
+                    "useFrameworks": "static"
                 }
             }
         ],
@@ -143,6 +136,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         ],
         "./plugins/withOptionalHardwareFeatures.js",
         "./plugins/withReactNativeMapsModularHeaders.js",
+        [
+            "react-native-maps",
+            {
+                "iosGoogleMapsApiKey": process.env.GOOGLE_MAPS_API_KEY_IOS
+            }
+        ],
         [
             "./plugins/withGoogleMapsKey.js",
             {

@@ -12,10 +12,17 @@
         "ORG_GRADLE_PROJECT_reactNativeArchitectures": "x86_64"
       },
       "android": {
-        "buildType": "apk"
+        "buildType": "apk",
+        "credentialsSource": "local"
       },
       "ios": {
         "simulator": true
+      }
+    },
+    "e2e-staging": {
+      "extends": "staging",
+      "android": {
+        "credentialsSource": "local"
       }
     },
     "development": {

@@ -92,6 +92,14 @@ file is the list of things that look like an app bug and are not, and the revers
   the camera, which reads as a motion fault. The tell is `read /MANIFEST/7V1.TFL` on the Himax
   console printing `PK`; only a reset brings it back. Since #428 the deployment checks the
   phone's copy for `TFL3` before sending it and stops on a `loadmodel` that goes unanswered.
+- **A capture or `AI light` in the same wake as `loadmodel` or `erasemodel` fails with `No frame`
+  on the RP3.** Both handlers call `configure_image_sensor(CAMERA_CONFIG_STOP)`, which takes
+  SENSOR_ENABLE low, and nothing powers the IMX708 again until the AI processor sleeps (Seeed
+  #231). The HM0360 is unaffected. Start Monitoring kept the processor awake from the load to the
+  light check, so on 7 December 2026 the check failed on WILD-SIFK, WILD-CAAE and WILD-C2LD and
+  the deployment logged a stale light verdict. Since #686 `syncAiModel` returns true when it sent
+  either command and `measureLight` then sends `AI dpd` and waits for `Sleep` first. Any new flow
+  that captures after a model change needs the same.
 - **A multi-image capture with a gap above op8 is cut short by the device** (Seeed #208).
   Images after the first never come, `Captured` is never sent, and the app receives `Sleep`
   instead. Keep any `capture N interval` below op8, and treat a `Sleep` during a capture as the
@@ -353,6 +361,13 @@ file is the list of things that look like an app bug and are not, and the revers
   a file would crash such a build at launch. `signInWithGoogle` requires it at the tap and treats
   a failure as "not set up in this build" (#350, 1 October 2026). Do the same for the next
   native library, until every build in use carries it.
+- **An Expo SDK or native library upgrade can break every iOS build, and CI will not say so.**
+  Pull requests build Android only; iOS builds once a week. The SDK 55 upgrade (16 December
+  2026) moved react-native-maps from 1.20.1 to 1.27.2, which dropped the `react-native-google-maps`
+  pod, and every iOS build failed at pod install for two days until a tester needed one. Before
+  merging such an upgrade, run one iOS EAS build (`preview` is enough) and wait for it to pass
+  the Install pods phase. The maps setup that replaced it is in
+  [Maps.md](../../../documentation/resources/Maps.md#expo-config).
 - **Installing on Windows**: plain `npm install` works since October 2026, when the npm package
   `maestro` (an AWS tool, not mobile Maestro) and its shell postinstall left the project. If an
   install still aborts in a postinstall, `npm install --ignore-scripts` then `npx patch-package`:

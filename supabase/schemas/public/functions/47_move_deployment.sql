@@ -7,10 +7,10 @@
 -- (has_project_role counts ww_admin as project_admin everywhere).
 --
 -- What follows the deployment: its media, observations and photos, which are read
--- through deployments.project_id; its conservation_alerts, re-pointed here; and its
--- device, whose updated_at is bumped so an incremental pull fetches it for members
--- of the target. Photos stay at their paths (storage_can_access_deployment_photo
--- resolves them through the deployment). A member of the source who can no longer
+-- through deployments.project_id; its observations' label_checks (#360), re-pointed
+-- here; and its device, whose updated_at is bumped so an incremental pull fetches it
+-- for members of the target. Photos stay at their paths
+-- (storage_can_access_deployment_photo resolves them through the deployment). A member of the source who can no longer
 -- read the deployment learns of it from sync_deleted_ids, through deployment_moves.
 --
 -- Returns {deployment_id, from_project_id, to_project_id, moved_at, moved}. A move to
@@ -124,10 +124,12 @@ BEGIN
       updated_at = v_moved_at
   WHERE id = p_deployment_id;
 
-  UPDATE public.conservation_alerts
+  UPDATE public.label_checks AS lc
   SET project_id = p_target_project_id
-  WHERE deployment_id = p_deployment_id
-    AND project_id IS DISTINCT FROM p_target_project_id;
+  FROM public.observations AS o
+  WHERE o.id = lc.observation_id
+    AND o.deployment_id = p_deployment_id
+    AND lc.project_id IS DISTINCT FROM p_target_project_id;
 
   UPDATE public.devices
   SET updated_at = v_moved_at

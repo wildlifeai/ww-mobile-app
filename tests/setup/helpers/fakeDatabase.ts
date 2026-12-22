@@ -3,7 +3,7 @@
  * that need a query to answer from rows the test (or the code under test)
  * wrote, rather than from a canned mock.
  *
- * It understands Q.where with eq, oneOf and gt, matched against the record's
+ * It understands Q.where with eq (a missing property equals null), oneOf, gt and lte, matched against the record's
  * camelCase property, Q.or and Q.and, Q.sortBy, and the write paths the services use:
  * create, update, prepareCreate / prepareUpdate / prepareDestroyPermanently
  * with batch, and markAsDeleted. Nothing else. Extend it when a test needs more.
@@ -35,11 +35,13 @@ const matches = (record: AnyRecord, clause: any): boolean => {
 	const { operator, right } = clause.comparison
 	switch (operator) {
 		case 'eq':
-			return value === right.value
+			return right.value === null ? value == null : value === right.value
 		case 'oneOf':
 			return right.values.includes(value)
 		case 'gt':
-			return value > right.value
+			return value != null && value > right.value
+		case 'lte':
+			return value != null && value <= right.value
 		default:
 			return true
 	}

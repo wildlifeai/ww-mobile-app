@@ -126,3 +126,32 @@ describe('useLightSensor.measureNow', () => {
         expect(bleEventBus.listenerCount('textLine')).toBe(before)
     })
 })
+
+describe('useLightSensor and day/night switching (op26)', () => {
+    beforeEach(() => {
+        jest.clearAllMocks()
+        bleEventBus.removeAllListeners()
+    })
+
+    // A deployment now writes op26 = 1 for a light-sensor IR project on a
+    // camera with both images (15 December 2026). This screen turns it off
+    // for its visit, and has to leave it as it found it, not at the factory 0.
+    it('turns op26 off for the visit and puts the 1 it found back on leaving', async () => {
+        const lines: string[] = []
+        const execute = jest.fn(async (build: () => any) => {
+            const command = build()
+            lines.push(command?.build?.() ?? command?.name ?? '')
+            return true
+        })
+        const ops = Array.from({ length: 39 }, () => '0')
+        ops[26] = '1'
+        const getOps = jest.fn(async () => [...ops])
+        ;(createBleSession as jest.Mock).mockReturnValue({ execute, getOps })
+
+        const { unmount } = await mount(getOps)
+        await waitFor(() => expect(lines).toContain('AI setop 26 0'))
+
+        await act(async () => { unmount() })
+        await waitFor(() => expect(lines[lines.length - 1]).toBe('AI setop 26 1'))
+    })
+})

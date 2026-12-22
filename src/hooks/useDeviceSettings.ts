@@ -5,6 +5,7 @@ import { createBleSession } from '../ble/session/createBleSession'
 import { commandRegistry } from '../ble/protocol/commandRegistry'
 import { log, logError, logWarn } from '../utils/logger'
 import { executeResetToDefaults } from '../ble/workflows/resetToDefaults'
+import { forgetCapturePause } from '../ble/session/capturePause'
 
 
 /**
@@ -186,6 +187,12 @@ export const FACTORY_DEFAULTS: Record<number, number> = {
     // interval only bites when the project deploys op34 in AE mode, where the
     // per-capture check already covers it. 15 minutes of extra wakes bought
     // nothing but battery.
+    //
+    // That last part was wrong (18 December 2026): the per-capture check
+    // needs a capture, and at dusk a quiet camera with an unlit motion sensor
+    // takes none, so it never learns it is dark. A light-sensor project now
+    // writes 30 here after the reset (`flashUpdates`). The reset's 0 stays
+    // for every other mode.
     [OP_PARAMETER.AE_CHECK_INTERVAL]: 0,
     [OP_PARAMETER.AE_FLASH_STATE]: 0,
     // 0 = the deployment stays on the camera it started in (#304).
@@ -201,6 +208,11 @@ export const FACTORY_DEFAULTS: Record<number, number> = {
     // the colour slot overnight, and the IR flash only helps the mono one. Pick
     // the camera for the site on the device screen until the day/night choice
     // becomes a project setting the way the flash did (#282).
+    //
+    // Since 15 December 2026 it is one, carried by the flash columns: a
+    // light-sensor IR project on a camera holding both images gets op26 = 1
+    // and op24 = 30 written after this reset (`dayNightSwitch.ts`). This
+    // default stays 0 for every other camera.
     [OP_PARAMETER.SLOT_SWITCH]: 0,
     [OP_PARAMETER.WB_RED_GAIN]: 286,
     [OP_PARAMETER.WB_BLUE_GAIN]: 326,
@@ -508,6 +520,10 @@ export const useDeviceSettings = (options?: { onSettingsUpdated?: () => void, on
             // 2. Clear Intervals (Op 11 = 0, Op 7 = 0) - ALWAYS do this
             log(`${logPrefix} 2. Clearing Motion & Timelapse intervals...`)
 
+            // This 0 is for good: a restore an interrupted photo left owed
+            // must not turn a stopped camera's motion detection back on (#684)
+            await forgetCapturePause(device.id)
+
             const notCleared: number[] = []
             for (const index of [OP_PARAMETER.MD_INTERVAL, OP_PARAMETER.TIMELAPSE_INTERVAL]) {
                 if (!isMounted.current || !device.connected) return
@@ -576,6 +592,9 @@ export const useDeviceSettings = (options?: { onSettingsUpdated?: () => void, on
             setIsUpdating(true)
             const session = createBleSession(device)
 
+            // The reset's 0 in op7 and op11 is a setting, which a restore an
+            // interrupted photo left owed could not tell from its own (#684)
+            await forgetCapturePause(device.id)
             await executeResetToDefaults(session, {
                 onProgress,
                 isCancelled: () => !isMounted.current || !device.connected

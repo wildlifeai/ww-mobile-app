@@ -78,7 +78,7 @@ const connect = async ({ gps = true, initOk = true } = {}) => {
 	mockInitialize.mockResolvedValue({ success: initOk, errors: initOk ? {} : { setUtc: 'Device initialization failed.' } })
 	const { result } = await renderHook(() => useDeviceDiscovery())
 	await act(async () => {
-		await result.current.handleDeviceSelect({ id: 'ble-1', name: 'WILD-TEST' } as any)
+		await result.current.handleDeviceSelect({ id: 'AA:BB:CC:DD:EE:01', name: 'WILD-TEST' } as any)
 	})
 }
 

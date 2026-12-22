@@ -106,3 +106,77 @@ describe('measureLight', () => {
         expect(bleEventBus.listenerCount('textLine')).toBe(0)
     })
 })
+
+/**
+ * `AI loadmodel` and `AI erasemodel` switch the RP3 off until the AI processor
+ * next sleeps (Seeed issue 231). Start Monitoring kept it awake from the load to
+ * the light check, which failed with `No frame` on WILD-SIFK, WILD-CAAE and
+ * WILD-C2LD on 7 December 2026 (#686). After a model change the check sends the
+ * camera to sleep and waits for its `Sleep`, so `AI light` wakes it fresh.
+ */
+describe('measureLight after a model change', () => {
+    const DEVICE = 'AA:BB:CC:DD:EE:FF'
+
+    const emitRegisterBlock = () => {
+        [
+            'HM0360 AE regs:',
+            '  Integration time = 91 lines',
+            '  Analog gain = 0',
+            '  Digital gain = 64',
+            '  AE Mean = 81',
+            '  AEConverged?: Y',
+        ].forEach(line =>
+            bleEventBus.emitEvent({ type: 'TEXT_LINE', line, ts: Date.now(), deviceId: DEVICE }))
+    }
+
+    /** A session that records each line and the sleep wait in order, and answers `AI light` with a reading. */
+    const recordingSession = (slept = true) => {
+        const events: string[] = []
+        return {
+            events,
+            execute: jest.fn(async (build: any) => {
+                const line: string = build().build()
+                events.push(line)
+                if (line === 'AI light') emitRegisterBlock()
+                return true
+            }),
+            waitForSleep: jest.fn(async () => {
+                events.push('waitForSleep')
+                return slept
+            }),
+        }
+    }
+
+    afterEach(() => {
+        bleEventBus.removeAllListeners('textLine')
+    })
+
+    it('sends the camera to sleep and waits for the Sleep before the light check', async () => {
+        const session = recordingSession()
+
+        await expect(measureLight(session as any, DEVICE, { afterModelChange: true })).resolves.toBe('ok')
+
+        expect(session.events).toEqual(['AI dpd', 'waitForSleep', 'AI light'])
+    })
+
+    it('sends no `AI dpd` when the model did not change', async () => {
+        const session = recordingSession()
+
+        await expect(measureLight(session as any, DEVICE)).resolves.toBe('ok')
+
+        expect(session.events).toEqual(['AI light'])
+        expect(session.waitForSleep).not.toHaveBeenCalled()
+    })
+
+    it('still checks the light when `AI dpd` is refused or no Sleep comes', async () => {
+        const session = recordingSession(false)
+        session.execute.mockImplementationOnce(async () => {
+            session.events.push('AI dpd')
+            throw new Error('Unrecognised command')
+        })
+
+        await expect(measureLight(session as any, DEVICE, { afterModelChange: true })).resolves.toBe('ok')
+
+        expect(session.events).toEqual(['AI dpd', 'waitForSleep', 'AI light'])
+    })
+})

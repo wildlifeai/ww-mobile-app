@@ -1,18 +1,20 @@
 import { useCallback } from 'react'
 import { ExtendedPeripheral } from '../redux/slices/devicesSlice'
 import { createBleSession } from '../ble/session/createBleSession'
-import { mdIntervalHold } from '../ble/session/mdIntervalHold'
+import { mdIntervalHold, testModeBitsHold } from '../ble/session/mdIntervalHold'
 import { commandRegistry } from '../ble/protocol/commandRegistry'
 import { OP_PARAMETER } from './useDeviceSettings'
 import { DEFAULT_LORAWAN_PING_MINUTES } from '../utils/projectLorawanPing'
 import { log, logError, logWarn } from '../utils/logger'
-import { describeProjectFlash, ProjectFlashColumns, resolveProjectFlashOps } from '../utils/projectFlash'
+import { describeProjectFlash, FLASH_MODE_OP_VALUE, LIGHT_CHECK_INTERVAL_MINUTES, ProjectFlashColumns, resolveProjectFlashOps } from '../utils/projectFlash'
 import { DEPLOYMENT_INTERVAL_BEFORE_DPD_MS, ProjectBurstColumns, resolveProjectBurstOps } from '../utils/projectBurst'
 import { describeDetectionThreshold, ProjectDetectionThresholdColumns, resolveModelThresholdOp } from '../utils/projectDetectionThreshold'
 import { formatGPSString } from '../utils/gpsUtils'
 import { keepAwake } from '../ble/session/keepAwake'
 import { flashHold } from '../ble/session/flashHold'
 import { flashLedHold } from '../ble/session/flashLedHold'
+import { forgetCapturePause } from '../ble/session/capturePause'
+import { dayNightUpdates } from '../utils/dayNightSwitch'
 
 
 export interface DeploymentConfig {
@@ -61,6 +63,12 @@ export interface DeploymentConfig {
     lorawanRequired?: boolean
     /** The project's check-in period, `resolveLorawanPingMinutes` (#551). Omitted is the default, 240. */
     lorawanPingMinutes?: number
+    /**
+     * Day/night camera switching, as `planDayNight` decided it: true writes
+     * op26 = 1 and op24 for the periodic light check. False or omitted leaves
+     * the reset's op26 = 0 and op24 = 0, so the camera keeps its image.
+     */
+    dayNightSwitching?: boolean
 }
 
 /**
@@ -73,6 +81,125 @@ export interface DeploymentConfig {
  */
 export const deploymentPingMinutes = (required: boolean, periodMinutes: number, currentOps: string[]): number | null =>
     currentOps.length <= OP_PARAMETER.FLASH_MODE ? null : (required ? periodMinutes : 0)
+
+/** One `setop` a deployment's configuration writes */
+export type OpUpdate = { index: number, value: number }
+
+/**
+ * The op writes for the project's capture method, in the order they go out:
+ * op10, the camera, last. Null for a method the app does not know, which
+ * writes nothing.
+ */
+export const captureMethodUpdates = (config: DeploymentConfig): OpUpdate[] | null => {
+    const updates: OpUpdate[] = []
+    // The project's sensitivity, not a constant: every deployment used to
+    // run at 1 whatever the project said (#316).
+    const sensitivity = config.mdSensitivity ?? 2
+
+    if (config.captureMethod === 'activity') {
+        // Motion detection mode
+        updates.push({ index: OP_PARAMETER.MD_SENSITIVITY, value: sensitivity })
+        updates.push({ index: OP_PARAMETER.MD_INTERVAL, value: config.motionInterval || 1000 })
+        updates.push({ index: OP_PARAMETER.TIMELAPSE_INTERVAL, value: 0 })
+        updates.push({ index: OP_PARAMETER.INTERVAL_BEFORE_DPD, value: DEPLOYMENT_INTERVAL_BEFORE_DPD_MS })
+        updates.push({ index: OP_PARAMETER.CAMERA_ENABLED, value: 1 }) // Enable last
+    } else if (config.captureMethod === 'timelapse') {
+        // Timelapse mode
+        const interval = config.timelapseInterval || 300
+        // op11 = 0 is what switches motion detection off. op17 is left as
+        // the reset left it: since Seeed PR #276 it takes 1-3 only, and
+        // the 0 this used to write is refused there.
+        updates.push({ index: OP_PARAMETER.MD_INTERVAL, value: 0 })
+        updates.push({ index: OP_PARAMETER.TIMELAPSE_INTERVAL, value: interval })
+        updates.push({ index: OP_PARAMETER.INTERVAL_BEFORE_DPD, value: DEPLOYMENT_INTERVAL_BEFORE_DPD_MS })
+        updates.push({ index: OP_PARAMETER.CAMERA_ENABLED, value: 1 }) // Enable last
+    } else if (config.captureMethod === 'mixed') {
+        // Mixed mode (Activity + Timelapse)
+        const interval = config.timelapseInterval || 300
+        updates.push({ index: OP_PARAMETER.MD_SENSITIVITY, value: sensitivity })
+        updates.push({ index: OP_PARAMETER.MD_INTERVAL, value: config.motionInterval || 1000 })
+        updates.push({ index: OP_PARAMETER.TIMELAPSE_INTERVAL, value: interval })
+        updates.push({ index: OP_PARAMETER.INTERVAL_BEFORE_DPD, value: DEPLOYMENT_INTERVAL_BEFORE_DPD_MS })
+        updates.push({ index: OP_PARAMETER.CAMERA_ENABLED, value: 1 }) // Enable last
+    } else {
+        return null
+    }
+    return updates
+}
+
+/**
+ * The project's capture flash as op writes: op13 FLASH_LED, then op34 to op36,
+ * then op24 for the light sensor mode. Firmware older than ae_review has no
+ * op34 to op36, where the setop would bounce off its bounds check: op13 alone
+ * still chooses the LED there, and the light verdict in op25 plays the part of
+ * the mode.
+ *
+ * The light sensor mode also turns on the periodic light check (op24,
+ * `LIGHT_CHECK_INTERVAL_MINUTES`), which the reset leaves at 0. Without it a
+ * quiet camera at dusk never takes the reading that arms its night IR (18
+ * December 2026). Every other mode keeps the reset's 0.
+ */
+export const flashUpdates = (flash: ProjectFlashColumns, currentOps: string[]): OpUpdate[] => {
+    const { mode, led, windowStart, windowMinutes } = resolveProjectFlashOps(flash)
+    if (currentOps.length <= OP_PARAMETER.FLASH_TOD_DURATION) return [{ index: OP_PARAMETER.FLASH_LED, value: led }]
+    const updates: OpUpdate[] = [
+        { index: OP_PARAMETER.FLASH_LED, value: led },
+        { index: OP_PARAMETER.FLASH_MODE, value: mode },
+        { index: OP_PARAMETER.FLASH_TOD_START, value: windowStart },
+        { index: OP_PARAMETER.FLASH_TOD_DURATION, value: windowMinutes },
+    ]
+    if (mode === FLASH_MODE_OP_VALUE.light_sensor) {
+        updates.push({ index: OP_PARAMETER.AE_CHECK_INTERVAL, value: LIGHT_CHECK_INTERVAL_MINUTES })
+    }
+    return updates
+}
+
+/** The project's burst as op writes: op5, op6 and op8, in that order (see `configureBurst`) */
+export const burstUpdates = (burst: ProjectBurstColumns, recordRawBmp = false): OpUpdate[] => {
+    const { numPictures, pictureIntervalMs, intervalBeforeDpdMs } = resolveProjectBurstOps(burst, recordRawBmp)
+    return [
+        { index: OP_PARAMETER.NUM_PICTURES, value: numPictures },
+        { index: OP_PARAMETER.PICTURE_INTERVAL, value: pictureIntervalMs },
+        { index: OP_PARAMETER.INTERVAL_BEFORE_DPD, value: intervalBeforeDpdMs },
+    ]
+}
+
+/** The project's detection threshold as op16 (see `configureDetectionThreshold`) */
+export const thresholdUpdates = (threshold: ProjectDetectionThresholdColumns): OpUpdate[] =>
+    [{ index: OP_PARAMETER.MODEL_THRESHOLD, value: resolveModelThresholdOp(threshold) }]
+
+/** op32 as `deploymentPingMinutes` decides it, or nothing on firmware where op32 means something else */
+export const lorawanUpdates = (required: boolean, periodMinutes: number, currentOps: string[]): OpUpdate[] => {
+    const minutes = deploymentPingMinutes(required, periodMinutes, currentOps)
+    return minutes === null ? [] : [{ index: OP_PARAMETER.LORAWAN_PING_MINUTES, value: minutes }]
+}
+
+/**
+ * Every op `configure` writes for this configuration, whatever the device
+ * held before: op19 and op20 by `setDeploymentId`, then the capture method,
+ * flash, burst, threshold and LoRaWAN as the config asks. Built from the same
+ * functions `configure` writes from, so the two cannot drift apart.
+ *
+ * The deployment's reset leaves these alone (`leaveToCaller`): it used to
+ * write the factory value and the configuration then wrote the project's,
+ * two writes where one does. On the bench on 15 December 2026 that was op6,
+ * op8, op16, op17 and op32 on every start, 1.7 s on a slow link.
+ */
+export const configuredOps = (config: DeploymentConfig, currentOps: string[]): Set<number> => {
+    const updates: OpUpdate[] = [
+        { index: OP_PARAMETER.IMAGES_FILE_INDEX, value: 0 },
+        { index: OP_PARAMETER.IMAGES_COUNT, value: 0 },
+        ...(captureMethodUpdates(config) ?? []),
+        ...(config.flash ? flashUpdates(config.flash, currentOps) : []),
+        ...(config.burst ? burstUpdates(config.burst, config.recordRawBmp) : []),
+        ...(config.detectionThreshold ? thresholdUpdates(config.detectionThreshold) : []),
+        ...(config.lorawanRequired !== undefined
+            ? lorawanUpdates(config.lorawanRequired, config.lorawanPingMinutes ?? DEFAULT_LORAWAN_PING_MINUTES, currentOps)
+            : []),
+        ...dayNightUpdates(config.dayNightSwitching === true, currentOps),
+    ]
+    return new Set(updates.map(u => u.index))
+}
 
 export const useDeploymentConfiguration = () => {
 
@@ -157,45 +284,12 @@ export const useDeploymentConfiguration = () => {
     ): Promise<void> => {
         log('[DeployConfig] Configuring capture method:', config.captureMethod)
 
-        const updates: { index: number, value: number }[] = []
-        // The project's sensitivity, not a constant: every deployment used to
-        // run at 1 whatever the project said (#316).
-        const sensitivity = config.mdSensitivity ?? 2
-
-        if (config.captureMethod === 'activity') {
-            // Motion detection mode
-            log(`[DeployConfig] Motion detection mode - interval 1000ms, sensitivity ${sensitivity}`)
-            updates.push({ index: OP_PARAMETER.MD_SENSITIVITY, value: sensitivity })
-            updates.push({ index: OP_PARAMETER.MD_INTERVAL, value: config.motionInterval || 1000 })
-            updates.push({ index: OP_PARAMETER.TIMELAPSE_INTERVAL, value: 0 })
-            updates.push({ index: OP_PARAMETER.INTERVAL_BEFORE_DPD, value: DEPLOYMENT_INTERVAL_BEFORE_DPD_MS })
-            updates.push({ index: OP_PARAMETER.CAMERA_ENABLED, value: 1 }) // Enable last
-            
-        } else if (config.captureMethod === 'timelapse') {
-            // Timelapse mode
-            const interval = config.timelapseInterval || 300
-            log(`[DeployConfig] Timelapse mode - interval ${interval}s, timeout 30s`)
-            // op11 = 0 is what switches motion detection off. op17 is left as
-            // the reset left it: since Seeed PR #276 it takes 1-3 only, and
-            // the 0 this used to write is refused there.
-            updates.push({ index: OP_PARAMETER.MD_INTERVAL, value: 0 })
-            updates.push({ index: OP_PARAMETER.TIMELAPSE_INTERVAL, value: interval })
-            updates.push({ index: OP_PARAMETER.INTERVAL_BEFORE_DPD, value: DEPLOYMENT_INTERVAL_BEFORE_DPD_MS })
-            updates.push({ index: OP_PARAMETER.CAMERA_ENABLED, value: 1 }) // Enable last
-        } else if (config.captureMethod === 'mixed') {
-             // Mixed mode (Activity + Timelapse)
-             const interval = config.timelapseInterval || 300
-             log(`[DeployConfig] Mixed mode - Motion 1000ms, sensitivity ${sensitivity} + Timelapse ${interval}s`)
-             updates.push({ index: OP_PARAMETER.MD_SENSITIVITY, value: sensitivity })
-             updates.push({ index: OP_PARAMETER.MD_INTERVAL, value: config.motionInterval || 1000 })
-             updates.push({ index: OP_PARAMETER.TIMELAPSE_INTERVAL, value: interval })
-             updates.push({ index: OP_PARAMETER.INTERVAL_BEFORE_DPD, value: DEPLOYMENT_INTERVAL_BEFORE_DPD_MS })
-             updates.push({ index: OP_PARAMETER.CAMERA_ENABLED, value: 1 }) // Enable last
-        } else {
+        const updates = captureMethodUpdates(config)
+        if (!updates) {
             logWarn('[DeployConfig] Unknown capture method:', config.captureMethod)
             return
         }
-
+        log(`[DeployConfig] ${config.captureMethod}: sensitivity ${config.mdSensitivity ?? 2}, timelapse ${config.timelapseInterval || 300} s`)
         await applyUpdates(session, updates, currentOps)
     }, [applyUpdates])
 
@@ -215,29 +309,11 @@ export const useDeploymentConfiguration = () => {
         flash: ProjectFlashColumns,
         currentOps: string[]
     ): Promise<void> => {
-        const { mode, led, windowStart, windowMinutes } = resolveProjectFlashOps(flash)
         log(`[DeployConfig] Configuring capture flash: ${describeProjectFlash(flash)}`)
-
-        const updates: { index: number, value: number }[] = [
-            { index: OP_PARAMETER.FLASH_LED, value: led },
-            { index: OP_PARAMETER.FLASH_MODE, value: mode },
-            { index: OP_PARAMETER.FLASH_TOD_START, value: windowStart },
-            { index: OP_PARAMETER.FLASH_TOD_DURATION, value: windowMinutes },
-        ]
-
-        // Firmware older than ae_review has no op34 to op36: the setop would
-        // bounce off its bounds check. op13 alone still chooses the LED there,
-        // and the light verdict in op25 plays the part of the mode.
-        const supportsFlashMode = currentOps.length > OP_PARAMETER.FLASH_TOD_DURATION
-        if (!supportsFlashMode) {
+        if (currentOps.length <= OP_PARAMETER.FLASH_TOD_DURATION) {
             logWarn(`[DeployConfig] Firmware reports ${currentOps.length} parameters — writing op13 only, no flash mode`)
         }
-
-        await applyUpdates(
-            session,
-            supportsFlashMode ? updates : updates.slice(0, 1),
-            currentOps
-        )
+        await applyUpdates(session, flashUpdates(flash, currentOps), currentOps)
     }, [applyUpdates])
 
     /**
@@ -260,14 +336,10 @@ export const useDeploymentConfiguration = () => {
         currentOps: string[],
         recordRawBmp = false
     ): Promise<void> => {
-        const { numPictures, pictureIntervalMs, intervalBeforeDpdMs } = resolveProjectBurstOps(burst, recordRawBmp)
-        log(`[DeployConfig] Configuring burst: op5 ${numPictures}${recordRawBmp ? ' (JPEG + BMP)' : ''}, op6 ${pictureIntervalMs} ms, op8 ${intervalBeforeDpdMs} ms`)
+        const [numPictures, pictureInterval, intervalBeforeDpd] = burstUpdates(burst, recordRawBmp)
+        log(`[DeployConfig] Configuring burst: op5 ${numPictures.value}${recordRawBmp ? ' (JPEG + BMP)' : ''}, op6 ${pictureInterval.value} ms, op8 ${intervalBeforeDpd.value} ms`)
 
-        await applyUpdates(session, [
-            { index: OP_PARAMETER.NUM_PICTURES, value: numPictures },
-            { index: OP_PARAMETER.PICTURE_INTERVAL, value: pictureIntervalMs },
-            { index: OP_PARAMETER.INTERVAL_BEFORE_DPD, value: intervalBeforeDpdMs },
-        ], currentOps)
+        await applyUpdates(session, [numPictures, pictureInterval, intervalBeforeDpd], currentOps)
     }, [applyUpdates])
 
     /**
@@ -286,9 +358,7 @@ export const useDeploymentConfiguration = () => {
     ): Promise<void> => {
         log(`[DeployConfig] ${describeDetectionThreshold(threshold)}`)
 
-        await applyUpdates(session, [
-            { index: OP_PARAMETER.MODEL_THRESHOLD, value: resolveModelThresholdOp(threshold) },
-        ], currentOps)
+        await applyUpdates(session, thresholdUpdates(threshold), currentOps)
     }, [applyUpdates])
 
     /** op32 from the project's `lorawan_required` and check-in period, as `deploymentPingMinutes` decides it */
@@ -298,13 +368,13 @@ export const useDeploymentConfiguration = () => {
         periodMinutes: number,
         currentOps: string[]
     ): Promise<void> => {
-        const minutes = deploymentPingMinutes(required, periodMinutes, currentOps)
-        if (minutes === null) {
+        const updates = lorawanUpdates(required, periodMinutes, currentOps)
+        if (updates.length === 0) {
             logWarn(`[DeployConfig] Firmware reports ${currentOps.length} parameters, so op32 is not the LoRaWAN ping on it; not writing it`)
             return
         }
-        log(`[DeployConfig] LoRaWAN ${required ? `on, ping every ${minutes} min` : 'off'} (op32 ${minutes})`)
-        await applyUpdates(session, [{ index: OP_PARAMETER.LORAWAN_PING_MINUTES, value: minutes }], currentOps)
+        log(`[DeployConfig] LoRaWAN ${required ? `on, ping every ${updates[0].value} min` : 'off'} (op32 ${updates[0].value})`)
+        await applyUpdates(session, updates, currentOps)
     }, [applyUpdates])
 
     /**
@@ -323,8 +393,10 @@ export const useDeploymentConfiguration = () => {
             // same 1000 ms this writes, so an op11 restore a dropped test left
             // owed could not tell the two apart and would later put a deployed
             // camera back to 0, and a Start Monitoring card test still running
-            // would restore over this write when it ends (#274).
+            // would restore over this write when it ends (#274). The reset
+            // below clears op18 too, so an owed op18 restore goes the same way (#705).
             await mdIntervalHold.forget(device.id)
+            await testModeBitsHold.forget(device.id)
 
             // Transaction pre-flight: fetch ops. A copy, because the steps
             // below record their writes in it and the caller's table is theirs.
@@ -342,6 +414,11 @@ export const useDeploymentConfiguration = () => {
             // project's LED can be the very one the test held.
             await flashHold.forget(device.id)
             await flashLedHold.forget(device.id)
+
+            // So are op7 and op11, motion detection and time-lapse: a restore
+            // an interrupted photo left owed applies where the camera reads
+            // 0, and a project without one of them writes 0 here (#684).
+            await forgetCapturePause(device.id)
 
             // 1. Set deployment ID (with auto-fallback and GPS enforce)
             await setDeploymentId(session, config.deploymentId, config.location, config.recordGpsInImages, currentOps)
@@ -370,12 +447,20 @@ export const useDeploymentConfiguration = () => {
                 await configureLorawan(session, config.lorawanRequired, config.lorawanPingMinutes ?? DEFAULT_LORAWAN_PING_MINUTES, currentOps)
             }
 
+            // 7. Day/night camera switching (op26) and its periodic light
+            // check (op24), when the caller's plan turned it on. Last, so the
+            // camera cannot switch image while the earlier writes go out.
+            if (config.dayNightSwitching) {
+                log('[DeployConfig] Day/night switching on (op26 1); the light-sensor flash above set the light check timer')
+                await applyUpdates(session, dayNightUpdates(true, currentOps), currentOps)
+            }
+
             log('[DeployConfig] Deployment configuration complete (Atomic)')
         } catch (error) {
             logError('[DeployConfig] Configuration transaction failed:', error)
             throw new Error(`Failed to configure deployment: ${error}`)
         }
-    }, [setDeploymentId, configureCaptureMethod, configureFlash, configureBurst, configureDetectionThreshold, configureLorawan])
+    }, [setDeploymentId, configureCaptureMethod, configureFlash, configureBurst, configureDetectionThreshold, configureLorawan, applyUpdates])
 
     return {
         configure,
