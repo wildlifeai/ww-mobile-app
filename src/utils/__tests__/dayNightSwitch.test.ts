@@ -1,4 +1,4 @@
-import { aiBuildSwitchesSafely, dayNightUpdates, planDayNight, projectWantsDayNight, DAY_NIGHT_CHECK_INTERVAL_MINUTES, MIN_DAY_NIGHT_AI_BUILD } from '../dayNightSwitch'
+import { aiBuildSwitchesSafely, dayNightUpdates, planDayNight, projectWantsDayNight, DAY_NIGHT_CHECK_INTERVAL_MINUTES, DAY_NIGHT_AI_BUILDS } from '../dayNightSwitch'
 import { OP_PARAMETER } from '../../hooks/useDeviceSettings'
 
 /**
@@ -54,15 +54,15 @@ describe('planDayNight', () => {
         const shortTable = Array.from({ length: OP_PARAMETER.SLOT_SWITCH }, () => '0')
         const plan = planDayNight(lightSensorIr, bothImages, shortTable, guardedBuild)
         expect(plan).toMatchObject({ kind: 'off', reason: 'camera' })
-        expect((plan as any).message).toMatch(/too old/)
+        expect((plan as any).message).toMatch(/stays off/)
     })
 })
 
-describe('the guarded firmware floor', () => {
+describe('the builds known to have the switching guards', () => {
     it('stays off on the 6 Dec 2026 production build, which switches on one reading', () => {
         const plan = planDayNight(lightSensorIr, bothImages, fullTable, 'WW500_C02 18:33:53 Dec  6 2026')
         expect(plan).toMatchObject({ kind: 'off', reason: 'camera' })
-        expect((plan as any).message).toMatch(/too old/)
+        expect((plan as any).message).toMatch(/stays off/)
     })
 
     it('stays off when the AI build cannot be read', () => {
@@ -70,11 +70,18 @@ describe('the guarded firmware floor', () => {
         expect(planDayNight(lightSensorIr, bothImages, fullTable, 'Unknown')).toMatchObject({ kind: 'off', reason: 'camera' })
     })
 
-    it('goes on from the floor build onwards, by date and not as text', () => {
-        expect(aiBuildSwitchesSafely(MIN_DAY_NIGHT_AI_BUILD)).toBe(true)
+    it('goes on for both listed builds, whatever the spacing', () => {
+        for (const build of DAY_NIGHT_AI_BUILDS) {
+            expect(planDayNight(lightSensorIr, bothImages, fullTable, build)).toEqual({ kind: 'on' })
+        }
+        expect(aiBuildSwitchesSafely('WW500_C02 06:14:39  Dec  18 2026')).toBe(true)
+    })
+
+    // Seeed's dev has no guards, so its next production build is newer and unsafe
+    it('stays off on a newer build that is not listed', () => {
+        expect(planDayNight(lightSensorIr, bothImages, fullTable, 'WW500_C02 08:00:00 Dec 22 2026')).toMatchObject({ kind: 'off', reason: 'camera' })
+        expect(aiBuildSwitchesSafely('WW500_C02 01:00:00 Jan  4 2027')).toBe(false)
         expect(aiBuildSwitchesSafely('WW500_C02 05:12:51 Dec 18 2026')).toBe(false)
-        expect(aiBuildSwitchesSafely('WW500_C02 01:00:00 Jan  4 2027')).toBe(true)
-        expect(planDayNight(lightSensorIr, bothImages, fullTable, 'WW500_C02 01:00:00 Jan  4 2027')).toEqual({ kind: 'on' })
     })
 })
 
