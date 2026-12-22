@@ -21,7 +21,7 @@ import { ExtendedPeripheral } from '../../redux/slices/devicesSlice'
 
 import { executeResetToDefaults } from './resetToDefaults'
 import { log, logWarn } from '../../utils/logger'
-import { describeProjectFlash, ProjectFlashColumns } from '../../utils/projectFlash'
+import { describeProjectFlash, ProjectFlashColumns, resolveProjectFlash } from '../../utils/projectFlash'
 import { describeProjectBurst, ProjectBurstColumns } from '../../utils/projectBurst'
 import { describeDetectionThreshold, ProjectDetectionThresholdColumns } from '../../utils/projectDetectionThreshold'
 import { describeModelFile, isTfliteModel } from '../../utils/tfliteModel'
@@ -610,6 +610,8 @@ export interface PipelineDeviceConfig {
     recordGpsInImages: boolean
     gpsLocation?: { latitude: number; longitude: number; altitude?: number | null } | null
     flash?: ProjectFlashColumns | null
+    /** op9 and op22 in percent, from Start Monitoring. Omitted leaves the reset's 50 in both. */
+    flashBrightness?: number
     /** op17 from the project's sensitivity, see `mdSensitivityLevel`. */
     mdSensitivity?: 1 | 2 | 3
     /** op5, op6 and the op8 that outlasts op6, from the project (#317). Omitted leaves op5 and op6 alone. */
@@ -640,6 +642,7 @@ function toDeploymentConfig(config: PipelineDeviceConfig): DeploymentConfig {
             altitude: config.gpsLocation.altitude || 0
         } : undefined,
         flash: config.flash ?? undefined,
+        flashBrightness: config.flashBrightness,
         mdSensitivity: config.mdSensitivity,
         burst: config.burst ?? undefined,
         recordRawBmp: config.recordRawBmp,
@@ -680,7 +683,12 @@ export async function configureDevice(
 
     await startConfigure(device, toDeploymentConfig(config), currentOps)
 
-    if (config.flash !== undefined) addLog(`Capture flash: ${describeProjectFlash(config.flash)}`)
+    if (config.flash !== undefined) {
+        const brightness = config.flashBrightness !== undefined && resolveProjectFlash(config.flash).mode !== 'off'
+            ? `, brightness ${config.flashBrightness}%`
+            : ''
+        addLog(`Capture flash: ${describeProjectFlash(config.flash)}${brightness}`)
+    }
     // The awake figure is the op8 written: a burst keeps the camera up past
     // its interval, a single picture keeps the usual 1000 ms (#317)
     if (config.burst !== undefined) addLog(describeProjectBurst(config.burst, config.recordRawBmp))

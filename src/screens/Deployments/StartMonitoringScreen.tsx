@@ -20,6 +20,7 @@ import { FieldBox } from '../../components/ui/FieldBox'
 import { FieldGroup } from '../../components/ui/FieldGroup'
 import { HelpDialog } from '../../components/ui/HelpDialog'
 import { FinishProgressDialog } from '../Devices/components/FinishProgressDialog'
+import { FlashBrightnessField } from './components/FlashBrightnessField'
 import { AdvancedSettingsSection } from './components/AdvancedSettingsSection'
 import { DeploymentMonitorView } from './components/DeploymentMonitorView'
 import { CameraDisconnectedBanner } from './components/CameraDisconnectedBanner'
@@ -59,7 +60,7 @@ export const StartMonitoringDetailsStep = () => {
         handleImageCaptured,
         deploymentPhotoPaths, handleAddDeploymentPhoto, handleRemoveDeploymentPhoto,
         handleNotesChange, handleProjectChange,
-        handleCameraHeightChange, handleStartDeployment, handleFinishDismiss,
+        handleCameraHeightChange, handleFlashBrightnessChange, handleStartDeployment, handleFinishDismiss,
         helpVisible, helpTitle, helpContent, showHelp, handleDismissHelp,
         // Dropdown & Additional Location State
         locationName, setLocationName, availableLocations, isCustomLocation, setIsCustomLocation,
@@ -370,6 +371,13 @@ export const StartMonitoringDetailsStep = () => {
                             </Text>
                         )}
 
+                        <FlashBrightnessField
+                            project={project}
+                            value={formState.flashBrightness}
+                            onChange={handleFlashBrightnessChange}
+                            onShowHelp={showHelp}
+                            disabled={submitting || isInitializing}
+                        />
                 </FieldGroup>
 
                 {/* The camera tested in place: what it sees, what wakes it, and LoRaWAN */}
