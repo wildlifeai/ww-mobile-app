@@ -844,7 +844,7 @@ export const useStartDeployment = ({
                     logWarn('[Deployment] Could not read the camera images for day/night switching:', slotsError)
                 }
             }
-            const dayNight = planDayNight(project, slotsReply, currentOps)
+            const dayNight = planDayNight(project, slotsReply, currentOps, aiVersion)
             if (dayNight.kind === 'off' && dayNight.reason === 'camera') {
                 progress.addLog(`\u26a0\ufe0f ${dayNight.message}`)
             }

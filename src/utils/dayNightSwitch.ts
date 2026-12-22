@@ -29,6 +29,7 @@
 import { OP_PARAMETER } from '../hooks/useDeviceSettings'
 import { CameraVariant, parseVariant } from './cameraVariant'
 import { LIGHT_CHECK_INTERVAL_MINUTES, ProjectFlashColumns, resolveProjectFlash } from './projectFlash'
+import { aiBuildTime } from './versionUtils'
 
 /**
  * Minutes between the periodic light checks while switching is on. Switching
@@ -36,6 +37,29 @@ import { LIGHT_CHECK_INTERVAL_MINUTES, ProjectFlashColumns, resolveProjectFlash 
  * (`flashUpdates`), so this is the same number, kept here for the log lines.
  */
 export const DAY_NIGHT_CHECK_INTERVAL_MINUTES = LIGHT_CHECK_INTERVAL_MINUTES
+
+/**
+ * The oldest AI build that switches safely: the first with the four guards of
+ * Seeed issue 326 (two agreeing light decisions before a switch, op25 aligned
+ * to the running image, the light checked only when a switch can happen, no IR
+ * flash from the RP3). Older images that know op26 switch on one reading, and
+ * production served one of them (6 Dec 2026) when 0.0.77 was readied.
+ *
+ * This is the closed Seeed PR 325 build that passed the closet test and ran
+ * the December field tests on dev. Move it to the build that carries issue 326
+ * once that reaches the catalogue. It is a floor, not a feature check: the
+ * firmware reports no capability for the guards, so a newer build without
+ * them would pass. Only the running image's build is known (`AI ver`), and
+ * Update software installs both images from one catalogue pair.
+ */
+export const MIN_DAY_NIGHT_AI_BUILD = 'WW500_C02 06:14:25 Dec 18 2026'
+
+/** Is this AI build at least MIN_DAY_NIGHT_AI_BUILD? False when its date cannot be read */
+export const aiBuildSwitchesSafely = (aiVersion: string | null | undefined): boolean => {
+    const build = aiBuildTime({ version: aiVersion })
+    const floor = aiBuildTime({ version: MIN_DAY_NIGHT_AI_BUILD })
+    return build !== null && floor !== null && build >= floor
+}
 
 /** The two images, as `AI slots` reports them */
 export interface SlotImages {
@@ -63,16 +87,18 @@ const NEEDS_BOTH = 'Day/night switching needs both camera images. Install them w
  * Decide whether this deployment turns day/night switching on.
  *
  * `slots` is the `AI slots` reply, or null when it could not be read.
- * `currentOps` decides whether the firmware has op26 at all.
+ * `currentOps` decides whether the firmware has op26 at all, and `aiVersion`
+ * (the running image's `AI ver`) whether it has the switching guards.
  */
 export const planDayNight = (
     project: ProjectFlashColumns | null | undefined,
     slots: SlotImages | null,
     currentOps: string[],
+    aiVersion: string | null | undefined,
 ): DayNightPlan => {
     if (!projectWantsDayNight(project)) return { kind: 'off', reason: 'project' }
 
-    if (currentOps.length <= OP_PARAMETER.SLOT_SWITCH) {
+    if (currentOps.length <= OP_PARAMETER.SLOT_SWITCH || !aiBuildSwitchesSafely(aiVersion)) {
         return {
             kind: 'off',
             reason: 'camera',
