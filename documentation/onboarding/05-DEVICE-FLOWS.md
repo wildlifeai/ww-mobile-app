@@ -212,6 +212,7 @@ From the top:
 |---------|------|-------|
 | Project (`WWSelect`) | Input | Pick or switch the attached project. Dynamically recalculates capture method, sensitivity, and feature icons. It offers only the projects this account [may deploy into](./03-DATA-AND-SYNC.md#key-tables) (#450). When the scanner opened the screen on a project it may not deploy into, that project stays selected with the reason under the field, and Start says it again. Its help explains the feature icons. |
 | Feature Icons Row | | Under the Project box, an icon with a word for each setting the project deploys: capture method and sensitivity, flash, pictures per trigger, LoRaWAN, GPS in images, AI model |
+| Flash brightness | Input | Only when the project's flash is on. 5, 10, 25, 50, 75 or 100%, 50% each time the screen opens. Written as op9 (photos) and op22 (motion frames), the same value, for this deployment only: it has no project column. |
 | Model readiness line | | Only when the project has a model: "Model ready on this phone", or "Model not downloaded: connect to download". Offline, a start with a model the phone lacks stops unless the camera already carries it (#333). Refreshes when the pre-download lands the files. |
 | Camera View | Action | The Watcher's own picture, to aim it (`useCapturePreview`, the same capture as Capture Picture). Tapping takes the picture at once; the popup shows it with Take Another, and the row keeps it as a thumbnail. With nothing written since the camera last woke and op8 at 2 s or more, it captures and transfers without waiting for a sleep in between (see Capture-Picture.md). |
 | Test Motion Detection | Action | Activity Detection projects only. Tapping starts a 20-photo test at the project's sensitivity, 19 frames since the first photo is the reference, at the motion interval the deployment writes; the popup shows the 16×16 grid live, and the row then says Motion seen or No motion (a frame counts only if it would have woken the camera, #500). The firmware runs the capture, so it cannot be stopped: Close leaves it running. |
@@ -329,6 +330,8 @@ covers ending a deployment and Update software's file transfers and `AI firmware
 
 ```
 AI setop 13 <0 none | 1 white | 2 IR>       (FLASH_LED, from projects.flash_led)
+AI setop 9 <5 to 100>                       (LED_BRIGHTNESS in percent, from Start Monitoring; only with an LED chosen)
+AI setop 22 <the same>                      (MD_FLASH_BRIGHTNESS_PERCENT, so motion frames are lit like the photos)
 AI setop 34 <0 off | 1 light sensor | 2 always on | 3 time of day>   (FLASH_MODE, from projects.flash_mode)
 AI setop 35 <minutes after midnight UTC>    (time-of-day window start; 0 in every other mode)
 AI setop 36 <minutes>                       (time-of-day window length; 0 in every other mode)
@@ -339,7 +342,14 @@ The mapping between column values and op values lives in one place,
 op13 = 0 as well, because the firmware's `ledFlashIsActive()` gate also arms the
 STROBE-driven IR that lights motion frames at night: a project that wants no
 flash wants that closed too. Firmware that reports fewer than 37 parameters has
-no flash mode, so only op13 is written there.
+no flash mode, so only the LED and its brightness are written there.
+
+The brightness is the one flash setting the project does not hold: it is chosen on
+Start Monitoring for each start, 50% unless changed
+([`captureFlashBrightness.ts`](../../src/utils/captureFlashBrightness.ts)), and it goes to
+op9 and op22 alike. Before 0.0.78 op9 stayed at the reset's 5, so every deployment took its
+photos at 5%, too dim to light the scene at night in the December 2026 field trial. The
+reset now writes 50 to both.
 
 Until #282 no step wrote either parameter, so every deployment ran with the
 flash off and no night IR. The reset before this step writes op13 = 0 and

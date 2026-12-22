@@ -180,6 +180,11 @@ day are in [traps.md](traps.md).
   now fails on at once without a retry. The same firmware stops sending a motion grid for image
   1 of a burst, and the motion test uses the same check to know its first grid is image 2's
   (#499).
+- **One flash brightness, on op9 (photos) and op22 (motion frames), and it is not in the project.**
+  Start Monitoring writes the screen's choice to both, 50 by default, when the project's flash is
+  on; the reset writes 50 to both. The firmware's own op9 default is 5, too dim at night in the
+  December 2026 field trial. It is per start and device only; a setting that should follow the
+  project needs a `projects` column.
 - **`setop` stores; the device applies at wake.** The flash LED and brightness, op13 and op9,
   are read in `setupLEDFlash()` when the device wakes, the camera settings when the image task
   starts, a camera switch resets at the next sleep, and op8 itself sets the timer of the *next*

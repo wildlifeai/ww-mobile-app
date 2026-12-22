@@ -49,6 +49,7 @@ import { calculateDistance } from '../../../utils/gpsUtils'
 import { CAMERA_VARIANT_LABELS, CameraVariant, parseVariant } from '../../../utils/cameraVariant'
 import { checkFlashAgainstCamera } from '../../../utils/flashCameraMatch'
 import { planDayNight, projectWantsDayNight, DAY_NIGHT_CHECK_INTERVAL_MINUTES } from '../../../utils/dayNightSwitch'
+import { DEFAULT_CAPTURE_FLASH_BRIGHTNESS } from '../../../utils/captureFlashBrightness'
 import { mdSensitivityLevel } from '../../../utils/mdSensitivity'
 import { withoutArchived } from '../../../utils/projectArchive'
 
@@ -215,6 +216,7 @@ export const useStartDeployment = ({
     const [formState, setFormState] = useState({
         notes: '',
         cameraHeight: '',
+        flashBrightness: DEFAULT_CAPTURE_FLASH_BRIGHTNESS,
         testImagePath: undefined as string | undefined
     })
 
@@ -307,6 +309,10 @@ export const useStartDeployment = ({
 
     const handleCameraHeightChange = useCallback((text: string) => {
         setFormState(prev => ({ ...prev, cameraHeight: text }))
+    }, [])
+
+    const handleFlashBrightnessChange = useCallback((flashBrightness: number) => {
+        setFormState(prev => ({ ...prev, flashBrightness }))
     }, [])
 
     useEffect(() => {
@@ -857,6 +863,8 @@ export const useStartDeployment = ({
                 recordGpsInImages: project.record_gps_in_images || false,
                 gpsLocation: startLocation,
                 flash: project,
+                // op9 and op22: photos and motion frames are lit alike
+                flashBrightness: formState.flashBrightness,
                 // The same value the screen shows the operator (#316)
                 mdSensitivity: mdSensitivityLevel(sensitivityLabel),
                 // Pictures per trigger (op5) and their interval (op6), from
@@ -1145,7 +1153,7 @@ export const useStartDeployment = ({
             }
             isStartDeploymentInProgress.current = false
         }
-    }, [formState.cameraHeight, formState.notes, bleDevice, bleSession, project, user, deviceId, startConfigure, progress, monitoring, batteryLevel, device?.deviceEui, gpsLocation, locationName, sdCardStatus?.free, sdCardStatus?.total, aiProcessorFailed, initPayload?.deviceFirmwareVersion, initPayload?.himaxFirmwareVersion, initErrors.deviceHealth, deploymentPhotoPaths, sensitivityLabel, locationOrStartWithout, askPin])
+    }, [formState.cameraHeight, formState.flashBrightness, formState.notes, bleDevice, bleSession, project, user, deviceId, startConfigure, progress, monitoring, batteryLevel, device?.deviceEui, gpsLocation, locationName, sdCardStatus?.free, sdCardStatus?.total, aiProcessorFailed, initPayload?.deviceFirmwareVersion, initPayload?.himaxFirmwareVersion, initErrors.deviceHealth, deploymentPhotoPaths, sensitivityLabel, locationOrStartWithout, askPin])
 
     const handleFinishDismiss = useCallback(() => {
         progress.setIsFinishing(false)
@@ -1253,7 +1261,7 @@ export const useStartDeployment = ({
         handleStopMonitoring: monitoring.handleStopMonitoring,
         isStoppingMonitoring: monitoring.isStoppingMonitoring,
         isNavigatingAway, handleImageCaptured, handleNotesChange, handleProjectChange,
-        handleCameraHeightChange, handleStartDeployment, handleFinishDismiss,
+        handleCameraHeightChange, handleFlashBrightnessChange, handleStartDeployment, handleFinishDismiss,
         // Deployment site photos
         deploymentPhotoPaths, handleAddDeploymentPhoto, handleRemoveDeploymentPhoto,
         helpVisible, helpTitle, helpContent, showHelp, handleDismissHelp,

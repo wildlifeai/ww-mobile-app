@@ -162,7 +162,10 @@ export const FACTORY_DEFAULTS: Record<number, number> = {
     [OP_PARAMETER.PICTURE_INTERVAL]: 500,
     [OP_PARAMETER.TIMELAPSE_INTERVAL]: 0,
     [OP_PARAMETER.INTERVAL_BEFORE_DPD]: 1000,
-    [OP_PARAMETER.LED_BRIGHTNESS]: 5,
+    // 50, not the firmware's 5: at 5% the December 2026 field trial's photos
+    // were unlit at night. The same as op22 below, on purpose (Victor, 22
+    // December 2026): photos and motion frames are lit alike.
+    [OP_PARAMETER.LED_BRIGHTNESS]: 50,
     [OP_PARAMETER.CAMERA_ENABLED]: 1,
     [OP_PARAMETER.MD_INTERVAL]: 0,
     [OP_PARAMETER.FLASH_DURATION]: 100,
@@ -278,13 +281,13 @@ export interface DeviceSettings {
     pictureInterval?: number           // Index 6 - Interval between images in ms (default: 500)
     timelapseInterval?: number         // Index 7 - Timelapse interval in seconds, 0=disabled (default: 0)
     intervalBeforeDpd?: number         // Index 8 - Inactivity timeout in ms (default: 1000)
-    ledBrightness?: number             // Index 9 - LED brightness 0-100%, 0=dim (default: 5)
+    ledBrightness?: number             // Index 9 - LED brightness 0-100%, 0=dim (default: 50)
     // Note: OP_PARAMETER.CAMERA_ENABLED (Index 10) is removed. The firmware permanently defaults it to 1.
     motionDetectInterval?: number      // Index 11 - Motion detection interval in ms, 0=disabled (default: 0)
     flashDuration?: number             // Index 12 - Flash duration in ms (default: 100)
     flashLed?: number                  // Index 13 - LED mask: 0=off, 1=visible, 2=IR (default: 0)
     mdFlashLed?: number                // Index 21 - MD illumination LED while asleep: 0=none, 1=visible, 2=IR (default: 2)
-    mdFlashBrightness?: number         // Index 22 - MD illumination brightness in percent (default: 5)
+    mdFlashBrightness?: number         // Index 22 - MD illumination brightness in percent (default: 50)
     aeDarkThreshold?: number           // Index 23 - AE mean (0-255) below which the scene is dark (default: 65)
     aeCheckInterval?: number           // Index 24 - Minutes between periodic AE light checks, 0=off (default: 15)
     wbRedGain?: number                 // Index 27 - Software WB red gain, Q8.8 (256=1.0x, 0=off). RP3 only (default: 286)
