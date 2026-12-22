@@ -166,8 +166,8 @@ day are in [traps.md](traps.md).
   light decision, op25. The firmware only runs its AE check when something consumes the result,
   meaning the flash mode is AE (op34 is 1) or auto camera switch is on (op26 is 1). **Since #304
   both are off on a deployed camera unless the project chose the AE flash** (a light-sensor IR
-  project on a camera with both images and an AI build at or past `MIN_DAY_NIGHT_AI_BUILD` also gets
-  op26 = 1, since 15 December 2026; older builds switch on one reading and stay off), so op25
+  project on a camera with both images and an AI build listed in `DAY_NIGHT_AI_BUILDS` also gets
+  op26 = 1, since 15 December 2026; any other build, newer ones too, stays off until it is listed), so op25
   stale is the normal case, not the edge one: the device happily reports BRIGHT inside a dark box and no
   amount of waiting changes it. Read the AE mean streamed during a capture *you* triggered
   rather than the stored decision, and never phrase a stored verdict as a measurement. The

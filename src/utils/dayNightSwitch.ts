@@ -39,26 +39,28 @@ import { aiBuildTime } from './versionUtils'
 export const DAY_NIGHT_CHECK_INTERVAL_MINUTES = LIGHT_CHECK_INTERVAL_MINUTES
 
 /**
- * The oldest AI build that switches safely: the first with the four guards of
- * Seeed issue 326 (two agreeing light decisions before a switch, op25 aligned
- * to the running image, the light checked only when a switch can happen, no IR
- * flash from the RP3). Older images that know op26 switch on one reading, and
- * production served one of them (6 Dec 2026) when 0.0.77 was readied.
+ * The AI builds known to switch safely, one per camera image. They carry the
+ * four guards of Seeed issue 326 (two agreeing light decisions before a
+ * switch, op25 aligned to the running image, the light checked only when a
+ * switch can happen, no IR flash from the RP3): the closed Seeed PR 325 build
+ * that passed the closet test and ran the December field tests on dev.
  *
- * This is the closed Seeed PR 325 build that passed the closet test and ran
- * the December field tests on dev. Move it to the build that carries issue 326
- * once that reaches the catalogue. It is a floor, not a feature check: the
- * firmware reports no capability for the guards, so a newer build without
- * them would pass. Only the running image's build is known (`AI ver`), and
- * Update software installs both images from one catalogue pair.
+ * A list and not a date floor. Seeed's dev has no guards, so a production
+ * build made from it is newer than these two and switches on one reading. The
+ * firmware reports no capability for the guards, so add each build that
+ * carries issue 326 here once it reaches the catalogue. Only the running
+ * image's build is known (`AI ver`), and Update software installs both images
+ * from one catalogue pair.
  */
-export const MIN_DAY_NIGHT_AI_BUILD = 'WW500_C02 06:14:25 Dec 18 2026'
+export const DAY_NIGHT_AI_BUILDS = [
+    'WW500_C02 06:14:25 Dec 18 2026', // RP3
+    'WW500_C02 06:14:39 Dec 18 2026', // HM0360
+]
 
-/** Is this AI build at least MIN_DAY_NIGHT_AI_BUILD? False when its date cannot be read */
+/** Is this one of DAY_NIGHT_AI_BUILDS? By build time, so spacing does not matter. False when it cannot be read */
 export const aiBuildSwitchesSafely = (aiVersion: string | null | undefined): boolean => {
     const build = aiBuildTime({ version: aiVersion })
-    const floor = aiBuildTime({ version: MIN_DAY_NIGHT_AI_BUILD })
-    return build !== null && floor !== null && build >= floor
+    return build !== null && DAY_NIGHT_AI_BUILDS.some(version => aiBuildTime({ version }) === build)
 }
 
 /** The two images, as `AI slots` reports them */
@@ -102,7 +104,7 @@ export const planDayNight = (
         return {
             kind: 'off',
             reason: 'camera',
-            message: "This camera's AI software is too old for day/night switching. Update software, then start monitoring again.",
+            message: "This camera's AI software cannot switch between day and night safely, so switching stays off. The camera keeps the image that is active now.",
         }
     }
 
