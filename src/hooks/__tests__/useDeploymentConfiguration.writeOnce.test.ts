@@ -69,6 +69,12 @@ const PROJECTS: [string, DeploymentConfig][] = [
         lorawanPingMinutes: 240,
         dayNightSwitching: true,
     }],
+    ['motion with an IR flash at a chosen brightness', {
+        deploymentId: 'd',
+        captureMethod: 'activity',
+        flash: { flash_mode: 'always_on', flash_led: 'ir' } as any,
+        flashBrightness: 75,
+    }],
     ['an unknown capture method', {
         deploymentId: 'd',
         captureMethod: 'unknown',
@@ -171,6 +177,35 @@ describe('day/night switching', () => {
         const written = opsWritten(camera.lines)
 
         expect(written[written.length - 1]).toBe(OP_PARAMETER.SLOT_SWITCH)
+    })
+})
+
+describe('the flash brightness (op9 photos, op22 motion frames)', () => {
+    const lit: DeploymentConfig = {
+        deploymentId: 'd',
+        captureMethod: 'activity',
+        flash: { flash_mode: 'light_sensor', flash_led: 'ir' } as any,
+        flashBrightness: 75,
+    }
+    const brightnessAfter = async (config: DeploymentConfig) => {
+        const { table } = await resetThenConfigure(config, true)
+        return [table[OP_PARAMETER.LED_BRIGHTNESS], table[OP_PARAMETER.MD_FLASH_BRIGHTNESS_PERCENT]]
+    }
+
+    it('writes the chosen brightness to both', async () => {
+        expect(await brightnessAfter(lit)).toEqual(['75', '75'])
+    })
+
+    it('leaves both at the reset\'s 50 with the flash off, or no brightness given', async () => {
+        expect(await brightnessAfter({ ...lit, flash: { flash_mode: 'off', flash_led: 'ir' } as any })).toEqual(['50', '50'])
+        expect(await brightnessAfter({ ...lit, flashBrightness: undefined })).toEqual(['50', '50'])
+    })
+
+    it('leaves op22 alone on a 23-entry table, where it is a flash duration', () => {
+        expect(flashUpdates(lit.flash!, Array(23).fill('0'), 75)).toEqual([
+            { index: OP_PARAMETER.FLASH_LED, value: 2 },
+            { index: OP_PARAMETER.LED_BRIGHTNESS, value: 75 },
+        ])
     })
 })
 

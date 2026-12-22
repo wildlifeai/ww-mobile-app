@@ -6,8 +6,12 @@ import { benchFixture, replayCamera } from '../../../../tests/setup/helpers/bleR
 
 jest.mock('../../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(), logError: jest.fn() }))
 
-/** WILD-JEI5's op table, read by Start Monitoring just before these writes */
-const BENCH_OPS = '0 0 0 2 32 3 1000 0 2000 5 1 0 100 0 7 1 57 2 0 0 0 2 50 65 0 0 0 286 326 1 110 1 0 4 0 0 0 0 0'.split(' ')
+/**
+ * WILD-JEI5's op table, read by Start Monitoring just before these writes.
+ * op9 was 5 on the bench, the reset's value then. It is 50 here, the reset's
+ * value since 0.0.78, so the reset sends what was recorded.
+ */
+const BENCH_OPS = '0 0 0 2 32 3 1000 0 2000 50 1 0 100 0 7 1 57 2 0 0 0 2 50 65 0 0 0 286 326 1 110 1 0 4 0 0 0 0 0'.split(' ')
 const DEPLOYMENT_ID = '11111111-2222-3333-4444-555555555555'
 
 /**

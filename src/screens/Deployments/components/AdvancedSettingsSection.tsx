@@ -5,12 +5,19 @@ import { WWButton } from '../../../components/ui/WWButton'
 import { WWSelect } from '../../../components/ui/WWSelect'
 import { FieldBox } from '../../../components/ui/FieldBox'
 import { UseFirmwareStatusReturn } from '../../Devices/hooks/useFirmwareStatus'
+import { FlashBrightnessField } from './FlashBrightnessField'
 import { BatteryAction, SdCardAction, SoftwareAction } from './DeviceCheckActions'
+import { ProjectFlashColumns } from '../../../utils/projectFlash'
 import { SoftwareState } from '../../../utils/softwareUpdate'
 
 interface AdvancedSettingsSectionProps {
     cameraHeight: string
     onCameraHeightChange: (text: string) => void
+    /** The chosen project: its flash decides whether Flash brightness shows */
+    project: ProjectFlashColumns | null | undefined
+    flashBrightness: number
+    onFlashBrightnessChange: (percent: number) => void
+    submitting: boolean
     locationName: string
     onLocationNameChange: (text: string) => void
     availableLocations: { label: string, value: string }[]
@@ -35,12 +42,16 @@ interface AdvancedSettingsSectionProps {
 
 /**
  * Start Monitoring's Advanced settings: one plain row, collapsed by default.
- * Inside, in this order (26 October 2026): Site Name, Camera Height, then the
- * battery, SD card and software checks. Test Motion Detection sits on the page.
+ * Inside, in this order (26 October 2026): Site Name, Camera Height, Flash
+ * brightness when the project's flash is on (22 December 2026), then the battery, SD card and software checks. Test Motion Detection sits on the page.
  */
 export const AdvancedSettingsSection: React.FC<AdvancedSettingsSectionProps> = ({
     cameraHeight,
     onCameraHeightChange,
+    project,
+    flashBrightness,
+    onFlashBrightnessChange,
+    submitting,
     locationName,
     onLocationNameChange,
     availableLocations,
@@ -113,6 +124,14 @@ export const AdvancedSettingsSection: React.FC<AdvancedSettingsSectionProps> = (
                             keyboardType="numeric"
                         />
                     </FieldBox>
+
+                    <FlashBrightnessField
+                        project={project}
+                        value={flashBrightness}
+                        onChange={onFlashBrightnessChange}
+                        onShowHelp={onShowHelp}
+                        disabled={submitting || isInitializing}
+                    />
 
                     <BatteryAction
                         batteryLevel={batteryLevel}
