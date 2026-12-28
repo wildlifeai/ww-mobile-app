@@ -144,6 +144,9 @@
     "yaml": "^2.9.0",
     "@getquip/expo-nordic-dfu": {
       "expo": "$expo"
+    },
+    "@expo/cli": {
+      "zod": "^4.6.6"
     }
   },
   "engines": {
