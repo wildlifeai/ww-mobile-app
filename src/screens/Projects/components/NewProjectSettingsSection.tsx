@@ -59,10 +59,10 @@ const HELP = {
     sensitivity: 'How little movement it takes to wake the camera. High catches smaller or more distant animals, and also more false triggers such as moving plants.',
     interval: 'How often the camera takes a picture, in seconds. For example, 60 takes one a minute.',
     flashMode: 'When the flash fires. Every deployment writes this to the camera, and the same setting decides whether motion detection gets infrared light at night.\n\n' +
+        'Light sensor (day/night): the flash fires only when the camera reads dark. With the infrared LED, a camera that has both images and supports switching also takes colour photos by day and black and white at night.\n\n' +
         'Off: no flash, and no infrared for night-time motion frames.\n\n' +
         'Always on: the flash fires on every picture, day and night.\n\n' +
-        'Time of day: the flash is armed inside a window you set.\n\n' +
-        'Light sensor (in development): the camera decides from its own light reading. That reading is still being worked on, so choose one of the others for a real deployment.',
+        'Time of day: the flash is armed inside a window you set.',
     flashLed: 'Infrared is invisible to wildlife and is what the hardware was tuned for. White gives colour at night but animals can see it.',
     windowStart: 'When the flash window opens, as HH:MM, for example 18:00. The camera runs on UTC, so the window is in UTC too. It may wrap past midnight.',
     windowLength: 'How long the flash window stays open, in minutes. For example, 720 is 12 hours.',

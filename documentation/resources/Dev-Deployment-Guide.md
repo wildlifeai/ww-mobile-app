@@ -121,7 +121,7 @@ A device carries one deployment at a time. The scanner routes a deployed device 
 - **Colour / Black & White**: one per firmware slot, seeded from an `AI slots` read on connect. The switch happens at Start, not on selection; the note under the control says which camera is running and whether Start will switch.
 
 ### 4. Capture Flash
-- **Flash Mode**: Off / Always on / Time of day / Light sensor (in development), the project form's list, from `FLASH_MODE_OPTIONS` in
+- **Flash Mode**: Light sensor (day/night) / Off / Always on / Time of day, the project form's list, from `FLASH_MODE_OPTIONS` in
   [`projectFlash.ts`](../../src/utils/projectFlash.ts)
 - **Flash LED**: IR / white, shown when the mode is not off
 - **Flash on at / Flash off at**: shown in time-of-day mode, in the phone's local time. The project and the camera keep the window in UTC (op35 start, op36 minutes), and the line under the fields shows what they will get. The conversion uses today's offset, so a window set before a daylight-saving change is an hour out after it until it is set again

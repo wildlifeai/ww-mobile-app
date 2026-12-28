@@ -8,7 +8,7 @@ import { useDevicePreDeploymentChecks } from '../../../hooks/useDevicePreDeploym
 import { useAppSelector } from '../../../redux'
 import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
 import { DeviceService } from '../../../services/DeviceService'
-import { CANNOT_REGISTER_TITLE, findLocalCamera, NO_ADDRESS_MESSAGE, resolveCamera } from '../../../services/cameraRegistration'
+import { CANNOT_REGISTER_TITLE, DEV_EUI_DIFFERS_TITLE, devEuiDiffersMessage, findLocalCamera, firstDevEuiNotice, NO_ADDRESS_MESSAGE, resolveCamera } from '../../../services/cameraRegistration'
 import { createBleSession } from '../../../ble/session/createBleSession'
 import { selectCurrentOrganisation } from '../../../redux/slices/authSlice'
 import { DeploymentService } from '../../../services/DeploymentService'
@@ -288,6 +288,10 @@ export const useDeviceDiscovery = (options?: UseDeviceDiscoveryOptions) => {
                         Alert.alert(CANNOT_REGISTER_TITLE, NO_ADDRESS_MESSAGE)
                         await disconnectDevice(device)
                         return
+                    }
+                    // Told once, and the connection carries on (#743)
+                    if (firstDevEuiNotice(registration)) {
+                        Alert.alert(DEV_EUI_DIFFERS_TITLE, devEuiDiffersMessage(registration.devEuiDiffers))
                     }
                     const dbDevice = registration.kind === 'registered' ? registration.device : undefined
                     log(`DB Device found: ${!!dbDevice}`)

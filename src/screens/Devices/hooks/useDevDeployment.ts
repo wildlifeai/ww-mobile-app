@@ -24,7 +24,7 @@ import {
 import ReferenceDataService from '../../../services/ReferenceDataService'
 import Device from '../../../database/models/Device'
 import Deployment from '../../../database/models/Deployment'
-import { resolveCamera, findLocalCamera, CANNOT_REGISTER_TITLE, NO_ADDRESS_MESSAGE } from '../../../services/cameraRegistration'
+import { resolveCamera, findLocalCamera, firstDevEuiNotice, devEuiDiffersMessage, CANNOT_REGISTER_TITLE, DEV_EUI_DIFFERS_TITLE, NO_ADDRESS_MESSAGE } from '../../../services/cameraRegistration'
 import { useBleSession } from '../../../hooks/useBleSession'
 import { commandRegistry } from '../../../ble/protocol/commandRegistry'
 import { useBleActions } from '../../../providers/BleEngineProvider'
@@ -616,6 +616,9 @@ export const useDevDeployment = ({
                     ? NO_ADDRESS_MESSAGE
                     : 'This phone could not save a record of this camera, so nothing was started. Connect to it from the scanner, then try again.')
                 return
+            }
+            if (firstDevEuiNotice(registration)) {
+                Alert.alert(DEV_EUI_DIFFERS_TITLE, devEuiDiffersMessage(registration.devEuiDiffers))
             }
             cameraRow = registration.device
             setDevice(cameraRow)

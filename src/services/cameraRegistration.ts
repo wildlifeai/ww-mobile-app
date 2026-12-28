@@ -11,14 +11,40 @@ import { isKnownOffline } from './connectivityWatch'
 
 export const CANNOT_REGISTER_TITLE = 'Cannot register this camera'
 
+/** The DevEUI a camera reports, and the different one its record holds (#743) */
+export interface DevEuiDifference {
+    onCamera: string
+    onRecord: string
+}
+
 export type CameraRegistration =
-    | { kind: 'registered'; device: Device }
+    | { kind: 'registered'; device: Device; devEuiDiffers?: DevEuiDifference }
     | { kind: 'cancelled' }
     | { kind: 'failed' }
     | { kind: 'no_address' }
 
 /** What an iPhone says when it meets a camera it cannot identify and has no row for (#685, decision 2) */
 export const NO_ADDRESS_MESSAGE = 'This iPhone cannot identify this camera yet. Connect from an Android phone, or once the camera has its LoRaWAN credentials.'
+
+export const DEV_EUI_DIFFERS_TITLE = "This camera's DevEUI does not match its record"
+
+/** What the user is told, once, about a camera whose DevEUI is not its record's (#743). Nothing is refused. */
+export const devEuiDiffersMessage = ({ onCamera, onRecord }: DevEuiDifference): string =>
+    `The camera reports ${onCamera}, and its record has ${onRecord}. You can keep using the camera, but its LoRaWAN messages may not reach its record. Please tell wildlife.ai, so the record can be checked.`
+
+// The rows already told about in this run of the app: one notice each, not one per connection
+const toldDevEuiDiffers = new Set<string>()
+
+/** Whether to tell the user now: true the first time a row's difference is seen in this run of the app */
+export function firstDevEuiNotice(registration: CameraRegistration): registration is { kind: 'registered'; device: Device; devEuiDiffers: DevEuiDifference } {
+    if (registration.kind !== 'registered' || !registration.devEuiDiffers) return false
+    if (toldDevEuiDiffers.has(registration.device.id)) return false
+    toldDevEuiDiffers.add(registration.device.id)
+    return true
+}
+
+/** For tests: forget which rows were told about */
+export const forgetDevEuiNotices = (): void => toldDevEuiDiffers.clear()
 
 /** The subset of a BLE session registration needs. `createBleSession` satisfies it. */
 export interface RegistrationSession {
@@ -54,8 +80,15 @@ export interface RegistrationSession {
  * ww-backend #474 repairs itself here. Only the phone's database is written,
  * never the camera.
  *
- * A row found without a DevEUI gets the one read (#620). `isCancelled` is
- * asked before anything is written.
+ * A row found without a DevEUI gets the one read (#620). A row found with one
+ * has it compared with the camera's (#743): Android reads the DevEUI for that
+ * too, one `get deveui` per connection. A camera that reports another DevEUI
+ * keeps its row and the row keeps its DevEUI, and the result says so in
+ * `devEuiDiffers` for the caller to tell the user. Nothing is refused: the
+ * DevEUI follows from the address, so it proves nothing about the camera, and
+ * a phone cannot change a record's DevEUI. A DevEUI that cannot be read, all
+ * zeros or the firmware's default is no difference. `isCancelled` is asked
+ * before anything is written.
  */
 export async function resolveCamera(args: {
     peripheralId: string
@@ -68,8 +101,8 @@ export async function resolveCamera(args: {
     const { peripheralId, name, userId, session, isCancelled, onStep } = args
     const isAndroid = isBluetoothAddress(peripheralId)
 
-    // Android reads the DevEUI only when a row needs it, as before; an iPhone
-    // needs it for the address, so it reads it on every connection.
+    // Android reads the DevEUI once a row is found or made, to fill it or to
+    // compare it (#743); an iPhone needs it for the address, so it reads it first.
     let euiRead = false
     let deviceEui: string | undefined
     const readEui = async () => {
@@ -81,10 +114,16 @@ export async function resolveCamera(args: {
     const address = isAndroid ? normaliseAddress(peripheralId) : addressFromDevEui(await readEui())
     const finish = async (device: Device): Promise<CameraRegistration> => {
         // One read per connection: a DevEUI already read, or found unreadable, is not asked again
+        const onRecord = device.deviceEui
         if (session && !(euiRead && !deviceEui)) await fillDeviceEui(device, session, userId, deviceEui)
         if (!isAndroid) {
             await rememberPeripheral(peripheralId, device.id)
             await rehomeLegacyRows(peripheralId, device)
+        }
+        const onCamera = onRecord ? await readEui() : undefined
+        if (onRecord && onCamera && onCamera.toUpperCase() !== onRecord.toUpperCase()) {
+            logWarn(`Camera ${device.bluetoothId} reports DevEUI ${onCamera}, its record has ${onRecord}: the user is told, nothing is refused (#743)`)
+            return { kind: 'registered', device, devEuiDiffers: { onCamera, onRecord } }
         }
         return { kind: 'registered', device }
     }

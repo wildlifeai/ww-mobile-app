@@ -1,6 +1,6 @@
 {
   "name": "wildlifewatcher",
-  "version": "0.0.78",
+  "version": "0.0.79",
   "private": true,
   "scripts": {
     "android": "npm run android:doctor && npm run types:cloud-dev && npm run db:sync-schema && npm run schema:generate && npx expo run:android",
@@ -144,6 +144,9 @@
     "yaml": "^2.9.0",
     "@getquip/expo-nordic-dfu": {
       "expo": "$expo"
+    },
+    "@expo/cli": {
+      "zod": "^4.6.6"
     }
   },
   "engines": {

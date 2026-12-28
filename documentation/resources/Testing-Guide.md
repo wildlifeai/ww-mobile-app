@@ -433,6 +433,10 @@ it") has the local commands for the gates.
 - `@getquip/expo-nordic-dfu` 3.0.2, its latest, declares `expo ^54` as a peer. The `overrides`
   entry in `package.json` lets it install under SDK 55 (#637); drop it once a release names
   SDK 55, and bench a Bluetooth firmware update after either change.
+- `@expo/cli` asks for zod 3, which has a high advisory (GHSA-mrhx-c7xc-m3w5) and no patched 3.x
+  release. The `overrides` entry gives the CLI alone zod 4. It uses zod only to check dev-tools
+  plugin descriptions, so nothing in the APK changes. Drop the entry once the installed
+  `@expo/cli` asks for zod 4.6.6 or later (#714).
 
 Everything else the version check reports is a real drift: fix it with `npx expo install --fix`
 in the pull request, as the first run of the workflow did for eight `expo-*` patch versions.
