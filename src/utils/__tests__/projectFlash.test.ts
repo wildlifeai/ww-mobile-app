@@ -150,7 +150,7 @@ describe('projectFlash', () => {
         it('describes each mode for the log and the project card', () => {
             expect(describeProjectFlash({ flash_mode: 'off', flash_led: 'ir' })).toBe('Flash off')
             expect(describeProjectFlash({ flash_mode: 'light_sensor', flash_led: 'ir' }))
-                .toBe('IR flash, light sensor decides')
+                .toBe('IR flash, only when dark')
             expect(describeProjectFlash({ flash_mode: 'always_on', flash_led: 'white' }))
                 .toBe('white flash, always on')
             expect(describeProjectFlash({

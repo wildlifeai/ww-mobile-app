@@ -282,7 +282,7 @@ export const shortFlashLabel = (project?: ProjectFlashColumns | null): string =>
 
 /**
  * One line for the deployment log and the project chip, e.g.
- * "IR flash, light sensor decides" or "Flash off".
+ * "IR flash, only when dark" or "Flash off".
  */
 export const describeProjectFlash = (project?: ProjectFlashColumns | null): string => {
     const { mode, led, windowStart, windowMinutes } = resolveProjectFlash(project)
@@ -292,7 +292,7 @@ export const describeProjectFlash = (project?: ProjectFlashColumns | null): stri
     const ledLabel = FLASH_LED_LABELS_BY_COLUMN[led]
     switch (mode) {
         case 'light_sensor':
-            return `${ledLabel} flash, light sensor decides`
+            return `${ledLabel} flash, only when dark`
         case 'always_on':
             return `${ledLabel} flash, always on`
         case 'time_of_day':
