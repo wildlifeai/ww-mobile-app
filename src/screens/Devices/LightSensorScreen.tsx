@@ -565,7 +565,7 @@ export const LightSensorScreen = () => {
                             {state.flashMode === null
                                 ? 'This firmware has no flash mode.'
                                 : state.flashMode === 1
-                                    ? 'Light sensor: the verdict below arms the flash. Still in development.'
+                                    ? 'Light sensor: the verdict below arms the flash.'
                                     : 'Only the light-sensor mode uses the verdict below.'}
                         </WWText>
                         <SegmentedButtons

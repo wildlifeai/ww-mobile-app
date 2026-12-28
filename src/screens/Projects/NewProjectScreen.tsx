@@ -24,7 +24,7 @@ import type { CreateProjectInput } from "../../types/project"
 import { log, logError } from '../../utils/logger'
 import { NewProjectBasicInfoSection } from './components/NewProjectBasicInfoSection'
 import { NewProjectSettingsSection } from './components/NewProjectSettingsSection'
-import { parseUtcMinutes } from '../../utils/projectFlash'
+import { NEW_PROJECT_FLASH_LED, NEW_PROJECT_FLASH_MODE, parseUtcMinutes } from '../../utils/projectFlash'
 import { captureMethodLabel } from '../../utils/captureMethodLabel'
 import { motionSensitivityLabel } from '../../utils/motionSensitivityLabel'
 
@@ -90,11 +90,8 @@ export const NewProjectScreen = () => {
 			model_id: "",
 			record_gps_in_images: false,
 			lorawan_required: false,
-			// Off, not the light-sensor mode the column defaults to: that mode
-			// depends on the firmware's AE light check, which is still being
-			// worked on (5 September 2026). A project says what it wants.
-			flash_mode: "off",
-			flash_led: "ir",
+			flash_mode: NEW_PROJECT_FLASH_MODE,
+			flash_led: NEW_PROJECT_FLASH_LED,
 			flash_window_start_minutes_utc: "",
 			flash_window_minutes: "",
 		},

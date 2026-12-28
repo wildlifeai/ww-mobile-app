@@ -55,18 +55,25 @@ export const FLASH_LED_OP_VALUE: Record<ProjectFlashLed, number> = {
  * What a project resolves to when its row predates the columns or carries a
  * value outside the check constraint.
  *
- * Deliberately NOT `light_sensor`, even though that is the column's default in
- * the backend migration. The firmware's AE light check is still being worked on
- * (Victor, 5 September 2026), so nothing in the app may fall back to a mode
- * that depends on it. `off` is the same thing the firmware itself defaults to,
- * and it is the only fallback that cannot fire an LED nobody chose.
- *
- * A project that wants a flash says so in its own row. When the light check is
- * trusted again, this constant is the one place to revisit.
+ * `off` is what the column and the firmware both default to, and the only
+ * fallback that cannot fire an LED nobody chose. It is not what a new project
+ * starts with: that is `NEW_PROJECT_FLASH_MODE`, a choice the user sees on the
+ * form. Keep the two apart, or a row with a missing value changes behaviour.
  */
 export const DEFAULT_FLASH_MODE: ProjectFlashMode = 'off'
 /** Which LED an unset row would use, if its mode were not `off`. */
 export const DEFAULT_FLASH_LED: ProjectFlashLed = 'ir'
+
+/**
+ * What the New Project form starts with: colour by day, black & white with the
+ * IR flash at night (Victor, 28 December 2026). `light_sensor` with `ir` is the
+ * pair `dayNightSwitch.ts` turns the camera's own switching on for, when the
+ * camera has both images and a build in `DAY_NIGHT_AI_BUILDS`. On any other
+ * camera the flash still follows the light, on whichever image is running.
+ * The brightness is `DEFAULT_CAPTURE_FLASH_BRIGHTNESS`, chosen per deployment.
+ */
+export const NEW_PROJECT_FLASH_MODE: ProjectFlashMode = 'light_sensor'
+export const NEW_PROJECT_FLASH_LED: ProjectFlashLed = 'ir'
 
 /** Human labels, for the project card and the deployment log. */
 export const FLASH_MODE_LABELS: Record<ProjectFlashMode, string> = {
@@ -87,15 +94,13 @@ export const FLASH_LED_LABELS_BY_COLUMN: Record<ProjectFlashLed, string> = {
  * two screens cannot drift the way the LED labels once did ("Visible" against
  * "White" for the same LED).
  *
- * "Light sensor" is last and marked, not hidden: it is the one mode whose
- * behaviour depends on the firmware's AE light check, still being worked on
- * (5 September 2026). Nothing in the app defaults to it.
+ * "Light sensor" leads because a new project starts on it.
  */
 export const FLASH_MODE_OPTIONS: Array<{ label: string; value: ProjectFlashMode }> = [
+    { label: `${FLASH_MODE_LABELS.light_sensor} (day/night)`, value: 'light_sensor' },
     { label: FLASH_MODE_LABELS.off, value: 'off' },
     { label: FLASH_MODE_LABELS.always_on, value: 'always_on' },
     { label: FLASH_MODE_LABELS.time_of_day, value: 'time_of_day' },
-    { label: `${FLASH_MODE_LABELS.light_sensor} (in development)`, value: 'light_sensor' },
 ]
 
 export const FLASH_LED_OPTIONS: Array<{ label: string; value: ProjectFlashLed }> = [
