@@ -61,7 +61,6 @@ const GOLDEN: Record<keyof typeof commandRegistry, Row> = {
     // Word for word from getKey() and acutetech_utils_make_key() in ww-hardware (#536)
     deveui: { wire: 'get deveui', accepts: 'DevEui: 70:B3:D5:7E:D0:07:00:01', rejects: 'Failed 2' },
     appeui: { wire: 'get appeui', accepts: 'AppEui: 00:00:00:00:00:00:00:00' },
-    appkey: { wire: 'get appkey', accepts: 'AppKey: 00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00' },
     selftest: { wire: 'selftest', accepts: 'Error bits = 0x0000' },
     // processSelfTestAck() and ble_commands_process() in ww-hardware
     // ble_commands.c (dev 88d0d31b, BLE 0.30.64, #589); `Unrecognised` from
