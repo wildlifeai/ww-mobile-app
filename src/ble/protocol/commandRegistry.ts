@@ -1267,13 +1267,6 @@ export const commandRegistry = {
     (match) => match[1].trim()
   ),
   
-  appkey: createSingleLineCommand<string>(
-    'appkey',
-    () => 'get appkey',
-    /^AppKey: (.+)$/,
-    (match) => match[1].trim()
-  ),
-
   // -- AI Advanced Commands --
   // The md command sets the HM0360 motion detection sensitivity.
   // Response: "MD sensitivity set to N". We keep maxRetries: 0 because
