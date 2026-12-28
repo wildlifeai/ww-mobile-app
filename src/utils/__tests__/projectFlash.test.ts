@@ -4,6 +4,8 @@ import {
     FLASH_LED_OPTIONS,
     FLASH_LED_OP_VALUE,
     FLASH_MODE_OPTIONS,
+    NEW_PROJECT_FLASH_LED,
+    NEW_PROJECT_FLASH_MODE,
     FLASH_MODE_OP_VALUE,
     describeProjectFlash,
     flashColumnsFromFields,
@@ -16,6 +18,7 @@ import {
     resolveProjectFlashOps,
     shortFlashLabel,
 } from '../projectFlash'
+import { projectWantsDayNight } from '../dayNightSwitch'
 
 describe('projectFlash', () => {
     describe('resolveProjectFlashOps', () => {
@@ -35,9 +38,8 @@ describe('projectFlash', () => {
             expect(resolveProjectFlashOps({ flash_mode: 'off', flash_led: 'ir' }).led).toBe(0)
         })
 
-        // The fallback is deliberately not the column's own default of
-        // light_sensor: the firmware's AE light check is still being worked on,
-        // so no code path here may land on a mode that depends on it.
+        // Not the new project's default: a missing value must never fire an
+        // LED nobody chose.
         it('falls back to no flash for a row that predates the columns', () => {
             const ops = resolveProjectFlashOps({})
             expect(DEFAULT_FLASH_MODE).toBe('off')
@@ -135,9 +137,12 @@ describe('projectFlash', () => {
             expect(FLASH_LED_OPTIONS.map(o => o.value).sort()).toEqual(Object.keys(FLASH_LED_OP_VALUE).sort())
         })
 
-        it('lead with off and mark the light sensor as in development', () => {
-            expect(FLASH_MODE_OPTIONS[0].value).toBe('off')
-            expect(FLASH_MODE_OPTIONS.find(o => o.value === 'light_sensor')?.label).toMatch(/in development/)
+        it('lead with the mode a new project starts on', () => {
+            expect(FLASH_MODE_OPTIONS[0].value).toBe(NEW_PROJECT_FLASH_MODE)
+        })
+
+        it('start a new project on the pair that asks for day/night switching', () => {
+            expect(projectWantsDayNight({ flash_mode: NEW_PROJECT_FLASH_MODE, flash_led: NEW_PROJECT_FLASH_LED })).toBe(true)
         })
     })
 
@@ -145,7 +150,7 @@ describe('projectFlash', () => {
         it('describes each mode for the log and the project card', () => {
             expect(describeProjectFlash({ flash_mode: 'off', flash_led: 'ir' })).toBe('Flash off')
             expect(describeProjectFlash({ flash_mode: 'light_sensor', flash_led: 'ir' }))
-                .toBe('IR flash, light sensor decides')
+                .toBe('IR flash, only when dark')
             expect(describeProjectFlash({ flash_mode: 'always_on', flash_led: 'white' }))
                 .toBe('white flash, always on')
             expect(describeProjectFlash({

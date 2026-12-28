@@ -344,6 +344,10 @@ STROBE-driven IR that lights motion frames at night: a project that wants no
 flash wants that closed too. Firmware that reports fewer than 37 parameters has
 no flash mode, so only the LED and its brightness are written there.
 
+A new project starts on `light_sensor` with the `ir` LED (`NEW_PROJECT_FLASH_MODE`, since 28
+December 2026), the pair that asks for day/night switching. Existing projects keep what they
+hold, and a row with no valid value still resolves to `off` (`DEFAULT_FLASH_MODE`).
+
 The brightness is the one flash setting the project does not hold: it is chosen on
 Start Monitoring, under Advanced settings, for each start, 50% unless changed
 ([`captureFlashBrightness.ts`](../../src/utils/captureFlashBrightness.ts)), and it goes to
