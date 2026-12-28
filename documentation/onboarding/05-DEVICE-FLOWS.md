@@ -80,9 +80,18 @@ LoRaWAN messages and Start Monitoring deploys it with LoRaWAN off (#619). When t
 connects to one, on the phone or taken from the server in step 3, it reads the DevEUI with the
 same `get deveui` and the same rules (`fillDeviceEui` in `cameraRegistration.ts`, #620), saves it
 on the record and queues a device `UPDATE`, which waits on the phone until a sync gets through;
-the server fills a camera's empty DevEUI once (ww-backend #420). A record that has one is never
-changed and the camera is asked nothing. A failed read or save is logged and the connection
-carries on.
+the server fills a camera's empty DevEUI once (ww-backend #420). A failed read or save is logged
+and the connection carries on.
+
+### A camera whose DevEUI is not its record's
+
+A record that has a DevEUI is never changed by the phone. The scanner still reads the camera's
+with one `get deveui` per connection, on Android as on an iPhone, and compares the two (#743).
+When the camera reports another one, the app says so in a notice, once per camera in each run of
+the app, and the connection carries on: nothing is refused. The camera stays usable, but its
+LoRaWAN messages may not reach its record, and only wildlife.ai can correct a record's DevEUI.
+A refusal, no answer, all zeros or the firmware's default DevEUI is not a difference. The check
+proves nothing about the camera itself, because a DevEUI follows from the address.
 
 The Engineer Console connects without any of this, so a camera met only through it has no
 device on the phone. The Dev Deployment Test runs the same `resolveCamera` when Start is pressed on

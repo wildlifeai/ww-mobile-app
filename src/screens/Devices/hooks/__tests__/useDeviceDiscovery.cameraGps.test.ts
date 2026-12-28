@@ -46,14 +46,17 @@ jest.mock('../../../../hooks/useBleInitialization', () => ({ useBleInitializatio
 jest.mock('../../../../ble/session/createBleSession', () => ({
 	createBleSession: () => ({
 		execute: jest.fn(async (command: () => { build: () => string }) => {
-			mockSent.push(command().build())
+			const text = command().build()
+			// The one read that compares the DevEUI with the record's (#743), not this test's subject
+			if (text === 'get deveui') return '70B3D57ED0000001'
+			mockSent.push(text)
 			return mockAnswers.shift()
 		}),
 	}),
 }))
 jest.mock('../../../../services/DeviceService', () => ({
 	DeviceService: {
-		// A DevEUI on the record, so the scanner asks the camera nothing for it (#620)
+		// A DevEUI on the record, the one the camera reports, so nothing is filled or said (#620, #743)
 		getDeviceByBluetoothId: jest.fn(async () => ({ id: 'device-1', deviceEui: '70B3D57ED0000001' })),
 		calculateDeviceStatus: jest.fn(async () => 'deployed'),
 	},

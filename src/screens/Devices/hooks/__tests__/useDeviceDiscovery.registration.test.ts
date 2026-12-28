@@ -3,6 +3,7 @@ import { renderHook, act } from '@testing-library/react-native'
 
 import { useDeviceDiscovery } from '../useDeviceDiscovery'
 import { DeviceService } from '../../../../services/DeviceService'
+import { DEV_EUI_DIFFERS_TITLE, forgetDevEuiNotices } from '../../../../services/cameraRegistration'
 
 /**
  * A camera this phone has not met is asked of the server before the scanner
@@ -93,6 +94,7 @@ beforeEach(() => {
 	deviceService.fillDeviceEui.mockResolvedValue(true)
 	mockExecute.mockClear()
 	mockExecute.mockResolvedValue(EUI)
+	forgetDevEuiNotices()
 	deviceService.calculateDeviceStatus.mockResolvedValue('needs_preparation')
 	ProjectService.getProjectsForUserInOrganisation.mockResolvedValue([{ id: 'project-1' }])
 })
@@ -105,7 +107,9 @@ describe('the scanner and a camera this phone has not met (#451)', () => {
 
 		expect(deviceService.adoptFromServer).toHaveBeenCalledWith({ address: 'AA:BB:CC:DD:EE:01', deviceEui: undefined })
 		expect(deviceService.createDevice).not.toHaveBeenCalled()
-		expect(mockExecute).not.toHaveBeenCalled()
+		// One read, to compare the DevEUI with the record's (#743)
+		expect(mockExecute).toHaveBeenCalledTimes(1)
+		expect(alert).not.toHaveBeenCalled()
 		expect(mockNavigation.navigate).toHaveBeenCalledWith('StartMonitoringDetailsStep', expect.objectContaining({
 			deviceId: 'device-server',
 		}))
@@ -248,14 +252,32 @@ describe('the scanner and a camera whose record has no DevEUI (#620)', () => {
 		expect(deviceService.createDevice).not.toHaveBeenCalled()
 	})
 
-	it('asks the camera nothing when the record has one', async () => {
+	it('reads it once to compare when the record has the same one, and says nothing', async () => {
+		deviceService.getDeviceByBluetoothId.mockResolvedValue({ id: 'device-here', deviceEui: EUI.toLowerCase() } as any)
+
+		await selectCamera()
+
+		expect(mockExecute).toHaveBeenCalledTimes(1)
+		expect(deviceService.fillDeviceEui).not.toHaveBeenCalled()
+		expect(alert).not.toHaveBeenCalled()
+		routedOn()
+	})
+
+	// A notice, not a refusal (#743)
+	it('tells the user once when the camera reports another one, and carries on', async () => {
 		deviceService.getDeviceByBluetoothId.mockResolvedValue({ id: 'device-here', deviceEui: 'D0C324FEFF1C0FE2' } as any)
 
 		await selectCamera()
 
-		expect(mockExecute).not.toHaveBeenCalled()
+		expect(mockExecute).toHaveBeenCalledTimes(1)
 		expect(deviceService.fillDeviceEui).not.toHaveBeenCalled()
+		expect(alert).toHaveBeenCalledTimes(1)
+		expect(alert).toHaveBeenCalledWith(DEV_EUI_DIFFERS_TITLE, expect.stringContaining('D0C324FEFF1C0FE2'))
 		routedOn()
+
+		// The next connection in this run of the app says nothing more
+		await selectCamera()
+		expect(alert).toHaveBeenCalledTimes(1)
 	})
 
 	it('carries on with nothing saved when the camera does not answer', async () => {
