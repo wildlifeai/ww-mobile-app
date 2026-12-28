@@ -302,16 +302,57 @@ describe('resolveCamera on Android, shared by the scanner and the Dev Deployment
 			expect(update.operationType).toBe('UPDATE')
 		})
 
-		it("asks nothing of a camera whose server row has one, and keeps that row as it is", async () => {
+		// One read per connection, to compare (#743)
+		it("reads it from a camera whose server row has the same one, and reports no difference", async () => {
+			mockDevicesOnServer = [{ ...mockServerDevice, device_eui: '70b3d57ed0070001' }]
+			const { sent, session } = cameraAnswering('DevEui: 70:B3:D5:7E:D0:07:00:01')
+
+			const result = await resolveCamera({ ...camera, session })
+
+			if (result.kind !== 'registered') throw new Error(`expected registered, got ${result.kind}`)
+			expect(sent).toEqual(['get deveui'])
+			expect(result.devEuiDiffers).toBeUndefined()
+			expect(await outbox('devices')).toEqual([])
+		})
+
+		it("says so when the camera reports another one, refuses nothing, and keeps the row as it is", async () => {
 			mockDevicesOnServer = [{ ...mockServerDevice, device_eui: 'D0C324FEFF1C0FE2' }]
 			const { sent, session } = cameraAnswering('DevEui: 70:B3:D5:7E:D0:07:00:01')
 
 			const result = await resolveCamera({ ...camera, session })
 
-			expect(result).toEqual({ kind: 'registered', device: expect.objectContaining({ id: SERVER }) })
-			expect(sent).toEqual([])
+			expect(result).toEqual({
+				kind: 'registered',
+				device: expect.objectContaining({ id: SERVER }),
+				devEuiDiffers: { onCamera: '70B3D57ED0070001', onRecord: 'D0C324FEFF1C0FE2' },
+			})
+			expect(sent).toEqual(['get deveui'])
 			expect((await database.get<Device>('devices').find(SERVER)).deviceEui).toBe('D0C324FEFF1C0FE2')
 			expect(await outbox('devices')).toEqual([])
+		})
+
+		it.each([
+			['refuses it', 'Failed 2'],
+			['reports all zeros', 'DevEui: 00:00:00:00:00:00:00:00'],
+			['reports the firmware default', 'DevEui: 00:80:E1:01:01:01:01:01'],
+			['does not answer', new Error('deveui: Timeout after 3000ms')],
+		])('reports no difference from the record when the camera %s', async (_, reply) => {
+			mockDevicesOnServer = [{ ...mockServerDevice, device_eui: 'D0C324FEFF1C0FE2' }]
+			const { session } = cameraAnswering(reply)
+
+			const result = await resolveCamera({ ...camera, session })
+
+			if (result.kind !== 'registered') throw new Error(`expected registered, got ${result.kind}`)
+			expect(result.devEuiDiffers).toBeUndefined()
+			expect((await database.get<Device>('devices').find(SERVER)).deviceEui).toBe('D0C324FEFF1C0FE2')
+		})
+
+		it('asks nothing without a session', async () => {
+			mockDevicesOnServer = [{ ...mockServerDevice, device_eui: 'D0C324FEFF1C0FE2' }]
+
+			const result = await resolveCamera(camera)
+
+			expect(result).toEqual({ kind: 'registered', device: expect.objectContaining({ id: SERVER }) })
 		})
 	})
 
