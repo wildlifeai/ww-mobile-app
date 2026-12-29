@@ -25,6 +25,7 @@ import { log, logError } from '../../utils/logger'
 import { NewProjectBasicInfoSection } from './components/NewProjectBasicInfoSection'
 import { NewProjectSettingsSection } from './components/NewProjectSettingsSection'
 import { NEW_PROJECT_FLASH_LED, NEW_PROJECT_FLASH_MODE, parseUtcMinutes } from '../../utils/projectFlash'
+import { cameraModelOptions } from '../../utils/cameraModels'
 import { captureMethodLabel } from '../../utils/captureMethodLabel'
 import { motionSensitivityLabel } from '../../utils/motionSensitivityLabel'
 
@@ -148,11 +149,7 @@ export const NewProjectScreen = () => {
 	)
 
 	const aiModelOptions = useMemo(
-		() =>
-			aiModels?.map((m) => ({
-				label: `${m.name} v${m.version}`,
-				value: m.id,
-			})) || [],
+		() => cameraModelOptions(aiModels),
 		[aiModels],
 	)
 

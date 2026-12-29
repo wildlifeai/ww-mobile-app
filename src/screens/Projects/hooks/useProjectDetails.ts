@@ -14,6 +14,7 @@ import {
 	useGetSamplingDesignsQuery,
 } from "../../../redux/api/projectsApi"
 import { formatUtcMinutes, parseUtcMinutes, resolveProjectFlash } from "../../../utils/projectFlash"
+import { cameraModelOptions } from '../../../utils/cameraModels'
 import { captureMethodLabel } from '../../../utils/captureMethodLabel'
 import { motionSensitivityLabel } from '../../../utils/motionSensitivityLabel'
 
@@ -160,6 +161,12 @@ export const useProjectDetails = (projectId: string, initialEditMode = false) =>
 	const aiModelOptions = useMemo(() => [
 		...(aiModels?.map(m => ({ label: `${m.name} (${m.version})`, value: m.id })) || []),
 	], [aiModels])
+
+	// What the edit form offers; aiModelOptions above names any model a project holds
+	const selectableModelOptions = useMemo(
+		() => cameraModelOptions(aiModels, project?.model_id),
+		[aiModels, project?.model_id]
+	)
 
 	const samplingDesignOptions = useMemo(() =>
 		samplingDesigns?.map(sd => ({ label: sd.value, value: sd.id.toString() })) || [],
@@ -323,6 +330,7 @@ export const useProjectDetails = (projectId: string, initialEditMode = false) =>
 		captureMethodOptions,
 		sensitivityOptions,
 		aiModelOptions,
+		selectableModelOptions,
 		isMotionDetection,
 		isTimeLapse,
 		selectedFlashMode,
