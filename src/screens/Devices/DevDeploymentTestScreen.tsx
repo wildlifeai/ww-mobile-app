@@ -45,6 +45,7 @@ import {
 // 21 September 2026; see the commented-out block in the Pictures card.
 //   import { TEST_BIT_SAVE_BMP } from '../../hooks/useDeviceSettings'
 import { useExtendedTheme } from '../../theme'
+import { cameraModelOptions } from '../../utils/cameraModels'
 import { captureMethodLabel } from '../../utils/captureMethodLabel'
 import { motionSensitivityLabel } from '../../utils/motionSensitivityLabel'
 
@@ -321,10 +322,7 @@ export const DevDeploymentTestScreen = () => {
                             value={aiModelIdOverride || NO_MODEL}
                             options={[
                                 { label: 'None (no AI)', value: NO_MODEL },
-                                ...aiModelOptions.map(m => ({
-                                    label: `${m.name} (${m.version})`,
-                                    value: m.id,
-                                })),
+                                ...cameraModelOptions(aiModelOptions, aiModelIdOverride),
                             ]}
                             onChange={(val) => setAiModelIdOverride(val === NO_MODEL ? null : val)}
                             disabled={submitting}

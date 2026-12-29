@@ -386,13 +386,19 @@ class ReferenceDataService {
         return { firmwareModelId, versionNumber }
     }
 
-    async getAiModels(): Promise<Array<{ id: string; name: string; version: string; description: string | null }>> {
+    /**
+     * Every synced model, server models included, so a project that holds one
+     * can still show its name. Pickers go through `cameraModelOptions`. A model
+     * without a family has no firmware ID, so no camera can load it.
+     */
+    async getAiModels(): Promise<Array<{ id: string; name: string; version: string; description: string | null; runsOnCamera: boolean }>> {
         const models = await database.get<AiModel>('ai_models').query().fetch()
         return models.map(m => ({
             id: m.serverId,
             name: m.name,
             version: m.version,
             description: m.description || null,
+            runsOnCamera: Boolean(m.modelFamilyId),
         }))
     }
 

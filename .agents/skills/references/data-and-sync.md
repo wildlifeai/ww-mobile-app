@@ -64,6 +64,9 @@ version for humans is
   with no model and only the Himax console said so. Two halves keep it closed: the pull asks for
   both, and `syncAiModel` refuses a project model it cannot resolve, before the deployment is
   created or anything is written to the device.
+- **`ai_models` also holds server models** (SpeciesNet, BioCLIP, DINOv3, Gemini), `deployed` with a
+  `cloud://` path and no family, so no camera can load one. Keep syncing them, because a project
+  may hold one and its name must show, but build every model picker with `cameraModelOptions`.
 - **Offline, the user stays signed in until the server says no** (#310). The app opens from
   the session auth-js keeps on disk, and a missing session with that one still stored means the
   refresh could not get through: auth-js removes it only on a real rejection. Never read "no

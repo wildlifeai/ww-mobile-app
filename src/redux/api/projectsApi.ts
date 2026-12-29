@@ -45,6 +45,7 @@ export interface AiModel {
 	name: string
 	version: string
 	description: string | null
+	runsOnCamera: boolean
 }
 
 export interface SamplingDesign {
