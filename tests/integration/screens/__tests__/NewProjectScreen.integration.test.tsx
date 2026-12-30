@@ -150,7 +150,10 @@ describe("NewProjectScreen - AI Model Integration", () => {
 		jest
 			.spyOn(projectsApi, "useGetAiModelsQuery")
 			.mockReturnValue({
-				data: mockModels,
+				data: [
+					...mockModels.map((m) => ({ ...m, runsOnCamera: true })),
+					{ id: "server-model", name: "BioCLIP", version: "2", description: null, runsOnCamera: false },
+				],
 				isLoading: false,
 				isSuccess: true,
 				isError: false,
@@ -199,12 +202,15 @@ describe("NewProjectScreen - AI Model Integration", () => {
 		// Wait for dropdown options to appear
 		await waitFor(() => {
 			expect(
-				screen.getByText("General Wildlife Model v1.0"),
+				screen.getByText("General Wildlife Model (1.0)"),
 			).toBeOnTheScreen()
 		})
 
+		// A server model cannot run on a camera, so it is not offered
+		expect(screen.queryByText(/BioCLIP/)).toBeNull()
+
 		// Select the first model
-		await fireEvent.press(screen.getByText("General Wildlife Model v1.0"))
+		await fireEvent.press(screen.getByText("General Wildlife Model (1.0)"))
 
 		// Fill other optional fields
 		const descriptionInput = screen.getByTestId("project-description-input")
@@ -419,7 +425,7 @@ describe("NewProjectScreen - AI Model Integration", () => {
 		jest
 			.spyOn(projectsApi, "useGetAiModelsQuery")
 			.mockReturnValue({
-				data: mockModels,
+				data: mockModels.map((m) => ({ ...m, runsOnCamera: true })),
 				isLoading: false,
 				isSuccess: true,
 				isError: false,

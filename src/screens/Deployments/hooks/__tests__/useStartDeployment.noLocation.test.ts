@@ -85,7 +85,7 @@ jest.mock('../../../../ble/workflows/deploymentPipeline', () => ({
 	deploymentConfiguredOps: jest.fn(() => new Set()),
 	resolveFirmwareIds: jest.fn(async () => ({})),
 	syncAiModel: jest.fn(), syncTime: jest.fn(), resetOps: jest.fn(async () => null),
-	configureDevice: jest.fn(), measureLight: jest.fn(),
+	configureDevice: jest.fn(), measureLight: jest.fn(), reportsLightLevel: jest.fn(async () => false),
 }))
 jest.mock('../../../../providers/BleEngineProvider', () => ({ useBleActions: jest.fn() }))
 jest.mock('../../../../hooks/useDeploymentConfiguration', () => ({ useDeploymentConfiguration: () => ({ configure: mockConfigure }), deploymentPingMinutes: () => null }))
@@ -408,5 +408,45 @@ describe('Start Monitoring flash brightness', () => {
 		await start(result)
 
 		expect(configured().flashBrightness).toBe(sent)
+	})
+})
+
+describe('Start Monitoring day/night switching on a build the app does not list', () => {
+	const reportsLightLevel = pipeline.reportsLightLevel as jest.Mock
+	const measureLight = pipeline.measureLight as jest.Mock
+	const project = mockProject as any
+	const ops = Array(37).fill('0')
+
+	beforeEach(() => {
+		Object.assign(project, { flash_mode: 'light_sensor', flash_led: 'ir' })
+		answers = ['Start without location']
+		mockExecute.mockImplementation(async (command: string): Promise<any> => {
+			// op34 = 1, so 7c runs its own light check
+			if (command === 'getops') return ops.map((op, index) => (index === 34 ? '1' : op))
+			if (command === 'slots') return { running: 'RP3 (day/colour)', slotA: 'RP3 (day/colour)', slotB: 'HM0360 (night/IR)' }
+			return 'v1.0.0'
+		})
+	})
+	afterEach(() => { delete project.flash_mode; delete project.flash_led })
+
+	it.each([true, false])('switching follows the light check: level sent %s', async sent => {
+		reportsLightLevel.mockResolvedValueOnce(sent)
+		const { result } = await mount()
+
+		await start(result)
+
+		expect(reportsLightLevel).toHaveBeenCalledTimes(1)
+		expect(configured().dayNightSwitching).toBe(sent)
+	})
+
+	it('after a model change only the first check sleeps the camera', async () => {
+		;(pipeline.syncAiModel as jest.Mock).mockResolvedValueOnce(true)
+		reportsLightLevel.mockResolvedValueOnce(true)
+		const { result } = await mount()
+
+		await start(result)
+
+		expect(reportsLightLevel.mock.calls[0][2]).toEqual({ afterModelChange: true })
+		expect(measureLight.mock.calls[0][2]).toEqual({ afterModelChange: false })
 	})
 })

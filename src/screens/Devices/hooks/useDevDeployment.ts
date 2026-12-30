@@ -209,7 +209,7 @@ export const useDevDeployment = ({
     // Reference data
     const [captureMethodOptions, setCaptureMethodOptions] = useState<Array<{ id: number; value: string; description: string }>>([])
     const [sensitivityOptions, setSensitivityOptions] = useState<Array<{ id: number; value: string; description: string }>>([])
-    const [aiModelOptions, setAiModelOptions] = useState<Array<{ id: string; name: string; version: string }>>([])
+    const [aiModelOptions, setAiModelOptions] = useState<Array<{ id: string; name: string; version: string; runsOnCamera: boolean }>>([])
 
     // Submission
     const [submitting, setSubmitting] = useState(false)

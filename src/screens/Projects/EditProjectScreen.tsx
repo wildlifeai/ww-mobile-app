@@ -42,7 +42,7 @@ export const EditProjectScreen = () => {
 		samplingDesignOptions,
 		captureMethodOptions,
 		sensitivityOptions,
-		aiModelOptions,
+		selectableModelOptions,
 		isMotionDetection,
 		isTimeLapse,
 		selectedFlashMode,
@@ -160,7 +160,7 @@ export const EditProjectScreen = () => {
 					samplingDesignOptions={samplingDesignOptions}
 					captureMethodOptions={captureMethodOptions}
 					sensitivityOptions={sensitivityOptions}
-					aiModelOptions={aiModelOptions}
+					aiModelOptions={selectableModelOptions}
 					isMotionDetection={isMotionDetection}
 					isTimeLapse={isTimeLapse}
 					isLoadingModels={isLoadingModels}

@@ -125,6 +125,18 @@ beforeEach(async () => {
 	await database.write(() => database.unsafeResetDatabase())
 })
 
+describe('ReferenceDataService.getAiModels', () => {
+	it('marks a model with no family as one no camera can run', async () => {
+		mockServer.rows = {
+			ai_models: [aiModel('camera'), aiModel('server', { model_family_id: null, model_path: 'cloud://bioclip/2' })],
+		}
+		await settle((ReferenceDataService as any).syncAiModels())
+
+		const models = await ReferenceDataService.getAiModels()
+		expect(models.map((m) => [m.id, m.runsOnCamera]).sort()).toEqual([['camera', true], ['server', false]])
+	})
+})
+
 describe('ReferenceDataService.syncReferenceData', () => {
 	it('pulls every reference table, then asks for the model and firmware files', async () => {
 		mockServer.rows = {
@@ -141,7 +153,7 @@ describe('ReferenceDataService.syncReferenceData', () => {
 		expect(await ReferenceDataService.getCaptureMethods()).toEqual([{ id: 1, value: 'Motion detection', description: 'Wakes on motion' }])
 		expect(await ReferenceDataService.getActivitySensitivity()).toEqual([{ id: 2, value: 'Medium', description: 'Most sites' }])
 		expect(await ReferenceDataService.getSamplingDesigns()).toEqual([{ id: 3, value: 'Systematic', description: 'A grid' }])
-		expect(await ReferenceDataService.getAiModels()).toEqual([{ id: 'model-1', name: 'Rodents model-1', version: 'v1.1', description: null }])
+		expect(await ReferenceDataService.getAiModels()).toEqual([{ id: 'model-1', name: 'Rodents model-1', version: 'v1.1', description: null, runsOnCamera: true }])
 		expect((await firmwares()).map((fw) => fw.id)).toEqual(['fw-1'])
 		expect(prefetch).toHaveBeenCalledWith('reference data')
 	})

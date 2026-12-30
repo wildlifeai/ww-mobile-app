@@ -39,18 +39,21 @@ import { aiBuildTime } from './versionUtils'
 export const DAY_NIGHT_CHECK_INTERVAL_MINUTES = LIGHT_CHECK_INTERVAL_MINUTES
 
 /**
- * The AI builds known to switch safely, one per camera image. They carry the
- * four guards of Seeed issue 326 (two agreeing light decisions before a
+ * The AI builds known to switch safely that do not say so themselves. They carry
+ * the four guards of Seeed issue 326 (two agreeing light decisions before a
  * switch, op25 aligned to the running image, the light checked only when a
  * switch can happen, no IR flash from the RP3): the closed Seeed PR 325 build
  * that passed the closet test and ran the December field tests on dev.
  *
- * A list and not a date floor. Seeed's dev has no guards, so a production
- * build made from it is newer than these two and switches on one reading. The
- * firmware reports no capability for the guards, so add each build that
- * carries issue 326 here once it reaches the catalogue. Only the running
- * image's build is known (`AI ver`), and Update software installs both images
- * from one catalogue pair.
+ * Later firmware needs no entry here. The light level rule (Seeed PR 332) is
+ * built on the same guards, and its light check sends `level = N`, so Start
+ * Monitoring runs one check and looks for it (`reportsLightLevel`). That is a
+ * cross-repo contract: a build that sends a level must carry the guards.
+ *
+ * A list and not a date floor. A build without the guards can be newer than
+ * these two: the production build of 29 December 2026 is, and it switches on
+ * one reading. Only the running image's build is known (`AI ver`), and Update
+ * software installs both images from one catalogue pair.
  */
 export const DAY_NIGHT_AI_BUILDS = [
     'WW500_C02 06:14:25 Dec 18 2026', // RP3
@@ -90,21 +93,23 @@ const NEEDS_BOTH = 'Day/night switching needs both camera images. Install them w
  *
  * `slots` is the `AI slots` reply, or null when it could not be read.
  * `currentOps` decides whether the firmware has op26 at all, and `aiVersion`
- * (the running image's `AI ver`) whether it has the switching guards.
+ * (the running image's `AI ver`) or `reportsLevel` (its light check sent a
+ * level) whether it has the switching guards.
  */
 export const planDayNight = (
     project: ProjectFlashColumns | null | undefined,
     slots: SlotImages | null,
     currentOps: string[],
     aiVersion: string | null | undefined,
+    reportsLevel: boolean = false,
 ): DayNightPlan => {
     if (!projectWantsDayNight(project)) return { kind: 'off', reason: 'project' }
 
-    if (currentOps.length <= OP_PARAMETER.SLOT_SWITCH || !aiBuildSwitchesSafely(aiVersion)) {
+    if (currentOps.length <= OP_PARAMETER.SLOT_SWITCH || !(aiBuildSwitchesSafely(aiVersion) || reportsLevel)) {
         return {
             kind: 'off',
             reason: 'camera',
-            message: "This camera's AI software cannot switch between day and night safely, so switching stays off. The camera keeps the image that is active now.",
+            message: "The app could not confirm that this camera's AI software switches between day and night safely, so switching stays off. The camera keeps the image that is active now.",
         }
     }
 
@@ -129,6 +134,19 @@ export const planDayNight = (
 
     return { kind: 'off', reason: 'camera', message: `${NEEDS_BOTH} Both slots hold the same camera's image.` }
 }
+
+/**
+ * Is a light check worth running to decide? Only when its answer is all that is
+ * missing: the project asks, both images are there, and the build is not listed.
+ */
+export const needsLevelCheck = (
+    project: ProjectFlashColumns | null | undefined,
+    slots: SlotImages | null,
+    currentOps: string[],
+    aiVersion: string | null | undefined,
+): boolean =>
+    planDayNight(project, slots, currentOps, aiVersion).kind === 'off'
+    && planDayNight(project, slots, currentOps, aiVersion, true).kind === 'on'
 
 /**
  * The op writes for the plan: op26 = 1 when it is on, nothing when it is off,
