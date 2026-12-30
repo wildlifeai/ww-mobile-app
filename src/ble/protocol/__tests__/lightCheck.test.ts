@@ -120,3 +120,11 @@ describe('summariseLightCheck', () => {
             .toBe('no details sent')
     })
 })
+
+describe('the light level (Seeed PR 332)', () => {
+	it('is read when the firmware sends it, and null when it does not', () => {
+		const check = parseLightCheck('AE light check: AGain = 2, conv=Y, level = 1504 -> BRIGHT (change)')
+		expect(check).toMatchObject({ level: 1504, analogGain: 2, converged: true, dark: false, changed: true })
+		expect(parseLightCheck('AE light check: AGain = 3, conv=N -> DARK (change)')?.level).toBeNull()
+	})
+})

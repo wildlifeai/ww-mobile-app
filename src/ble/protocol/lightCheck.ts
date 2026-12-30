@@ -14,13 +14,20 @@
  *
  *   AE light check: AGain = 3, conv=N -> DARK (change)
  *
+ * Firmware with the light level rule (Seeed PR 332) adds the level it decided on:
+ *
+ *   AE light check: AGain = 2, conv=Y, level = 1504 -> BRIGHT (change)
+ *
  * Older firmware spelled the same fields out in full (`threshold = 65`,
  * `analog gain = 4`, `converged = no`, `gain railed = yes`, `(changed)`), and
  * bench logs from that period still parse.
  *
  * ## What the app does with it
  *
- * Nothing that matters. The measurement the app reports is built from the raw
+ * One thing: a `level` says the firmware switches day and night safely, which
+ * Start Monitoring asks before it turns switching on (`utils/dayNightSwitch.ts`).
+ *
+ * Nothing else that matters. The measurement the app reports is built from the raw
  * `HM0360 AE regs` block, which every firmware sends after every capture and
  * every light check regardless of algorithm. This line is recorded beside it as
  * the device's opinion, so a bench run can compare what the firmware decided
@@ -52,6 +59,8 @@ export interface LightCheck {
   frames: number | null
   /** Analog gain register, 0-7 */
   analogGain: number | null
+  /** The light level behind the verdict, higher is darker. Only firmware with the light level rule sends it */
+  level: number | null
   /** false in real darkness, because the sensor rails. A confidence signal, not an error */
   converged: boolean | null
   /** Both gains at their ceiling: the mean-based algorithm short-circuits to DARK on this */
@@ -105,6 +114,7 @@ export const parseLightCheck = (line: string): LightCheck | null => {
     maxAE: num(line, /\bmax\s+(\d+)/i),
     frames: num(line, /(\d+)\s+frames/i),
     analogGain: num(line, /\b(?:analog gain|AGain)\s*=\s*(\d+)/i),
+    level: num(line, /\blevel\s*=\s*(\d+)/i),
     converged: bool(line, /\b(?:converged|conv)\s*=\s*(yes|no|Y|N)\b/i),
     gainRailed: bool(line, /gain railed\s*=\s*(yes|no|Y|N)\b/i),
     changed: /\(changed?\)/i.test(line),

@@ -8,6 +8,8 @@
 import { BleSession } from '../session/createBleSession'
 import { AI_NOT_ANSWERING_MSG, commandRegistry, isAiNotResponding } from '../protocol/commandRegistry'
 import { awaitAeRegisters } from '../protocol/awaitAeRegisters'
+import { bleEventBus, BleEvent } from '../protocol/eventBus'
+import { parseLightCheck } from '../protocol/lightCheck'
 import { runFileTransferPipeline } from '../protocol/fileTransfer'
 import { crc16ccitt } from '../protocol/fileTransfer/crc16ccitt'
 import { FileTransferError } from '../protocol/fileTransfer/fileTransferTypes'
@@ -192,6 +194,33 @@ export async function measureLight(
         // Torn down once the race has settled, never inside the losing branch.
         pending.cancel()
     }
+}
+
+/**
+ * Does this camera's light check report a light level? Runs one and reads the
+ * `AE light check` line, which arrives before the register block `measureLight`
+ * waits for. A level means the firmware has the switching guards
+ * (`utils/dayNightSwitch.ts`). False when no check could be read.
+ */
+export async function reportsLightLevel(
+    session: BleSession,
+    deviceId: string,
+    options: { afterModelChange?: boolean } = {}
+): Promise<boolean> {
+    let found = false
+    const listener = (event: BleEvent & { type: 'TEXT_LINE' }) => {
+        if (event.deviceId !== deviceId) return
+        const check = parseLightCheck(event.line)
+        if (check && check.level !== null) found = true
+    }
+    bleEventBus.on('textLine', listener)
+    try {
+        await measureLight(session, deviceId, options)
+    } finally {
+        bleEventBus.removeListener('textLine', listener)
+    }
+    log(`[Deployment] light check reports a level: ${found}`)
+    return found
 }
 
 /**

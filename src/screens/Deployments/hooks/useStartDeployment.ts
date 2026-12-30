@@ -48,7 +48,7 @@ import type { UseFirmwareStatusReturn } from '../../Devices/hooks/useFirmwareSta
 import { calculateDistance } from '../../../utils/gpsUtils'
 import { CAMERA_VARIANT_LABELS, CameraVariant, parseVariant } from '../../../utils/cameraVariant'
 import { checkFlashAgainstCamera } from '../../../utils/flashCameraMatch'
-import { planDayNight, projectWantsDayNight, DAY_NIGHT_CHECK_INTERVAL_MINUTES } from '../../../utils/dayNightSwitch'
+import { needsLevelCheck, planDayNight, projectWantsDayNight, DAY_NIGHT_CHECK_INTERVAL_MINUTES } from '../../../utils/dayNightSwitch'
 import { DEFAULT_CAPTURE_FLASH_BRIGHTNESS } from '../../../utils/captureFlashBrightness'
 import { mdSensitivityLevel } from '../../../utils/mdSensitivity'
 import { withoutArchived } from '../../../utils/projectArchive'
@@ -850,7 +850,17 @@ export const useStartDeployment = ({
                     logWarn('[Deployment] Could not read the camera images for day/night switching:', slotsError)
                 }
             }
-            const dayNight = planDayNight(project, slotsReply, currentOps, aiVersion)
+            // A build the app does not know shows its switching guards in a light
+            // check. After a model change that check sleeps the camera first,
+            // so the one in 7c no longer has to.
+            let sleepBeforeLightCheck = modelChanged
+            let reportsLevel = false
+            if (needsLevelCheck(project, slotsReply, currentOps, aiVersion)) {
+                progress.addLog('Checking that the camera can switch between day and night...')
+                reportsLevel = await pipeline.reportsLightLevel(bleSession, bleDevice.id, { afterModelChange: sleepBeforeLightCheck })
+                sleepBeforeLightCheck = false
+            }
+            const dayNight = planDayNight(project, slotsReply, currentOps, aiVersion, reportsLevel)
             if (dayNight.kind === 'off' && dayNight.reason === 'camera') {
                 progress.addLog(`\u26a0\ufe0f ${dayNight.message}`)
             }
@@ -989,7 +999,7 @@ export const useStartDeployment = ({
                 let freshReading = false
 
                 if (lightSensorRuns && bleSession && bleDevice) {
-                    const outcome = await pipeline.measureLight(bleSession, bleDevice.id, { afterModelChange: modelChanged })
+                    const outcome = await pipeline.measureLight(bleSession, bleDevice.id, { afterModelChange: sleepBeforeLightCheck })
                     let measured = outcome === 'ok'
 
                     if (outcome === 'unsupported') {

@@ -1,4 +1,4 @@
-import { measureLight } from '../deploymentPipeline'
+import { measureLight, reportsLightLevel } from '../deploymentPipeline'
 import { bleEventBus } from '../../protocol/eventBus'
 
 jest.mock('../../../utils/logger', () => ({
@@ -178,5 +178,37 @@ describe('measureLight after a model change', () => {
         await expect(measureLight(session as any, DEVICE, { afterModelChange: true })).resolves.toBe('ok')
 
         expect(session.events).toEqual(['AI dpd', 'waitForSleep', 'AI light'])
+    })
+})
+
+/** The decision line comes before the register block, and only guarded firmware puts a level in it */
+describe('reportsLightLevel', () => {
+    const DEVICE = 'AA:BB:CC:DD:EE:FF'
+    const LEVEL_LINE = 'AE light check: AGain = 2, conv=Y, level = 1504 -> BRIGHT'
+    const REGISTERS = ['HM0360 AE regs:', '  Analog gain = 2', '  AE Mean = 81', '  AEConverged?: Y']
+
+    const answering = (lines: string[], deviceId = DEVICE) => ({
+        execute: jest.fn(async () => {
+            lines.forEach(line => bleEventBus.emitEvent({ type: 'TEXT_LINE', line, ts: Date.now(), deviceId }))
+            REGISTERS.forEach(line => bleEventBus.emitEvent({ type: 'TEXT_LINE', line, ts: Date.now(), deviceId: DEVICE }))
+            return true
+        }),
+    })
+
+    it('is true when the light check sends a level', async () => {
+        await expect(reportsLightLevel(answering([LEVEL_LINE]) as any, DEVICE)).resolves.toBe(true)
+        expect(bleEventBus.listenerCount('textLine')).toBe(0)
+    })
+
+    it('is false without a level, without a decision line, or for another camera', async () => {
+        await expect(reportsLightLevel(answering(['AE light check: AGain = 2, conv=Y -> BRIGHT']) as any, DEVICE)).resolves.toBe(false)
+        await expect(reportsLightLevel(answering([]) as any, DEVICE)).resolves.toBe(false)
+        await expect(reportsLightLevel(answering([LEVEL_LINE], '11:22:33:44:55:66') as any, DEVICE)).resolves.toBe(false)
+    })
+
+    it('is false, and leaves no listener, on firmware without `AI light`', async () => {
+        const session = { execute: jest.fn(async () => { throw new Error('Unrecognised command') }) }
+        await expect(reportsLightLevel(session as any, DEVICE)).resolves.toBe(false)
+        expect(bleEventBus.listenerCount('textLine')).toBe(0)
     })
 })
