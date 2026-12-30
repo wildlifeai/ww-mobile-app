@@ -73,12 +73,14 @@ that clause is not reproduced. In practice a railed frame scores dark on the mea
 >
 > Since 15 December 2026 the day and night choice is carried by the flash columns. A project
 > whose flash is the light sensor with the IR LED gets op26 = 1 and op24 = 30, written after the
-> reset, on a camera whose `AI slots` shows one HM0360 and one RP3 image and whose AI build is
-> one of `DAY_NIGHT_AI_BUILDS`, the builds known to carry the switching guards of Seeed issue 326
-> (two agreeing decisions before a switch, op25 aligned to the running image, no IR flash from the
-> RP3). Other builds know op26 but switch on a single reading. The firmware reports no capability
-> for the guards, and a newer build made without them would pass a date check, so each guarded
-> build is added to the list by hand when it lands. Every other camera keeps op26 = 0 and its
+> reset, on a camera whose `AI slots` shows one HM0360 and one RP3 image and whose AI firmware
+> carries the switching guards of Seeed issue 326 (two agreeing decisions before a switch, op25
+> aligned to the running image, no IR flash from the RP3). Other builds know op26 but switch on a
+> single reading, and can be newer, so a date does not tell. The app recognises the guards in two
+> ways: the build is one of `DAY_NIGHT_AI_BUILDS`, or its light check sends `level = N`, which came
+> with the light level rule of Seeed PR 332 on top of the guards. For a build not listed, Start
+> Monitoring runs one `AI light` before the reset to look for it. **A build that sends a level must
+> carry the guards**, a contract with the Seeed repo. Every other camera keeps op26 = 0 and its
 > image. The five-camera trial of 14 to 16 December 2026 is why: three
 > colour cameras kept their image all night under an IR flash they cannot see, while the light
 > decision itself changed state only at dusk and dawn. The rule is
