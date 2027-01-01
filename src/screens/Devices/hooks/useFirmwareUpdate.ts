@@ -243,7 +243,7 @@ const HIMAX_PHASE_LABELS: Record<UpdatePhase, string> = {
     transferring: 'Transferring firmware to SD card...',
     sending: 'Sending firmware update command...',
     waking: 'AI processor waking up...',
-    flashing: 'Writing firmware to flash — typically 5-10 min...',
+    flashing: 'Writing firmware to flash, which takes about a minute...',
     rebooting: 'Rebooting AI processor (takes 6-10s)...',
     reconnecting: 'Reconnecting to device...',
     verifying: 'Verifying new firmware version...',
@@ -509,7 +509,7 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
 
     // Keep the screen awake for the WHOLE update, not just the file transfer
     // (runFileTransferPipeline holds its own per-transfer tag). The Himax
-    // flash phase (5-10 min of waiting) and the BLE DFU had no coverage: the
+    // flash phase (20 to 60 s an image) and the BLE DFU had no coverage: the
     // screen sleeping backgrounds the app, iOS throttles/park the BLE link,
     // and the session dies mid-update.
     useEffect(() => {

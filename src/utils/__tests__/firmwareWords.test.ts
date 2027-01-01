@@ -62,7 +62,7 @@ describe('updateStep', () => {
 
 	it('counts the images of a two-image AI update', () => {
 		expect(updateStep('himax', 'transferring', pair)).toBe('Sending image 1 of 2 to the camera')
-		expect(updateStep('himax', 'flashing', { total: 2, done: 1 })).toBe('Installing image 2 of 2, which takes a few minutes')
+		expect(updateStep('himax', 'flashing', { total: 2, done: 1 })).toBe('Installing image 2 of 2, which takes about a minute')
 		expect(updateStep('himax', 'rebooting', pair)).toBe('Restarting the camera')
 		// The check between images is the camera booting the first one (bench, 1 October 2026)
 		expect(updateStep('himax', 'preflight', { total: 2, done: 1 })).toBe('Restarting the camera')
@@ -73,8 +73,8 @@ describe('updateStep', () => {
 	it('names the image being sent while sending, and the one being installed after', () => {
 		expect(updateStep('himax', 'downloading', { total: 2, onCard: 0, done: 0 })).toBe('Downloading')
 		expect(updateStep('himax', 'transferring', { total: 2, onCard: 1, done: 0 })).toBe('Sending image 2 of 2 to the camera')
-		expect(updateStep('himax', 'sending', { total: 2, onCard: 2, done: 0 })).toBe('Installing image 1 of 2, which takes a few minutes')
-		expect(updateStep('himax', 'flashing', { total: 2, onCard: 2, done: 1 })).toBe('Installing image 2 of 2, which takes a few minutes')
+		expect(updateStep('himax', 'sending', { total: 2, onCard: 2, done: 0 })).toBe('Installing image 1 of 2, which takes about a minute')
+		expect(updateStep('himax', 'flashing', { total: 2, onCard: 2, done: 1 })).toBe('Installing image 2 of 2, which takes about a minute')
 	})
 
 	it('words the BLE update without images', () => {

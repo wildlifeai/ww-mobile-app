@@ -89,7 +89,7 @@ export const updateStep = (
         case 'sending':
         case 'waking':
         case 'flashing': return target === 'himax'
-            ? `Installing${image}, which takes a few minutes`
+            ? `Installing${image}, which takes about a minute`
             : 'Installing'
         case 'rebooting':
         case 'reconnecting':
