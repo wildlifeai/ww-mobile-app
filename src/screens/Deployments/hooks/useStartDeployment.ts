@@ -30,6 +30,7 @@ import { useBleActions } from '../../../providers/BleEngineProvider'
 import { deploymentPingMinutes, useDeploymentConfiguration } from '../../../hooks/useDeploymentConfiguration'
 import { deploymentLorawanOn, resolveLorawanPingMinutes } from '../../../utils/projectLorawanPing'
 import { useBle } from '../../../hooks/useBle'
+import { useReconnectCamera } from '../../../hooks/useReconnectCamera'
 import { useGPSLocation } from '../../../hooks/useGPSLocation'
 import type { GPSLocation } from '../../../redux/slices/locationSlice'
 import { lastKnownPosition, MapPoint, needsPin, StartLocation } from '../../../utils/startLocation'
@@ -68,7 +69,6 @@ interface UseStartDeploymentParams {
  * camera itself.
  */
 /** How long Reconnect tries before saying the camera did not answer */
-const RECONNECT_TIMEOUT_MS = 20000
 
 export interface CameraFirmware {
     bleVersion: string | null
@@ -139,7 +139,7 @@ export const useStartDeployment = ({
     const currentOrganisation = useAppSelector(selectCurrentOrganisation)
 
     // BLE Hooks
-    const { disconnectDevice, connectDevice } = useBle()
+    const { disconnectDevice } = useBle()
     const { quiesceDevice } = useDeviceSettings()
     
     // NEW EVENT-FIRST ARCHITECTURE (SHADOW MODE)
@@ -574,29 +574,9 @@ export const useStartDeployment = ({
         }
     }, [bleDevice, submitting, navigation, isInitializing, monitoring.isMonitoring])  
 
-    // Reconnect in place after the link dropped during setup (#571). The camera
-    // advertises again only after its middle button, so the screen asks for that
-    // first. Nothing else is written: the connection needs no setup of its own here.
-    const [isReconnecting, setIsReconnecting] = useState(false)
-    const [reconnectFailed, setReconnectFailed] = useState(false)
+    // Reconnect in place after the link dropped during setup (#571)
     const connectionLost = !!bleDevice && !bleDevice.connected && !monitoring.isMonitoring && !submitting
-    useEffect(() => {
-        if (bleDevice?.connected) setReconnectFailed(false)
-    }, [bleDevice?.connected])
-    const handleReconnect = useCallback(async () => {
-        if (!bleDevice || bleDevice.connected || isReconnecting) return
-        setIsReconnecting(true)
-        setReconnectFailed(false)
-        try {
-            const result = await connectDevice({ ...bleDevice, connected: false }, RECONNECT_TIMEOUT_MS)
-            if (!result?.connected) setReconnectFailed(true)
-        } catch (e) {
-            logWarn('[Deployment] Reconnect failed:', e)
-            setReconnectFailed(true)
-        } finally {
-            setIsReconnecting(false)
-        }
-    }, [bleDevice, isReconnecting, connectDevice])
+    const { isReconnecting, reconnectFailed, handleReconnect } = useReconnectCamera(bleDevice)
 
     const handleStartDeployment = useCallback(async (cameraFirmware?: CameraFirmware) => {
         // What the camera runs: the screen's latest reading when it passes one,

@@ -31,6 +31,12 @@ jest.mock('../useFirmwareUpdate', () => ({
     useFirmwareUpdate: ({ target }: { target: 'ble' | 'himax' }) => mockHooks[target],
     firmware83Filename: () => 'NONE.IMG',
 }))
+const mockKeepAwake = jest.fn(async (_tag?: string) => {})
+const mockLetSleep = jest.fn(async (_tag?: string) => {})
+jest.mock('expo-keep-awake', () => ({
+    activateKeepAwakeAsync: (tag?: string) => mockKeepAwake(tag),
+    deactivateKeepAwake: (tag?: string) => mockLetSleep(tag),
+}))
 jest.mock('../../../../utils/logger', () => ({ log: jest.fn(), logWarn: jest.fn(), logError: jest.fn() }))
 
 const hook = (extra: Record<string, unknown>) => ({
@@ -145,5 +151,69 @@ describe('useSoftwareUpdate', () => {
         expect(mockHooks.ble.startUpdate).toHaveBeenCalledTimes(1)
         expect(mockHooks.himax.startUpdate).toHaveBeenCalledWith({ himaxSource: 'download', stopAfterFirstImage: false })
         expect(result.current.state).toBe('complete')
+    })
+    // Victor's phone, 1 January 2027: the camera dropped during the check, and
+    // the screen said "Checking the camera" for as long as it was open
+    it('says the camera disconnected, not that it is still checking', async () => {
+        mockHooks.ble = hook({ isPreflightDone: false })
+        mockHooks.himax = hook({ isPreflightDone: false })
+        const { result, rerender } = await renderHook(
+            ({ connected }: { connected: boolean }) => useSoftwareUpdate({ device: { ...device, connected } }),
+            { initialProps: { connected: true } })
+        expect(result.current.check).toBe('checking')
+
+        await rerender({ connected: false })
+        expect(result.current.check).toBe('disconnected')
+    })
+
+    it.each([
+        ['neither version', null, null],
+        ['no Bluetooth version', null, HM0360.version],
+        ['no AI version', '0.30.61', null],
+        ['no AI version, with the Bluetooth firmware behind', '0.30.58', null],
+    ])('with %s, says it got no answer and plans nothing', async (_case, bleVersion, aiVersion) => {
+        mockHooks.ble = hook({ previousVersion: bleVersion, latestFirmware: { version: '0.30.61' } })
+        mockHooks.himax = hook({ previousVersion: aiVersion })
+        const { result } = await renderHook(() => useSoftwareUpdate({ device }))
+        expect(result.current.check).toBe('no_answer')
+        expect(result.current.plan).toEqual([])
+
+        await act(async () => { result.current.checkAgain() })
+        expect(mockHooks.ble.rerunPreflight).toHaveBeenCalledTimes(1)
+        expect(mockHooks.himax.rerunPreflight).toHaveBeenCalledTimes(1)
+    })
+
+    it('still finishes a half-done update when the AI processor does not answer', async () => {
+        mockHooks.himax = hook({ previousVersion: null, updateRecord: HALF_DONE })
+        const { result } = await renderHook(() => useSoftwareUpdate({ device }))
+        expect(result.current.check).toBe('read')
+        expect(result.current.plan).toEqual(['ble', 'ai'])
+    })
+
+    it('a retry the camera does not answer fails, rather than reading up to date', async () => {
+        mockHooks.himax.startUpdate = jest.fn(async () => false)
+        const { result, rerender } = await renderHook(() => useSoftwareUpdate({ device }))
+        await act(async () => { await result.current.start() })
+        expect(result.current.state).toBe('failed')
+
+        mockHooks.ble = hook({ previousVersion: null })
+        mockHooks.himax = hook({ previousVersion: null })
+        await rerender({})
+        await act(async () => { await result.current.start() })
+        expect(result.current.state).toBe('failed')
+        expect(result.current.errorMsg).toMatch(/did not answer/)
+    })
+
+    it('keeps the screen on while it checks, and lets it sleep once read', async () => {
+        mockKeepAwake.mockClear()
+        mockLetSleep.mockClear()
+        mockHooks.ble = hook({ isPreflightDone: false })
+        const { rerender } = await renderHook(() => useSoftwareUpdate({ device }))
+        expect(mockKeepAwake).toHaveBeenCalledWith('software-update')
+        expect(mockLetSleep).not.toHaveBeenCalled()
+
+        mockHooks.ble = hook({ previousVersion: '0.30.61', latestFirmware: { version: '0.30.61' } })
+        await rerender({})
+        expect(mockLetSleep).toHaveBeenCalledWith('software-update')
     })
 })

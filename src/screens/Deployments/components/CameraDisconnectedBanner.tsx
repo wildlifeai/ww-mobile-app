@@ -7,14 +7,17 @@ interface Props {
     isReconnecting: boolean
     reconnectFailed: boolean
     onReconnect: () => void
+    /** What reconnecting leads to, after the instruction */
+    afterwards?: string
 }
 
 /**
- * Start Monitoring's own word that the camera dropped the link during setup,
- * with Reconnect in place, so what was entered stays (#571). The camera
+ * The screen's own word that the camera dropped the link, with Reconnect in
+ * place: in Start Monitoring's setup, so what was entered stays (#571), and
+ * while Update software reads the camera. The camera
  * advertises again only after its middle button, hence the instruction first.
  */
-export const CameraDisconnectedBanner = ({ isReconnecting, reconnectFailed, onReconnect }: Props) => {
+export const CameraDisconnectedBanner = ({ isReconnecting, reconnectFailed, onReconnect, afterwards = 'What you entered is kept.' }: Props) => {
     const { colors } = useTheme()
     return (
         <View style={[styles.container, { backgroundColor: colors.errorContainer, borderColor: colors.error }]} testID="camera-disconnected-banner">
@@ -27,7 +30,7 @@ export const CameraDisconnectedBanner = ({ isReconnecting, reconnectFailed, onRe
             <Text variant="bodyMedium" style={{ color: colors.onErrorContainer }}>
                 {reconnectFailed
                     ? 'The camera did not answer. Press its middle button, then try again.'
-                    : 'Press its middle button, then tap Reconnect. What you entered is kept.'}
+                    : `Press its middle button, then tap Reconnect. ${afterwards}`}
             </Text>
             <WWButton mode="contained" onPress={onReconnect} loading={isReconnecting} disabled={isReconnecting} style={styles.button}>
                 <Text style={{ color: colors.onPrimary }}>{isReconnecting ? 'Reconnecting…' : 'Reconnect'}</Text>

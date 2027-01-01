@@ -3,7 +3,7 @@ import { Platform, PermissionsAndroid } from 'react-native'
 import BleManager, { Peripheral } from 'react-native-ble-manager'
 
 import { createBleSession, BleSession } from '../../../ble/session/createBleSession'
-import { aiFirmwareRefusal, commandRegistry } from '../../../ble/protocol/commandRegistry'
+import { aiFirmwareRefusal, commandRegistry, isAiNotResponding } from '../../../ble/protocol/commandRegistry'
 import { bleEventBus } from '../../../ble/protocol/eventBus'
 import { DfuService } from '../../../services/DfuService'
 import FirmwareService, { DownloadState, DownloadProgressData } from '../../../services/FirmwareService'
@@ -36,6 +36,13 @@ export type FirmwareTarget = 'ble' | 'himax'
 // Tag for expo-keep-awake so this hook's activation cannot clobber the
 // file-transfer pipeline's own per-transfer tags
 const KEEP_AWAKE_TAG = 'firmware-update'
+
+/**
+ * How long Update software's check waits for the camera. Past it the check
+ * goes on with what it heard, and the record of a half-done update, which
+ * needs no answer from the camera.
+ */
+export const CHECK_TIMEOUT_MS = 30000
 
 // The restart after `AI reset` and `AI dpd`: its Sleep, then the boot's Wake.
 // `AI dpd` brings the sleep forward; firmware without it sleeps on op8.
@@ -446,6 +453,13 @@ interface PassImage {
 interface UseFirmwareUpdateOptions {
     target: FirmwareTarget
     device: ExtendedPeripheral | undefined
+    /**
+     * Update software's pre-flight: only what its plan needs, within
+     * CHECK_TIMEOUT_MS. The AI hook reads no battery and no `ver`, which the
+     * Bluetooth hook beside it reads, and no `AI dir`, which the update reads
+     * itself before it sends.
+     */
+    forSoftwareUpdate?: boolean
 }
 
 /**
@@ -478,7 +492,7 @@ export async function afterBleRestart(
     }
 }
 
-export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) {
+export function useFirmwareUpdate({ target, device, forSoftwareUpdate = false }: UseFirmwareUpdateOptions) {
     const { connectDevice, disconnectDevice } = useBle()
     const dispatch = useAppDispatch()
 
@@ -616,21 +630,36 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
         
         preflightDoneRef.current = true
         let cancelled = false
+        let finished = false
+        const giveUp = new AbortController()
+        const timer = forSoftwareUpdate ? setTimeout(() => {
+            logWarn(`[FW Update] The camera was not read in ${CHECK_TIMEOUT_MS / 1000} s, going on without`)
+            giveUp.abort()
+        }, CHECK_TIMEOUT_MS) : undefined
 
         const run = async () => {
             let currentVersion: string | null = null
             let slotsReply: SlotsReply | null = null
             // Only perform BLE command queries if it's NOT a DFU device
             if (!isDfuMode) {
-                const session = device ? createBleSession(device) : null
-                if (!session) throw new Error('Device not available')
-                try {
-                    // Battery
-                    const batt = await session.execute(() => commandRegistry.battery())
-                    if (!cancelled) setBatteryLevel(batt)
-                    log(`[FW Update] Battery: ${batt}%`)
-                } catch (e) {
-                    logWarn('[FW Update] Battery query failed:', e)
+                const bleSession = device ? createBleSession(device) : null
+                if (!bleSession) throw new Error('Device not available')
+                // A run that was replaced, or whose screen closed, sends nothing more
+                const session: Pick<BleSession, 'execute'> = {
+                    execute: (command) => (cancelled
+                        ? Promise.reject(new Error('Pre-flight cancelled'))
+                        : bleSession.execute(command, { signal: giveUp.signal })),
+                }
+                let aiNotAnswering = false
+                if (target === 'ble' || !forSoftwareUpdate) {
+                    try {
+                        // Battery
+                        const batt = await session.execute(() => commandRegistry.battery())
+                        if (!cancelled) setBatteryLevel(batt)
+                        log(`[FW Update] Battery: ${batt}%`)
+                    } catch (e) {
+                        logWarn('[FW Update] Battery query failed:', e)
+                    }
                 }
 
                 try {
@@ -643,9 +672,12 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
                     log(`[FW Update] Current ${target} version: ${ver}`)
                 } catch (e) {
                     logWarn('[FW Update] Version query failed:', e)
+                    aiNotAnswering = isAiNotResponding(e)
+                    // Update software must not judge the camera by an earlier reading
+                    if (forSoftwareUpdate && !cancelled && !keepPreviousRef.current) setPreviousVersion(null)
                 }
 
-                if (target === 'himax') {
+                if (target === 'himax' && !forSoftwareUpdate) {
                     try {
                         // Answered by the BLE processor itself. Older than the
                         // catalogue's, by release number as Update software
@@ -671,7 +703,11 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
                         logWarn('[FW Update] dir command failed:', e)
                         if (!cancelled) setSdCardFiles([])
                     }
+                }
 
+                // A hung AI processor does not answer `AI slots` either: each
+                // one costs 10 s or more, and Update software has 30 s
+                if (target === 'himax' && !(forSoftwareUpdate && aiNotAnswering)) {
                     try {
                         // Which camera image is running now - orients the user and
                         // lets the pair update report what it will finish on.
@@ -728,12 +764,21 @@ export function useFirmwareUpdate({ target, device }: UseFirmwareUpdateOptions) 
                     if (!cancelled) setUpdateRecord(record)
                 }
             }
-
-            if (!cancelled) setIsPreflightDone(true)
         }
 
-        run()
-        return () => { cancelled = true }
+        // Whatever goes wrong, the check ends: the screen waits for this
+        run().catch(e => logWarn('[FW Update] Pre-flight failed:', e)).then(() => {
+            finished = true
+            clearTimeout(timer)
+            if (!cancelled) setIsPreflightDone(true)
+        })
+        return () => {
+            cancelled = true
+            clearTimeout(timer)
+            // A run cut short by a change (the camera's name, say) left the
+            // pre-flight marked as done, and the screen waiting for it for good
+            if (!finished) preflightDoneRef.current = false
+        }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [device?.connected, device?.name, isUpdating, target, preflightRun])
 

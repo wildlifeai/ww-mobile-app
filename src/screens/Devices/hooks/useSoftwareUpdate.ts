@@ -1,18 +1,32 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
+
 import { ExtendedPeripheral } from '../../../redux/slices/devicesSlice'
-import { classifyHimax, HimaxVariant } from '../../../utils/himaxFirmwareState'
+import { classifyHimax } from '../../../utils/himaxFirmwareState'
+import { isDfuBootloader } from '../../../utils/helpers'
 import { log } from '../../../utils/logger'
 import { softwarePlan, SoftwareStatuses, SoftwareStep } from '../../../utils/softwareUpdate'
-import { firmware83Filename, HimaxFirmwareSource, PairProgress, useFirmwareUpdate } from './useFirmwareUpdate'
+import { PairProgress, useFirmwareUpdate } from './useFirmwareUpdate'
 
 /** How long an AI step waits for the camera to reconnect and be read after the Bluetooth update */
 const CAMERA_BACK_MS = 90000
+
+const KEEP_AWAKE_TAG = 'software-update'
+
+const NO_ANSWER = 'The camera did not answer. Wake it, then try again.'
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 /** How far an AI update is, in stages: a send and an install per image */
 const stagesDone = (pair: PairProgress) => (pair.onCard + pair.done) / (2 * pair.total)
+
+/**
+ * The check before the update: reading the camera, read, or why it was not.
+ * `no_answer` is a connected camera that did not give both versions in time,
+ * so neither "up to date" nor an update can be said of it.
+ */
+export type SoftwareCheck = 'checking' | 'read' | 'disconnected' | 'no_answer'
 
 export type SoftwareUpdateState = 'idle' | 'running' | 'complete' | 'failed'
 
@@ -23,13 +37,13 @@ export type SoftwareUpdateState = 'idle' | 'running' | 'complete' | 'failed'
  * installs either, so with both processors behind its first step sends both
  * and installs image 1, and its last installs image 2 from the card.
  *
- * The plan comes from the hooks' own pre-flight readings, so opening the
- * screen sends the camera nothing more than the update screen does. A retry
+ * The plan comes from the hooks' own pre-flight readings: `battery`, `ver`,
+ * `AI ver` and `AI slots`, once each. A retry
  * reads the camera again first: what the last run left decides what is left.
  */
 export function useSoftwareUpdate({ device }: { device: ExtendedPeripheral | undefined }) {
-    const ble = useFirmwareUpdate({ target: 'ble', device })
-    const ai = useFirmwareUpdate({ target: 'himax', device })
+    const ble = useFirmwareUpdate({ target: 'ble', device, forSoftwareUpdate: true })
+    const ai = useFirmwareUpdate({ target: 'himax', device, forSoftwareUpdate: true })
 
     const [state, setState] = useState<SoftwareUpdateState>('idle')
     const [steps, setSteps] = useState<SoftwareStep[]>([])
@@ -69,19 +83,44 @@ export function useSoftwareUpdate({ device }: { device: ExtendedPeripheral | und
         }
     }, [ble.previousVersion, ble.latestFirmware, ai.previousVersion, ai.cameraSlots, ai.updateRecord, latest])
 
-    const plan = useMemo(() => (isPreflightDone ? softwarePlan(statuses) : []), [isPreflightDone, statuses])
+    // A camera in its bootloader is never connected and answers no query
+    const isDfu = isDfuBootloader(device?.name)
+    // Half an update is known from this phone's record, with the AI processor
+    // silent: across Seeed PR #284 that is the state it leaves (#527)
+    const isRead = isPreflightDone && (isDfu
+        || (!!statuses.ble.currentVersion && (!!statuses.himax.currentVersion || !!statuses.himax.unfinished)))
+    const check: SoftwareCheck = !device?.connected && !isDfu ? 'disconnected'
+        : !isPreflightDone ? 'checking'
+            : isRead ? 'read' : 'no_answer'
+
+    const plan = useMemo(() => (isRead ? softwarePlan(statuses) : []), [isRead, statuses])
     // The plan as of the latest render, for a run that starts after a fresh read
     const planNow = useRef(plan)
+    const isReadNow = useRef(isRead)
     // The async run reads the hooks as they are now, not as they were when it began
     const now = useRef({ ble, ai, device, latest })
     // Set once each render has committed, never during it: React may replay or
     // drop a render, and the run must not see one that never reached the screen
     useLayoutEffect(() => {
         planNow.current = plan
+        isReadNow.current = isRead
         now.current = { ble, ai, device, latest }
     })
     const unmounted = useRef(false)
     useEffect(() => () => { unmounted.current = true }, [])
+
+    // The screen stays on while the camera is read and for the whole update.
+    // With it off the phone pauses the app's timers, the heartbeat among them,
+    // and the camera drops the link after 60 s: on 1 January 2027 a check left
+    // alone for five minutes was found disconnected and still "checking"
+    const keepAwake = state === 'running' || (state === 'idle' && check === 'checking')
+    useEffect(() => {
+        if (!keepAwake) return
+        activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => { /* best effort */ })
+        return () => {
+            Promise.resolve().then(() => deactivateKeepAwake(KEEP_AWAKE_TAG)).catch(() => { /* best effort */ })
+        }
+    }, [keepAwake])
 
     const waitFor = async (ready: () => boolean, timeoutMs: number) => {
         const end = Date.now() + timeoutMs
@@ -90,20 +129,6 @@ export function useSoftwareUpdate({ device }: { device: ExtendedPeripheral | und
             await sleep(250)
         }
         return true
-    }
-
-    // Both images on the SD card already need no transfer, as on the update
-    // screen. The update checks each image on the card either way, so this
-    // decides only a card file with no CRC to check it against
-    const aiSource = (): HimaxFirmwareSource => {
-        const { ai: hook, latest: builds } = now.current
-        const onSd = (['RP3', 'HM0360'] as HimaxVariant[]).every(variant => {
-            const fw = builds[variant]
-            if (!fw) return false
-            const name = firmware83Filename(fw.version, fw.buildDate, variant).toUpperCase()
-            return hook.sdCardFiles.some(file => file.toUpperCase() === name)
-        })
-        return onSd ? 'sdcard' : 'download'
     }
 
     const runSteps = async (toRun: SoftwareStep[]) => {
@@ -123,7 +148,7 @@ export function useSoftwareUpdate({ device }: { device: ExtendedPeripheral | und
             }
             const finished = step === 'ble'
                 ? await now.current.ble.startUpdate()
-                : await now.current.ai.startUpdate({ himaxSource: aiSource(), stopAfterFirstImage: step === 'ai_first_image' })
+                : await now.current.ai.startUpdate({ himaxSource: 'download', stopAfterFirstImage: step === 'ai_first_image' })
             if (unmounted.current) return
             if (!finished) {
                 const hook = step === 'ble' ? now.current.ble : now.current.ai
@@ -133,6 +158,12 @@ export function useSoftwareUpdate({ device }: { device: ExtendedPeripheral | und
             }
         }
         setState('complete')
+    }
+
+    /** Reads the camera again, after a check it did not answer */
+    const checkAgain = () => {
+        ble.rerunPreflight()
+        ai.rerunPreflight()
     }
 
     const start = useCallback(async () => {
@@ -145,8 +176,8 @@ export function useSoftwareUpdate({ device }: { device: ExtendedPeripheral | und
             await sleep(0)
             const read = await waitFor(() => now.current.ble.isPreflightDone && now.current.ai.isPreflightDone, CAMERA_BACK_MS)
             if (unmounted.current) return
-            if (!read) {
-                setErrorMsg('The camera did not answer. Wake it, then try again.')
+            if (!read || !isReadNow.current) {
+                setErrorMsg(NO_ANSWER)
                 setState('failed')
                 return
             }
@@ -195,7 +226,8 @@ export function useSoftwareUpdate({ device }: { device: ExtendedPeripheral | und
     const batteryLevel = ble.batteryLevel ?? ai.batteryLevel
 
     return {
-        isPreflightDone,
+        check,
+        checkAgain,
         plan,
         state,
         progress,

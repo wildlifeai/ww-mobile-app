@@ -8,10 +8,36 @@ import { useExtendedTheme } from '../../theme'
 import { useAppSelector } from '../../redux'
 import { WWText } from '../../components/ui/WWText'
 import { transferLine, updateStep } from '../../utils/firmwareWords'
+import { useReconnectCamera } from '../../hooks/useReconnectCamera'
+import { CameraDisconnectedBanner } from '../Deployments/components/CameraDisconnectedBanner'
 import { useSoftwareUpdate } from './hooks/useSoftwareUpdate'
 
 export const SOFTWARE_UP_TO_DATE = "The camera's software is up to date."
 export const SOFTWARE_STOPPED = 'The update stopped. Tap Update software to finish.'
+export const CHECK_STARTS_UPDATE = 'If there is an update, it starts by itself. Keep this screen open and your phone close to the camera.'
+export const CHECK_SLOW = 'Still waiting for the camera to answer. This can take up to 30 seconds.'
+export const CHECK_NO_ANSWER = "The camera didn't answer, so we can't tell if its software is up to date. Keep your phone close to it, then try again."
+
+/** When the check says it is still waiting: a camera that answers is read in a second or two, or about 5 with a wake */
+const CHECK_SLOW_MS = 10000
+
+/** The camera being read, mounted for as long as that takes */
+const CheckingCamera = () => {
+    const { colors, spacing } = useExtendedTheme()
+    const [isSlow, setIsSlow] = useState(false)
+    useEffect(() => {
+        const timer = setTimeout(() => setIsSlow(true), CHECK_SLOW_MS)
+        return () => clearTimeout(timer)
+    }, [])
+    return (
+        <View style={{ gap: spacing / 2 }}>
+            <WWText variant="bodyLarge">Checking the camera…</WWText>
+            <ProgressBar indeterminate color={colors.primary} style={styles.bar} />
+            <WWText style={{ color: colors.onSurfaceVariant }}>{CHECK_STARTS_UPDATE}</WWText>
+            {isSlow && <WWText style={{ color: colors.onSurfaceVariant }}>{CHECK_SLOW}</WWText>}
+        </View>
+    )
+}
 
 /**
  * Update software (#529): the camera's whole update from Start Monitoring, one
@@ -25,7 +51,9 @@ export const SoftwareUpdateScreen = () => {
     const device = useAppSelector(state => state.devices[route.params?.deviceId || ''])
 
     const update = useSoftwareUpdate({ device })
-    const { isPreflightDone, plan, state, isBatteryLow } = update
+    const { check, plan, state, isBatteryLow } = update
+    const isRead = check === 'read'
+    const reconnect = useReconnectCamera(device)
 
     // One battery question, before the first step, covering all of them
     const [externalPowerConfirmed, setExternalPowerConfirmed] = useState(false)
@@ -35,10 +63,10 @@ export const SoftwareUpdateScreen = () => {
     // camera is read, unless the battery needs an answer first
     const started = useRef(false)
     useEffect(() => {
-        if (started.current || state !== 'idle' || !isPreflightDone || plan.length === 0 || isBatteryLow) return
+        if (started.current || state !== 'idle' || !isRead || plan.length === 0 || isBatteryLow) return
         started.current = true
         update.start()
-    }, [state, isPreflightDone, plan.length, isBatteryLow, update])
+    }, [state, isRead, plan.length, isBatteryLow, update])
 
     const ready = state === 'idle'
     const running = state === 'running'
@@ -46,16 +74,32 @@ export const SoftwareUpdateScreen = () => {
     return (
         <SafeAreaView style={styles.container} edges={['left', 'right', 'bottom']}>
             <ScrollView contentContainerStyle={[styles.content, { padding: spacing, gap: spacing }]}>
-                {ready && !isPreflightDone && <WWText variant="bodyLarge">Checking the camera…</WWText>}
+                {ready && check === 'checking' && <CheckingCamera />}
 
-                {ready && isPreflightDone && plan.length === 0 && (
+                {ready && check === 'disconnected' && (
+                    <CameraDisconnectedBanner
+                        isReconnecting={reconnect.isReconnecting}
+                        reconnectFailed={reconnect.reconnectFailed}
+                        onReconnect={reconnect.handleReconnect}
+                        afterwards="The check then starts again by itself."
+                    />
+                )}
+
+                {ready && check === 'no_answer' && (
+                    <>
+                        <WWText style={{ color: colors.error }}>{CHECK_NO_ANSWER}</WWText>
+                        <Button mode="contained" onPress={update.checkAgain}>Try again</Button>
+                    </>
+                )}
+
+                {ready && isRead && plan.length === 0 && (
                     <>
                         <WWText variant="bodyLarge">{SOFTWARE_UP_TO_DATE}</WWText>
                         <Button mode="contained" onPress={() => navigation.goBack()}>Done</Button>
                     </>
                 )}
 
-                {ready && isPreflightDone && plan.length > 0 && isBatteryLow && (
+                {ready && isRead && plan.length > 0 && isBatteryLow && (
                     <>
                         <View>
                             <WWText style={{ color: colors.error }}>

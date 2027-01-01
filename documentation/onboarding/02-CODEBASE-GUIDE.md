@@ -245,6 +245,7 @@ hooks/
 ├── useBleInitialization.ts    # Shared self-test + UTC sync
 ├── useBleListeners.tsx        # BLE event listeners → rxRouter
 ├── useBleHeartbeat.ts         # 30s inactivity keep-alive
+├── useReconnectCamera.ts      # Reconnect in place after the link dropped (#571)
 ├── useSetupBLELibrary.ts      # BLE library initialization
 ├── useBluetoothStatus.ts      # Bluetooth adapter state
 ├── useEngineerConnect.ts      # Console connection management
